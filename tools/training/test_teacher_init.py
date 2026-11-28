@@ -13,6 +13,8 @@ norm copied coordinate-wise without correcting for normalising over 384 dimensio
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 import torch
 
@@ -528,3 +530,22 @@ def test_the_default_aggregation_is_the_one_with_evidence():
     from training.teacher_init import DEFAULT_AGGREGATION
 
     assert DEFAULT_AGGREGATION == "l2_over_examples"
+
+
+def test_main_refuses_an_excluded_input_before_any_checkpoint_or_manifest(tmp_path, monkeypatch):
+    """The refusal must come before the GPU work, and leave no initialized artifact behind.
+
+    This box has no CUDA, so a run that reached the device check first would fail with
+    "CUDA is required" instead: the lineage refusal proves the ordering.
+    """
+    from training.teacher_init import main
+
+    out = tmp_path / "init.pt"
+    monkeypatch.setattr(sys, "argv", [
+        "teacher_init", "--audio-root", "/runs/consonant3_candidate/calibration",
+        "--out", str(out)])
+    with pytest.raises(SystemExit) as refusal:
+        main()
+    assert "consonant3_candidate" in str(refusal.value)
+    assert not out.exists()
+    assert not (tmp_path / "provenance.init.json").exists()

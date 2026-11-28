@@ -1105,16 +1105,32 @@ def main() -> None:
     fetch_.add_argument("--words", type=Path, default=None,
                         help="a word sample whose clips to copy too (tadabur/ship_a/"
                              "word_sample.jsonl for Ship A's session)")
+    fetch_.add_argument("--edit-check", type=Path, default=None,
+                        help="the blind check's worklist (default: tadabur.edit_check"
+                             ".BLIND_CHECK_PATH)")
+    fetch_.add_argument("--edit-words", type=Path, default=None,
+                        help="its words file (default: tadabur.edit_check.WORDS_PATH)")
+    fetch_.add_argument("--edit-remote", default=None,
+                        help="where the blind check's items were rendered (default: "
+                             "tadabur.edit_check.EDIT_AUDIO_REMOTE)")
     args = parser.parse_args()
     if args.command == "mine":
         _mine(args)
     elif args.command == "fetch":
-        from .edit_check import load_edit_check
+        from .edit_check import (
+            BLIND_CHECK_PATH,
+            EDIT_AUDIO_REMOTE,
+            WORDS_PATH as EDIT_WORDS_PATH,
+            load_edit_check,
+        )
         from .word_sample import load_words
 
         words = [] if args.words is None else load_words(args.words)
-        fetch([*load_worklist(args.worklist), *words], load_edit_check(),
-              args.audio_dir.expanduser(), load_staged_clips(), args.host)
+        fetch([*load_worklist(args.worklist), *words],
+              load_edit_check(args.edit_check or BLIND_CHECK_PATH,
+                              args.edit_words or EDIT_WORDS_PATH),
+              args.audio_dir.expanduser(), load_staged_clips(), args.host,
+              sources={"edit_check": args.edit_remote or EDIT_AUDIO_REMOTE})
     else:
         print("\n".join(sorted({row.site.audio_filename for row in load_worklist()})))
 

@@ -23,9 +23,10 @@ reference. They come from the phonetizer (``quran-transcript``), which the UI do
 need, so they are computed once per draw and committed:
 ``listening_session/edit_check_words.json``.
 
-**Audio.** The items were rendered on the GPU box (:data:`EDIT_AUDIO_REMOTE`).
-``python -m tadabur.listening_session fetch`` copies them next to the session's clips, and
-the UI verifies every item's checksum before it serves anything (:func:`verify_audio`).
+**Audio.** The items were rendered on the GPU box (:data:`EDIT_AUDIO_REMOTE` for #88's;
+``fetch --edit-remote`` names another run's). ``python -m tadabur.listening_session fetch``
+copies them next to the session's clips, and the UI verifies every item's checksum before it
+serves anything (:func:`verify_audio`).
 
 The per-operation summary #90 needs is :mod:`tadabur.edit_check_summary`; the UI never
 imports it.

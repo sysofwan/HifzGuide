@@ -1,0 +1,741 @@
+"""Planted dropped-vowel edits, their matched decoys and their split (#343).
+
+The clean-tlog fine-tune (PRD #333) needs a real student mistake, a dropped vowel that turns
+CV.CV into CVC.CV. This module plants it in real recitation audio: it crops the whole
+emission of a short vowel at a :class:`tadabur.plant_sites.PlantSite`, so the consonant before
+it is heard sakin, and labels the item ``sukun``. Every plant has a **decoy** made from the
+same vowel at the same sample: the same crop, the same 10 ms crossfade and the same single
+join, but only the first ``⌊n/2⌋`` of the vowel's ``n`` pitch periods, so the vowel is
+shortened, not removed, and is labelled ``unchanged``. Both renders must take the periodic
+path and the plant must be at least four periods long, or the pair is refused and counted
+(:class:`tadabur.synthetic_edits.Unusable`). The plant and its decoy are otherwise byte-equal
+left of the join and differ only in how much vowel follows it — no splice artefact can tell
+a model "edited means sukun".
+
+**The split.** ``planted_edit.train`` items come from #88's frame (``synthetic_edits
+.timed_clips()``, audited clips of reciters no evaluation item uses); ``planted_edit.eval``
+items come from clips staged for this work out of the ``h448``-unseen shards. :func:`check_split`
+refuses a reciter or a recording (audio checksum) on both sides, a pair split apart, and an
+eval clip from a trained shard or a train clip from an unseen one. ``planted_edit.eval`` is
+barred from every training stream (:data:`tadabur.exposure.TRAINING_BARRED_USES`).
+
+**The blind page.** :func:`blind_check` writes the owner's listen as truth-site skeletons
+(``blind_check.jsonl``) plus the words of their references (``words.json``), which
+``python -m tadabur.listening_session fetch --edit-check ... --edit-words ...`` copies and
+``tadabur.tashkeel_audit_ui --edit-check`` serves. A row names the opaque output file and the
+source's reference, carrier, mark and prescription — never the role, pair or source clip — and
+a plant and its decoy sit half a list apart. The owner's verdicts are committed after the
+sitting, not here.
+
+Usage (from ``tools/``; ``stage`` and ``decode`` need the shard store and the GPU, and run on
+``cuda-dev`` or NAS scratch, never the Mac's disk)::
+
+  python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \\
+      --clips stage/eval_clips.jsonl --audio-dir stage/clips --shard-cache stage/hf_cache
+  python -m tadabur.planted_edits decode --clips stage/eval_clips.jsonl \\
+      --audio-dir stage/clips --out stage/eval_frames.json
+  python -m tadabur.planted_edits generate \\
+      --train-timed tadabur/synthetic_edits/base_frames.json \\
+      --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
+  python -m tadabur.planted_edits blind-check   # redraw the worklist, no audio needed
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+
+from training.tashkeel_eval import write_text_atomically
+
+from .exposure import (
+    PLANTED_EDIT_EVAL,
+    PLANTED_EDIT_TRAIN,
+    TRAINING_BARRED_USES,
+    barred_recordings,
+    load_registry,
+)
+from .plant_sites import (
+    PlantPair,
+    PlantSite,
+    drop_vowel,
+    labelled_reference,
+    plant_sites,
+    plan_plants,
+    planted_reference,
+)
+from .staged_audio import (
+    PLANTED_EDIT,
+    StagedClip,
+    load_staged_clips,
+    read_shard_index,
+    stage_clips,
+    verify_staged,
+    write_staged_clips,
+)
+from .sukun_reference import MID_WORD, SukunSite, sukun_sites
+from .synthetic_edit_plan import (
+    AT_CARRIER,
+    CROP,
+    DECOY,
+    EDIT,
+    Change,
+    TimedClip,
+    rank,
+    unique_recordings,
+)
+from .synthetic_edits import (
+    PEAK_LIMIT,
+    Unusable,
+    check_disjoint,
+    h448_unseen_shards,
+    timed_frames,
+    write_item,
+)
+from .truth_sites import (
+    HARAKA_CHARS,
+    PENDING,
+    SUKUN,
+    SYNTHETIC_EDIT,
+    TruthSite,
+    write_truth_sites,
+)
+
+from .waveform_edits import FADE, PERIODIC, DoesNotFit, Rendered, crop, period
+
+PLANTED_EDITS_DIR = Path(__file__).parent / "planted_edits"
+PLANTS_PATH = PLANTED_EDITS_DIR / "plants.jsonl"
+WORKLIST_PATH = PLANTED_EDITS_DIR / "blind_check.jsonl"
+WORDS_PATH = PLANTED_EDITS_DIR / "words.json"
+SUMMARY_PATH = PLANTED_EDITS_DIR / "summary.json"
+
+SALT = "issue-343-planted-edits-v1"
+#: The half a manifest item belongs to: #88's frame, or the ``h448``-unseen shards.
+TRAIN, EVAL = "train", "eval"
+SPLITS = (TRAIN, EVAL)
+#: The label of a decoy: the haraka at the carrier is still there.
+UNCHANGED = "unchanged"
+#: The shortest vowel a pair may crop: four pitch periods, so the decoy keeps two.
+MIN_PERIODS = 4
+
+SOURCE_FIELDS = ("audio_filename", "shard", "row_index", "reciter_id", "surah_ayah",
+                 "num_samples", "audio_sha256")
+
+
+# --- rendering -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PlantRender(Rendered):
+    """One rendered item, and the source span it cropped."""
+
+    change: Change
+
+
+def render_plant_pair(pair: PlantPair, x: np.ndarray) -> dict[str, PlantRender]:
+    """The plant and its decoy of ``pair`` from the source audio ``x``.
+
+    The plant crops the vowel's whole span; the decoy crops the same start for the first
+    ``⌊n/2⌋`` of its ``n`` pitch periods. Both must be periodic and the same period, or the
+    pair is :class:`Unusable` — its two items would otherwise be told apart by how they were
+    rendered rather than by what was said.
+    """
+    start, end = pair.start_sample, pair.end_sample
+    length = end - start
+    p = period(x[start:end])
+    if p is None:
+        raise Unusable("not_periodic", f"{pair.pair_id}: the vowel has no pitch period")
+    periods = round(length / p)
+    if periods < MIN_PERIODS:
+        raise Unusable("too_few_periods", f"{pair.pair_id}: {periods} periods of {p} samples")
+    spans = {EDIT: (start, end), DECOY: (start, start + (periods // 2) * p)}
+    try:
+        rendered = {role: crop(x, span[0], span[1] - span[0])
+                    for role, span in spans.items()}
+    except DoesNotFit as error:
+        raise Unusable("does_not_fit", f"{pair.pair_id}: {error}") from error
+    if any(item.path != PERIODIC or item.period != p for item in rendered.values()):
+        raise Unusable("render_path", f"{pair.pair_id}: "
+                       f"{ {role: item.path for role, item in rendered.items()} }")
+    return {
+        role: PlantRender(item.samples, item.path, item.period, item.changed,
+                          Change(AT_CARRIER, CROP, *spans[role], 0, None, None))
+        for role, item in rendered.items()
+    }
+
+
+def render_plant_pairs(
+    pairs: Iterable[PlantPair], audio: Callable[[str], np.ndarray]
+) -> tuple[dict[str, dict[str, PlantRender]], Counter]:
+    """Every pair's two renders by pair id, and the refusals counted by reason.
+
+    ``audio(name)`` returns a staged clip's float32 samples. A refused pair is counted, never
+    dropped silently."""
+    rendered: dict[str, dict[str, PlantRender]] = {}
+    refused: Counter = Counter()
+    for pair in pairs:
+        try:
+            rendered[pair.pair_id] = render_plant_pair(pair, audio(pair.audio_filename))
+        except Unusable as refusal:
+            refused[refusal.reason] += 1
+    return rendered, refused
+
+
+# --- the manifest ----------------------------------------------------------------------
+
+
+def opaque_id(item_id: str) -> str:
+    """A name for an item that says nothing about it: what the blind check sees."""
+    return rank(item_id, SALT)[:20]
+
+
+def output_filename(item_id: str) -> str:
+    """The item's file name: the opaque id and a fixed extension.
+
+    The extension is not the last letters of the digest, so a short source file name (a
+    fixture's ``a.wav``) can never appear in it by coincidence: no name ending in ``.wav``
+    is a substring of ``pe_<hash>.take.wav``."""
+    return f"pe_{opaque_id(item_id)}.take.wav"
+
+
+def item_record(
+    pair: PlantPair, role: str, source: StagedClip, rendered: PlantRender, output: dict,
+    split: str,
+) -> dict:
+    """One manifest row: the item's provenance, the crop it made, and its label."""
+    if split not in SPLITS:
+        raise ValueError(f"{pair.pair_id}: {split!r} is not one of {SPLITS}")
+    return {
+        "item_id": f"{pair.pair_id}:{role}",
+        "pair_id": pair.pair_id,
+        "role": role,
+        "split": split,
+        "source": {name: getattr(source, name) for name in SOURCE_FIELDS},
+        "reference": pair.reference,
+        "word_offsets": list(pair.word_offsets),
+        "reference_index": pair.reference_index,
+        "label": SUKUN if role == EDIT else UNCHANGED,
+        "labelled_reference": labelled_reference(pair, role),
+        "change": asdict(rendered.change),
+        "length_change": rendered.change.length_change,
+        "render": {"path": rendered.path, "period_samples": rendered.period,
+                   "changed_start": rendered.changed[0], "changed_end": rendered.changed[1]},
+        "output": output,
+    }
+
+
+def _check_item(item: dict) -> None:
+    """The invariants one row must hold on its own: its id, label and output follow its
+    change and its source."""
+    item_id, role, reference = item["item_id"], item["role"], item["reference"]
+    source = item["source"]
+    if item_id != f"{item['pair_id']}:{role}":
+        raise ValueError(f"{item_id}: the id does not name its pair and role")
+    if role not in (EDIT, DECOY):
+        raise ValueError(f"{item_id}: unknown role {role!r}")
+    if item["split"] not in SPLITS:
+        raise ValueError(f"{item_id}: unknown split {item['split']!r}")
+    if item["label"] != (SUKUN if role == EDIT else UNCHANGED):
+        raise ValueError(f"{item_id}: a {role} is not labelled {item['label']!r}")
+    expected = (reference if role == DECOY
+                else drop_vowel(reference, item["reference_index"] + 1))
+    if item["labelled_reference"] != expected:
+        raise ValueError(f"{item_id}: the labelled reference does not follow the crop")
+    change, output = item["change"], item["output"]
+    if change["kind"] != CROP or not (
+            0 <= change["start_sample"] < change["end_sample"] <= source["num_samples"]):
+        raise ValueError(f"{item_id}: the change is not a crop inside its source")
+    if output["num_samples"] != source["num_samples"] + item["length_change"]:
+        raise ValueError(f"{item_id}: output length does not follow the crop")
+    if output["audio_filename"] != output_filename(item_id):
+        raise ValueError(f"{item_id}: output is not opaquely named")
+    if output["peak"] > PEAK_LIMIT:
+        raise ValueError(f"{item_id}: output clips")
+    if output["audio_sha256"] == source["audio_sha256"]:
+        raise ValueError(f"{item_id}: the output is its source, byte for byte")
+
+
+def _check_pair(pair_id: str, edit: dict, decoy: dict) -> None:
+    """The invariants a plant and its decoy hold together, and the #335 oracle on the
+    source reference."""
+    if any(edit[key] != decoy[key]
+           for key in ("source", "reference", "word_offsets", "reference_index")):
+        raise ValueError(f"{pair_id}: the plant and its decoy are not one source item")
+    if edit["change"]["kind"] != CROP or decoy["change"]["kind"] != CROP:
+        raise ValueError(f"{pair_id}: the pair is not cropped")
+    if edit["change"]["start_sample"] != decoy["change"]["start_sample"]:
+        raise ValueError(f"{pair_id}: the decoy is cropped at another sample")
+    if edit["render"]["path"] != decoy["render"]["path"] or \
+            edit["render"]["path"] != PERIODIC:
+        raise ValueError(f"{pair_id}: the two renders do not share the periodic path")
+    if not edit["length_change"] < decoy["length_change"] < 0:
+        raise ValueError(f"{pair_id}: the decoy is not a shorter crop than the plant")
+    reference = edit["reference"]
+    offsets, index = tuple(edit["word_offsets"]), edit["reference_index"]
+    if PlantSite(index) not in plant_sites(reference, offsets):
+        raise ValueError(f"{pair_id}: C1 is no plant site")
+    planted, planted_offsets = planted_reference(reference, offsets, PlantSite(index))
+    if SukunSite(index, MID_WORD) not in sukun_sites(planted, planted_offsets):
+        raise ValueError(f"{pair_id}: the planted reference gives C1 no mid-word sukun")
+    if any(site.index == index for site in sukun_sites(reference, offsets)):
+        raise ValueError(f"{pair_id}: the reference already prescribes sukun at C1")
+
+
+def check_manifest(items: list[dict]) -> None:
+    """Every pair invariant of the manifest, or ``ValueError``.
+
+    One plant and one decoy per pair; the same source, reference and carrier; the same crop
+    start and render path; the decoy shorter than the plant but longer than nothing; the plant
+    labelled ``sukun`` and the decoy ``unchanged``, each with the labelled reference its role
+    implies; outputs as long as the crop says, opaquely named, not clipping. The #335 rule is
+    the oracle: the planted reference must give C1 a mid-word sukun and the source must not.
+    """
+    pairs: dict[str, dict[str, dict]] = {}
+    for item in items:
+        if item["role"] in pairs.setdefault(item["pair_id"], {}):
+            raise ValueError(f"{item['item_id']}: duplicate role in its pair")
+        pairs[item["pair_id"]][item["role"]] = item
+        _check_item(item)
+    for pair_id, roles in sorted(pairs.items()):
+        if set(roles) != {EDIT, DECOY}:
+            raise ValueError(f"{pair_id}: has {sorted(roles)}, not one plant and one decoy")
+        _check_pair(pair_id, roles[EDIT], roles[DECOY])
+
+
+def read_items(path: Path | None = None) -> list[dict]:
+    """The committed plant manifest, checked."""
+    with open(path if path is not None else PLANTS_PATH, encoding="utf-8") as f:
+        items = [json.loads(raw) for raw in f if raw.strip()]
+    check_manifest(items)
+    return items
+
+
+# --- the split -------------------------------------------------------------------------
+
+
+def check_split(items: list[dict]) -> None:
+    """Fail unless the two halves are disjoint by reciter and by recording, every pair sits
+    whole in one half, and each clip is on the side its shard belongs to.
+
+    The train half is audio ``h448`` trained on (so its plants add no new evaluation audio);
+    the eval half is drawn from the 40 shards ``h448`` never saw. A recording is its audio
+    checksum: Tadabur holds byte-identical clips under more than one file name and reciter id.
+    """
+    unseen = set(h448_unseen_shards())
+    halves: dict[str, list[dict]] = {split: [] for split in SPLITS}
+    pair_splits: dict[str, set[str]] = {}
+    for item in items:
+        split, shard = item["split"], item["source"]["shard"]
+        if split not in SPLITS:
+            raise ValueError(f"{item['item_id']}: unknown split {split!r}")
+        if (shard in unseen) != (split == EVAL):
+            raise ValueError(f"{item['item_id']}: {split} plant on shard {shard}")
+        halves[split].append(item)
+        pair_splits.setdefault(item["pair_id"], set()).add(split)
+    if split_apart := sorted(p for p, splits in pair_splits.items() if len(splits) != 1):
+        raise ValueError(f"pairs on both sides of the split: {split_apart[:5]}")
+    if not all(halves.values()):
+        raise ValueError(f"one half of the split is empty: {[s for s in SPLITS if not halves[s]]}")
+    train, evaluation = halves[TRAIN], halves[EVAL]
+    for name, key in (("reciter", ("reciter_id",)), ("recording", ("audio_sha256",)),
+                      ("shard row", ("shard", "row_index"))):
+        shared = {tuple(item["source"][k] for k in key) for item in train} & {
+            tuple(item["source"][k] for k in key) for item in evaluation}
+        if shared:
+            raise ValueError(f"{name}(s) {sorted(shared)[:5]} are on both sides of the split")
+
+
+def check_unused_eval_sources(
+    items: list[dict], staged: Mapping[str, StagedClip] | None = None
+) -> None:
+    """Fail if an eval plant sits on a recording another use has: staged for another use, or
+    listed by an evaluation use of the exposure registry.
+
+    The eval half must measure the model on audio no training or evaluation stream has taken:
+    a recording of the frozen ``decode_evalset``, the sealed panel, a truth site or a mining
+    pool clip would inflate or double-count it.
+    """
+    staged = staged if staged is not None else load_staged_clips()
+    elsewhere = [clip for clip in staged.values() if PLANTED_EDIT not in clip.uses]
+    rows = {(clip.shard, clip.row_index) for clip in elsewhere}
+    checksums = {clip.audio_sha256 for clip in elsewhere}
+    registry = load_registry()
+    barred_uses = [use for use in TRAINING_BARRED_USES if use != PLANTED_EDIT_EVAL]
+    rows |= set(barred_recordings(barred_uses, registry))
+    checksums |= {row.audio_sha256 for use in barred_uses
+                  for row in registry.recordings.get(use, ()) if row.audio_sha256}
+    for item in items:
+        source = item["source"]
+        if item["split"] == EVAL and (
+            (source["shard"], source["row_index"]) in rows
+                or source["audio_sha256"] in checksums
+        ):
+            raise ValueError(f"{item['item_id']}: its recording is another use's")
+
+
+# --- the exposure registry -------------------------------------------------------------
+
+
+EXPOSURE_FIELDS = ("audio_filename", "shard", "row_index", "reciter_id", "start_sample",
+                   "end_sample", "audio_sha256")
+
+
+def exposure_rows(items: list[dict]) -> dict[str, list[dict]]:
+    """This work's rows for the exposure registry (#89), per use: every source clip whole,
+    its split's use. Each row is the registry's ``Exposure`` shape."""
+    use = {TRAIN: PLANTED_EDIT_TRAIN, EVAL: PLANTED_EDIT_EVAL}
+    rows: dict[str, set[tuple]] = {name: set() for name in use.values()}
+    for item in items:
+        if item["split"] not in SPLITS:
+            raise ValueError(f"{item['item_id']}: unknown split {item['split']!r}")
+        source = item["source"]
+        rows[use[item["split"]]].add((
+            source["audio_filename"], source["shard"], source["row_index"],
+            source["reciter_id"], None, None, source["audio_sha256"],
+        ))
+    return {name: [dict(zip(EXPOSURE_FIELDS, row)) for row in sorted(rows[name], key=str)]
+            for name in use.values()}
+
+
+# --- the blind check -------------------------------------------------------------------
+
+BLIND_CHECK_STRATUM = "planted_edit:blind_check"
+
+
+def _first_role(pair_id: str) -> str:
+    """The role a pair's first item has: a salted hash of the pair id, which never reaches
+    the page."""
+    return EDIT if int(rank(f"{pair_id}:role", SALT), 16) % 2 == 0 else DECOY
+
+
+def _blind_order(items: list[dict]) -> list[dict]:
+    """The worklist order: the pairs' first items in salted order, then their second items in
+    the same order, so a plant and its decoy are ``len(pairs)`` apart and never tellable apart
+    by adjacency. Three pairs is the fewest that holds a two-item gap."""
+    by_pair: dict[str, dict[str, dict]] = {}
+    for item in items:
+        by_pair.setdefault(item["pair_id"], {})[item["role"]] = item
+    for pair_id, roles in by_pair.items():
+        if set(roles) != {EDIT, DECOY}:
+            raise ValueError(f"{pair_id}: has {sorted(roles)}, not one plant and one decoy")
+    ordered = sorted(by_pair, key=lambda pair_id: rank(pair_id, SALT))
+    halves = ([], [])
+    for pair_id in ordered:
+        first = _first_role(pair_id)
+        halves[0].append(by_pair[pair_id][first])
+        halves[1].append(by_pair[pair_id][DECOY if first == EDIT else EDIT])
+    return [*halves[0], *halves[1]]
+
+
+def _mark(item: dict) -> str:
+    char = item["reference"][item["reference_index"] + 1]
+    return next(name for name, value in HARAKA_CHARS.items() if value == char)
+
+
+def blind_check(items: list[dict]) -> list[TruthSite]:
+    """The owner's blind listen: one truth-site skeleton per item, in :func:`_blind_order`.
+
+    A row names the opaque output file and the source's reference, carrier, mark and
+    prescription, which a plant and its decoy share; ``heard`` is ``pending`` until the owner
+    answers. It never names the pair, the role or the source clip.
+    """
+    sites = []
+    for item in _blind_order(items):
+        mark = _mark(item)
+        sites.append(TruthSite(
+            site_id=f"{SYNTHETIC_EDIT}:{opaque_id(item['item_id'])}",
+            source=SYNTHETIC_EDIT,
+            assumes_competent_reciter=False,
+            audio_filename=item["output"]["audio_filename"],
+            shard=item["source"]["shard"],
+            start_sample=0,
+            end_sample=item["output"]["num_samples"],
+            audio_sha256=item["output"]["audio_sha256"],
+            surah_ayah=item["source"]["surah_ayah"],
+            reference=item["reference"],
+            reference_index=item["reference_index"],
+            mark=mark,
+            prescribed=mark,
+            heard=PENDING,
+            stratum=BLIND_CHECK_STRATUM,
+            stratum_population=len(items),
+        ))
+    return sites
+
+
+def blind_check_words(items: list[dict]) -> dict[str, dict]:
+    """Each item's ayah with the reference and word offsets its reference was read with."""
+    words: dict[str, dict] = {}
+    for item in items:
+        entry = {"reference": item["reference"],
+                 "word_offsets": list(item["word_offsets"])}
+        key = item["source"]["surah_ayah"]
+        if words.setdefault(key, entry) != entry:
+            raise ValueError(f"{key}: items disagree on its reference or word offsets")
+    return dict(sorted(words.items()))
+
+
+def write_blind_check(items: list[dict]) -> list[TruthSite]:
+    """Write the worklist and its words, and return the sites."""
+    sites = blind_check(items)
+    write_truth_sites(sites, WORKLIST_PATH)
+    write_text_atomically(WORDS_PATH, json.dumps(
+        {"ayahs": blind_check_words(items)}, ensure_ascii=False, indent=1, sort_keys=True
+    ) + "\n")
+    return sites
+
+
+# --- the real run: staging, timing, generation ------------------------------------------
+
+
+def requested_clips(path: Path) -> list[str]:
+    """The ``audio_filename``s of a selection JSONL (any rows that name a clip)."""
+    with open(path, encoding="utf-8") as f:
+        return sorted({json.loads(raw)["audio_filename"] for raw in f if raw.strip()})
+
+
+def _stage(args) -> None:
+    """Stage named clips of the ``h448``-unseen shards for the eval half, and register them
+    with use :data:`tadabur.staged_audio.PLANTED_EDIT`.
+
+    Which clips is a selection's decision (#345), not this function's: it stages the names
+    it is given, refusing one already registered for another use.
+    """
+    from .shard_reader import iter_selected_rows
+
+    index = read_shard_index(args.index)
+    requests = {name: frozenset({PLANTED_EDIT}) for name in requested_clips(args.clips)}
+    if unknown := sorted(set(requests) - set(index)):
+        raise SystemExit(f"{len(unknown)} requested clips are in no indexed shard, e.g. "
+                         f"{unknown[0]}")
+    wanted: dict[int, set[int]] = {}
+    for name in requests:
+        wanted.setdefault(index[name].shard, set()).add(index[name].row_index)
+    registry = load_staged_clips()
+    others = {n: c for n, c in registry.items() if PLANTED_EDIT not in c.uses}
+    if taken := sorted(set(requests) & set(others)):
+        raise SystemExit(f"{taken[0]} is already registered for another use")
+    known = {n: c for n, c in registry.items() if PLANTED_EDIT in c.uses}
+
+    def shard_rows(shard: int):
+        return iter_selected_rows(shard, wanted[shard], cache_dir=args.shard_cache,
+                                  columns=["audio", "reciter_id"])
+
+    def checkpoint(staged: dict[str, StagedClip]) -> None:
+        write_staged_clips([*others.values(), *staged.values()])
+        print(f"  {len(staged)} planted-edit clips staged so far", flush=True)
+
+    staged, _ = stage_clips(requests, index, args.audio_dir, shard_rows, known,
+                            on_shard_done=checkpoint)
+    write_staged_clips([*others.values(), *staged.values()])
+    print(f"Staged {len(staged)} planted-edit clips into {args.audio_dir}")
+
+
+def _decode(args) -> None:
+    """Time the staged eval clips whole with the base teacher, into the frame format
+    :func:`read_timed_clips` reads (the same shape as ``synthetic_edits/base_frames.json``)."""
+    clips = {name: clip for name, clip in load_staged_clips().items()
+             if PLANTED_EDIT in clip.uses}
+    names = requested_clips(args.clips) if args.clips else sorted(clips)
+    if unknown := sorted(set(names) - set(clips)):
+        raise SystemExit(f"{unknown[0]} is not a staged planted-edit clip")
+    record = timed_frames({name: clips[name] for name in names}, args.audio_dir, args.device)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(
+        json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8")
+    print(f"Decoded {len(record['clips'])} clips into {args.out}")
+
+
+def read_timed_clips(path: Path) -> list[TimedClip]:
+    """A timed-clip file (``synthetic_edits`` frame format), checked against the registry."""
+    registry = load_staged_clips()
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if unknown := sorted(set(record["clips"]) - set(registry)):
+        raise ValueError(f"{path}: {unknown[0]} is not in the staging registry")
+    return [
+        TimedClip.from_steps(name, registry[name].audio_sha256, registry[name].reciter_id,
+                             registry[name].num_samples, frame["reference"],
+                             [tuple(step) for step in frame["steps"]])
+        for name, frame in sorted(record["clips"].items()) if frame["reference"] is not None
+    ]
+
+
+def ayah_offsets(
+    clips: Iterable[TimedClip], registry: Mapping[str, StagedClip],
+    words_path: Path | None = None,
+) -> dict[str, tuple[int, ...]]:
+    """Each clip's ayah word offsets, refusing a reference the committed timing was not taken
+    against. The ayah is the staged clip's (``registry``), since a timed clip carries no
+    ``surah_ayah`` of its own.
+
+    ``words_path`` is a words file (``tadabur.edit_check``'s format) from the same phonetizer
+    revision the references were read with; without one the ayat are phonetized now, which
+    pins the run to the installed ``quran-transcript``.
+    """
+    clips = list(clips)
+    ayahs = {clip.audio_filename: registry[clip.audio_filename].surah_ayah for clip in clips}
+    if words_path is not None:
+        from .edit_check import read_words
+
+        words = read_words(words_path)
+        if missing := sorted(set(ayahs.values()) - set(words)):
+            raise ValueError(f"{words_path} has no words for {missing[0]}")
+    else:
+        from .waqf_segments import hafs_segment_reference, uthmani_words
+
+        reference_of = hafs_segment_reference()
+    offsets: dict[str, tuple[int, ...]] = {}
+    for clip in clips:
+        ayah = ayahs[clip.audio_filename]
+        if ayah in offsets:
+            continue
+        if words_path is not None:
+            reference, word_offsets = words[ayah]
+        else:
+            reference, word_offsets = reference_of(uthmani_words(ayah))
+        if reference != clip.reference:
+            raise ValueError(f"{clip.audio_filename}: {ayah} has another reference than its "
+                             "timing was taken against")
+        offsets[ayah] = tuple(word_offsets)
+    return offsets
+
+
+def plan_half(clips: Iterable[TimedClip], registry: Mapping[str, StagedClip],
+              words_path: Path | None = None) -> list[PlantPair]:
+    """Every plant every distinct recording of one half allows."""
+    distinct = unique_recordings(clips)
+    offsets = ayah_offsets(distinct, registry, words_path)
+    return [pair for clip in distinct
+            for pair in plan_plants(clip, offsets[registry[clip.audio_filename].surah_ayah])]
+
+
+def _generate(args) -> None:
+    """Plan, render and check both halves; write the manifest, the summary, the worklist and
+    its words. The audio goes to ``--out-dir/audio`` and stays there."""
+    from .audio import read_audio
+
+    registry = load_staged_clips()
+    halves = {TRAIN: read_timed_clips(args.train_timed),
+              EVAL: read_timed_clips(args.eval_timed)}
+    expected_use = {TRAIN: "synthetic_edit", EVAL: PLANTED_EDIT}
+    for split, clips in halves.items():
+        for clip in clips:
+            if expected_use[split] not in registry[clip.audio_filename].uses:
+                raise ValueError(f"{clip.audio_filename}: not staged for the {split} half")
+    cache: dict[str, np.ndarray] = {}
+
+    def audio(name: str) -> np.ndarray:
+        if name not in cache:
+            verify_staged(registry[name], args.audio_dir)
+            cache[name] = read_audio(args.audio_dir / name, dtype="float32")[0]
+        return cache[name]
+
+    out_dir = args.out_dir / "audio"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    items: list[dict] = []
+    refused: Counter = Counter()
+    for split, clips in halves.items():
+        pairs = plan_half(clips, registry, args.words)
+        rendered, refused_here = render_plant_pairs(pairs, audio)
+        refused.update({f"{split} {reason}": count for reason, count in refused_here.items()})
+        for pair in pairs:
+            for role, plant in rendered.get(pair.pair_id, {}).items():
+                item_id = f"{pair.pair_id}:{role}"
+                output = write_item(plant.samples, out_dir / output_filename(item_id))
+                items.append(item_record(pair, role, registry[pair.audio_filename], plant,
+                                         output, split))
+    if not items:
+        raise SystemExit("no pair survived rendering")
+    check_manifest(items)
+    check_split(items)
+    check_disjoint([item for item in items if item["split"] == TRAIN])
+    check_unused_eval_sources(items, registry)
+
+    items.sort(key=lambda item: item["item_id"])
+    with open(PLANTS_PATH, "w", encoding="utf-8") as f:
+        for item in items:
+            f.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + "\n")
+    sites = write_blind_check(items)
+    summary = {
+        "salt": SALT,
+        "fade_samples": FADE,
+        "min_periods": MIN_PERIODS,
+        "halves": {
+            split: {
+                "clips": len(unique_recordings(clips)),
+                "timed_clips": len(clips),
+                "pairs": len({item["pair_id"] for item in items if item["split"] == split}),
+                "items": sum(item["split"] == split for item in items),
+                "reciters": len({item["source"]["reciter_id"]
+                                 for item in items if item["split"] == split}),
+            }
+            for split, clips in halves.items()
+        },
+        "refused": dict(sorted(refused.items())),
+        "render_paths": dict(sorted(Counter(
+            f"{item['role']} {item['render']['path']}" for item in items).items())),
+        "output_seconds": round(sum(i["output"]["num_samples"] for i in items) / 16000, 1),
+        "blind_check": dict(sorted(Counter(
+            f"{i['label']} {i['split']}" for i in items).items())),
+        "max_peak": max(item["output"]["peak"] for item in items),
+    }
+    write_text_atomically(SUMMARY_PATH, json.dumps(
+        summary, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    print(json.dumps({**summary, "blind_check": len(sites)}, indent=2, ensure_ascii=False))
+
+
+def _blind_check(args) -> None:
+    """Redraw the worklist and its words from the committed manifest (no audio needed)."""
+    items = read_items()
+    check_split(items)
+    sites = write_blind_check(items)
+    print(json.dumps({"items": len(sites), "stratum_population": len(items)}))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    stage = commands.add_parser("stage", help="stage unseen-shard clips for the eval half")
+    stage.add_argument("--index", type=Path, required=True,
+                       help="shard index of the h448-unseen shards")
+    stage.add_argument("--clips", type=Path, required=True,
+                       help="JSONL of the selected clips (rows with audio_filename)")
+    stage.add_argument("--audio-dir", type=Path, required=True)
+    stage.add_argument("--shard-cache", type=Path, required=True)
+    decode = commands.add_parser("decode", help="time the staged eval clips (GPU)")
+    decode.add_argument("--clips", type=Path, default=None,
+                        help="the clips to decode (default: every staged planted-edit clip)")
+    decode.add_argument("--audio-dir", type=Path, required=True)
+    decode.add_argument("--out", type=Path, required=True)
+    decode.add_argument("--device", default="cuda")
+    generate = commands.add_parser("generate", help="render both halves, the manifest and the "
+                                                   "worklist")
+    generate.add_argument("--train-timed", type=Path, required=True,
+                          help="#88's timed frame clips (synthetic_edits/base_frames.json)")
+    generate.add_argument("--eval-timed", type=Path, required=True,
+                          help="the eval half's timed clips (decode --out)")
+    generate.add_argument("--audio-dir", type=Path, required=True,
+                          help="where both halves' staged WAVs are")
+    generate.add_argument("--out-dir", type=Path, required=True,
+                          help="the run's own directory; rendered audio goes to "
+                               "<out-dir>/audio")
+    generate.add_argument("--words", type=Path, default=None,
+                          help="the words of the ayat (the edit-check words format); default: "
+                               "phonetize them with the installed quran-transcript")
+    commands.add_parser("blind-check", help="redraw the worklist from the manifest")
+    args = parser.parse_args()
+    commands_by_name = {"stage": _stage, "decode": _decode, "generate": _generate,
+                        "blind-check": _blind_check}
+    commands_by_name[args.command](args)
+
+
+if __name__ == "__main__":
+    main()

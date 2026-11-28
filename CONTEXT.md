@@ -69,8 +69,9 @@ commit, ADR, or script, use the term as defined here and avoid the listed synony
 ## Phonemes & Model
 
 **Phoneme**
-: A model output token — a discrete Arabic character class from the CTC vocabulary (43 classes).
-  Represents a unit of pronunciation, not a linguistic phoneme.
+: A model output token — a discrete Arabic character class from the CTC vocabulary. The teacher
+  (and Muraja) has 43; the student adds sukun as class 43, for 44. Represents a unit of
+  pronunciation, not a linguistic phoneme.
 : _Avoid_: Character, letter, token (too generic)
 
 **Phoneme map**

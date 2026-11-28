@@ -51,8 +51,9 @@ _RESIDUAL_SCALARS: frozenset[str] = frozenset(
 
 # Tajweed variant → base consonant. The phoneme data marks ghunna (nasal) sounds
 # with tajweed-specific characters, but the Wav2Vec2-BERT model emits the regular
-# consonant, so we fold the variants onto their base.
-_TAJWEED_EQUIVALENTS: dict[str, str] = {
+# consonant, so we fold the variants onto their base. Public: the phoneme
+# vocabulary's grading fold merges the same classes, from this one table.
+TAJWEED_EQUIVALENTS: dict[str, str] = {
     "\u06FE": "\u0645",  # ۾ (ghunna mim) → م
     "\u06BA": "\u0646",  # ں (ghunna nun) → ن
 }
@@ -101,7 +102,7 @@ def cluster_offsets(text: str) -> list[int]:
 
 def _folded_core(scalar: str) -> str:
     """The tajweed-folded core for ``scalar`` (identity if not a core scalar)."""
-    return _TAJWEED_EQUIVALENTS.get(scalar, scalar)
+    return TAJWEED_EQUIVALENTS.get(scalar, scalar)
 
 
 def normalize_phonemes(text: str) -> PhonemeNormalization:

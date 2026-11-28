@@ -35,6 +35,7 @@ from pathlib import Path
 
 from tadabur.tlog_index import read_jsonl, write_json, write_shard
 from tadabur.tlog_tranches import GATING
+from training import lineage
 from training.nonpro_decode import item_key
 
 from .mined_decode import MINED_PREFIX
@@ -177,7 +178,9 @@ def merge_mined_decodes(parts_dir: Path, out_dir: Path, *,
 
     ``meta.json`` carries the provenance, the per-model row counts, the row count per
     ``label_source``, the un-phonetizable listing and the producers' identity records — the
-    weights that actually decoded, keyed as ``tlog.mined/<model>``.
+    weights that actually decoded, keyed as ``tlog.mined/<model>``. Those weights are also the
+    ``provenance.json`` parents, with the pooled files hashed as its label files (#334,
+    ADR-0014): an excluded decoder refuses the merge before a label file is written.
 
     Phase B consumes none of phase A's committed ``word_times``: phase A reads the gating rows
     and phase B the reported rows, and a clip belongs to exactly one stratum, so the two sets
@@ -200,9 +203,13 @@ def merge_mined_decodes(parts_dir: Path, out_dir: Path, *,
                          for line in found)
         pooled[model] = sorted(lines, key=lambda line: line["key"])
     identities = _mined_identities(parts_dir, models)
+    parents = lineage.identity_parents(identities)
+    # refuse weights that may not label this corpus before any label file is written
+    lineage.require_clean({"parents": parents})
     label_sources = Counter(row["label_source"] for tranche in PHASE_B_TRANCHES
                             for row in manifests[tranche].values())
     out_dir = Path(out_dir)
+    label_files = [out_dir / f"{MINED_PREFIX}.{model}.jsonl.gz" for model in models]
     out_dir.mkdir(parents=True, exist_ok=True)
     for model, lines in pooled.items():
         write_shard(lines, out_dir / f"{MINED_PREFIX}.{model}.jsonl.gz")
@@ -212,6 +219,9 @@ def merge_mined_decodes(parts_dir: Path, out_dir: Path, *,
                 "unphonetizable": _listing(unphonetizable, PHASE_B_TRANCHES),
                 "identities": identities},
                out_dir / "meta.json")
+    lineage.write_provenance(
+        out_dir, kind="label", source="tlog", parents=parents,
+        data_slices=_tranche_slices(PHASE_B_TRANCHES), label_files=label_files)
     return {model: len(lines) for model, lines in pooled.items()}
 
 
@@ -233,7 +243,9 @@ def merge_phase_c_decodes(parts_dir: Path, out_dir: Path, *,
     compared on ``key`` with ``spans`` ignored — sorted by key, each line gaining its
     ``tranche``) and ``meta.<model>.json``.
     The meta is never ``meta.json``: that is phase B's committed file, and phase C must leave it
-    byte-identical. Returns each output's row count.
+    byte-identical. ``provenance.json`` records the weights that decoded and hashes both pooled
+    files (#334, ADR-0014), so an excluded decoder refuses the merge before anything is
+    written. Returns each output's row count.
     """
     if set(rows) != set(PHASE_C_TRANCHES):
         raise ValueError(f"the phase C merge takes exactly the phase C tranches "
@@ -253,11 +265,16 @@ def merge_phase_c_decodes(parts_dir: Path, out_dir: Path, *,
                 pooled["mined"].append({**line, "tranche": tranche,
                                         "label_source": row["label_source"]})
     identities = _mined_identities(parts_dir, models)
+    parents = lineage.identity_parents(identities)
+    # phase C is round 3's own decode: refuse it up front if those weights are excluded
+    lineage.require_clean({"parents": parents})
     label_sources = Counter(row["label_source"] for tranche in PHASE_C_TRANCHES
                             for row in manifests[tranche].values()
                             if row["stratum"] != GATING)
     counts = {models[0]: {kind: len(lines) for kind, lines in pooled.items()}}
     out_dir = Path(out_dir)
+    label_files = [out_dir / f"{prefix}.{models[0]}.jsonl.gz"
+                   for prefix in POOL_PREFIXES.values()]
     out_dir.mkdir(parents=True, exist_ok=True)
     for kind, prefix in POOL_PREFIXES.items():
         write_shard(sorted(pooled[kind], key=lambda line: line["key"]),
@@ -267,6 +284,9 @@ def merge_phase_c_decodes(parts_dir: Path, out_dir: Path, *,
                 "unphonetizable": _listing(unphonetizable, PHASE_C_TRANCHES),
                 "identities": identities},
                out_dir / f"meta.{models[0]}.json")
+    lineage.write_provenance(
+        out_dir, kind="label", source="tlog", parents=parents,
+        data_slices=_tranche_slices(PHASE_C_TRANCHES), label_files=label_files)
     return counts
 
 
@@ -296,6 +316,11 @@ def _validated_lines(parts_dir: Path, tranche: str, model: str,
                          f"(first {missing[:1]}), {len(extra)} not in the selection "
                          f"(first {extra[:1]})")
     return found
+
+
+def _tranche_slices(tranches: Sequence[str]) -> list[dict]:
+    """The tranches a merge pooled, as a label manifest records its data slices."""
+    return [{"name": "tranche", "value": tranche} for tranche in tranches]
 
 
 def _listing(unphonetizable: Mapping[str, Sequence[Mapping]],

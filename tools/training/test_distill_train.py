@@ -542,10 +542,13 @@ def test_the_run_config_records_the_warm_start(tmp_path):
     import json
 
     config = dt.TrainConfig(preset="h448", audio_root="clips", out_dir=str(tmp_path))
-    dt.write_run_config(tmp_path, config, Path("/box/issue-94/checkpoint.pt"), True)
+    warm_start = tmp_path / "checkpoints" / "h448_stream" / "checkpoint.pt"
+    warm_start.parent.mkdir(parents=True)
+    warm_start.write_bytes(b"#334's provenance hashes the warm start")
+    dt.write_run_config(tmp_path, config, warm_start, True)
     record = json.loads((tmp_path / dt.CONFIG_FILENAME).read_text(encoding="utf-8"))
     assert record["initialisation"] == {
-        "init_from": "/box/issue-94/checkpoint.pt",
+        "init_from": str(warm_start),
         "init_weights": "ema",
     }
     assert record["preset"] == "h448"  # the config itself stays flat

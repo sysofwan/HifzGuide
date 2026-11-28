@@ -69,6 +69,7 @@ from tadabur.tlog_mining import merge, mined_decode, selection
 from tadabur.tlog_mining.batch import BatchResult
 from tadabur.tlog_mining.selection import phase_a_rows, phase_b_rows, require_phase
 from tadabur.tlog_pass1 import read_jsonl_gz
+from training import lineage
 from training.aug_readout_spec import CONSONANT3, R3_CANDIDATE_SHA256
 from training.nonpro_decode import item_key
 
@@ -79,6 +80,12 @@ ROUND2_GATING = (REPO / "tools" / "tadabur" / "consonant2_readout" / "decodes"
 MINING_DECODES = REPO / "tools" / "tadabur" / "tlog_mining" / "decodes"
 MODEL = "r3_candidate_ema"
 MODELS = (MODEL,)
+
+#: The merge tests pool an allowed decoder: the committed phase C model is excluded lineage
+#: (#334, ADR-0014), which the guard refuses as a label producer. What the merge does is
+#: model-agnostic, so its fixture decodes with h448.
+MERGE_MODEL = "h448"
+MERGE_MODELS = (MERGE_MODEL,)
 
 
 def _round3(directory: Path, *, choice=None, verdict="pass") -> Path:
@@ -260,7 +267,7 @@ def _line(row: dict, model: str) -> dict:
             "checks": [{"hop": model}], "spans": f"{model}:spans"}
 
 
-def _write_parts(parts: Path, rows, *, models=MODELS, skip=(), extra=None) -> None:
+def _write_parts(parts: Path, rows, *, models=MERGE_MODELS, skip=(), extra=None) -> None:
     extra = extra or {}
     for tranche, tranche_rows in rows.items():
         for model in models:
@@ -279,7 +286,7 @@ def _write_parts(parts: Path, rows, *, models=MODELS, skip=(), extra=None) -> No
 def _merge(tmp_path, rows, listed):
     return merge.merge_phase_c_decodes(tmp_path / "parts", tmp_path / "out", rows=rows,
                                  unphonetizable=listed, provenance={"code_sha": "abc"},
-                                 models=MODELS)
+                                 models=MERGE_MODELS)
 
 
 def _names(tmp_path) -> list[str]:
@@ -291,13 +298,14 @@ def test_the_merge_writes_mined_and_gating_files_and_its_own_meta_never_phase_bs
     rows, listed = _inputs()
     _write_parts(tmp_path / "parts", rows)
     _merge(tmp_path, rows, listed)
-    assert _names(tmp_path) == sorted([f"tlog.mined.{MODEL}.jsonl.gz",
-                                       f"tlog.gating.{MODEL}.jsonl.gz", f"meta.{MODEL}.json"])
+    assert _names(tmp_path) == sorted([f"tlog.mined.{MERGE_MODEL}.jsonl.gz",
+                                       f"tlog.gating.{MERGE_MODEL}.jsonl.gz",
+                                       f"meta.{MERGE_MODEL}.json", lineage.FILENAME])
     by_key = {item_key(row["audio_path"]): (tranche, row)
               for tranche in MINED for row in rows[tranche]}
     for kind, wanted in (("mined", lambda row: row["stratum"] != "gating"),
                          ("gating", lambda row: row["stratum"] == "gating")):
-        lines = read_jsonl_gz(tmp_path / "out" / f"tlog.{kind}.{MODEL}.jsonl.gz")
+        lines = read_jsonl_gz(tmp_path / "out" / f"tlog.{kind}.{MERGE_MODEL}.jsonl.gz")
         assert [line["key"] for line in lines] == sorted(line["key"] for line in lines)
         expected = {key for key, (_, row) in by_key.items() if wanted(row)}
         assert {line["key"] for line in lines} == expected and len(lines) == len(expected) == (
@@ -306,7 +314,8 @@ def test_the_merge_writes_mined_and_gating_files_and_its_own_meta_never_phase_bs
             tranche, row = by_key[line["key"]]
             assert line["tranche"] == tranche and line["stratum"] == row["stratum"]
             assert line["assigned_label"] == row["assigned_label"]
-            assert line["spans"] == f"{MODEL}:spans" and line["checks"] == [{"hop": MODEL}]
+            assert line["spans"] == f"{MERGE_MODEL}:spans" and line["checks"] == [
+                {"hop": MERGE_MODEL}]
             if kind == "mined":
                 assert line["label_source"] == row["label_source"]
 
@@ -315,8 +324,8 @@ def test_the_meta_reports_label_sources_of_the_mined_rows_the_listing_and_the_id
     rows, listed = _inputs()
     _write_parts(tmp_path / "parts", rows)
     _merge(tmp_path, rows, listed)
-    meta = json.loads((tmp_path / "out" / f"meta.{MODEL}.json").read_text(encoding="utf-8"))
-    assert meta["code_sha"] == "abc" and meta["models"] == [MODEL]
+    meta = json.loads((tmp_path / "out" / f"meta.{MERGE_MODEL}.json").read_text(encoding="utf-8"))
+    assert meta["code_sha"] == "abc" and meta["models"] == [MERGE_MODEL]
     assert meta["label_sources"] == dict(Counter(
         row["label_source"] for tranche in MINED for row in rows[tranche]
         if row["stratum"] != "gating"))
@@ -324,19 +333,21 @@ def test_the_meta_reports_label_sources_of_the_mined_rows_the_listing_and_the_id
                   for entry in meta["unphonetizable"]) == sorted(
         (tranche, item_key(row["audio_path"]), "55:17") for tranche in MINED
         for row in listed[tranche])
-    assert set(meta["identities"]) == {f"tlog.mined/{MODEL}"}
-    assert meta["identities"][f"tlog.mined/{MODEL}"]["identity"] == {"model_ref": MODEL}
+    assert set(meta["identities"]) == {f"tlog.mined/{MERGE_MODEL}"}
+    assert meta["identities"][f"tlog.mined/{MERGE_MODEL}"]["identity"] == {
+        "model_ref": MERGE_MODEL}
 
 
 @pytest.mark.parametrize("problem", ["missing gating", "missing mined", "repeated", "listed",
                                      "absent model"])
 def test_a_partial_or_foreign_part_is_refused_and_nothing_is_written(tmp_path, problem):
     rows, listed = _inputs()
-    skip = {"missing gating": {("confirm.2", MODEL, 1)},
-            "missing mined": {("confirm.2", MODEL, 5)}}.get(problem, ())
+    skip = {"missing gating": {("confirm.2", MERGE_MODEL, 1)},
+            "missing mined": {("confirm.2", MERGE_MODEL, 5)}}.get(problem, ())
     extra = {"listed": {"confirm.1": listed["confirm.1"]},
              "repeated": {"confirm.1": rows["confirm.1"][:1]}}.get(problem)
-    _write_parts(tmp_path / "parts", rows, models=() if problem == "absent model" else MODELS,
+    _write_parts(tmp_path / "parts", rows,
+                 models=() if problem == "absent model" else MERGE_MODELS,
                  skip=skip, extra=extra)
     with pytest.raises(ValueError):
         _merge(tmp_path, rows, listed)

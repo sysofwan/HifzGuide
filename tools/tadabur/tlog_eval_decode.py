@@ -89,6 +89,7 @@ from .tlog_index import (commit_of, head_sha, provenance, read_jsonl, sha256_fil
 from .tlog_pass1 import read_jsonl_gz, shard_rows
 from .tlog_pool import default_audio, row_key
 from .tlog_tranches import CONFIRM_ROLES, GATING, TRANCHES_DIR, load_tranche, require_claim
+from training import lineage
 from training.aug_readout_gate import look_models, model_spec
 from training.aug_readout_spec import (C95_SHA256, CANDIDATE_SHA256, CONSONANT1, CONSONANT2,
                                        SPECS, RoundSpec, tlog_round)
@@ -521,6 +522,10 @@ def merge_decodes(parts_dir: Path, out_dir: Path, *, manifest_path: Path,
     A labelled row's ``word_from``/``word_to`` become the clip's identified span
     (:func:`ident_spans`), not the whole ayah's; a labelled row the identified tree does not
     cover keeps the span its decode recorded, and ``meta["word_spans"]["fallback"]`` counts it.
+
+    ``provenance.json`` records the weights that decoded and hashes the pooled files (#334,
+    ADR-0014), so a parts directory whose identity is excluded lineage refuses the merge before
+    any label file is written.
     """
     selected = gating_rows(read_jsonl(Path(manifest_path)))
     expected = {item_key(row["audio_path"]) for row in selected}
@@ -528,7 +533,12 @@ def merge_decodes(parts_dir: Path, out_dir: Path, *, manifest_path: Path,
                 if row["filename_label"] is not None}
     spans = ident_spans()
     identified = sorted(labelled & set(spans))
+    identities = _part_identities(parts_dir, models)
+    parents = lineage.identity_parents(identities)
+    lineage.require_clean({"parents": parents})
+    manifest_sha256 = sha256_file(Path(manifest_path))
     out_dir = Path(out_dir)
+    label_files = [out_dir / f"tlog.look.{model}.jsonl.gz" for model in models]
     out_dir.mkdir(parents=True, exist_ok=True)
     counts = {}
     for model in models:
@@ -550,7 +560,7 @@ def merge_decodes(parts_dir: Path, out_dir: Path, *, manifest_path: Path,
                 line["word_from"], line["word_to"] = span
         write_shard(lines, out_dir / f"tlog.look.{model}.jsonl.gz")
         counts[model] = len(lines)
-    write_json({**provenance, "manifest_sha256": sha256_file(Path(manifest_path)),
+    write_json({**provenance, "manifest_sha256": manifest_sha256,
                 "manifest_rows": len(expected), "models": list(models), "rows": counts,
                 "word_spans": {"rule": "the clip's S6 identified word_from/word_to "
                                        "(tlog/ident/look), joined by the row key",
@@ -558,6 +568,12 @@ def merge_decodes(parts_dir: Path, out_dir: Path, *, manifest_path: Path,
                                "identified": len(identified),
                                "fallback": len(labelled) - len(identified)}},
                out_dir / "meta.json")
+    lineage.write_provenance(
+        out_dir, kind="label", source="tlog", parents=parents,
+        data_slices=[{"name": "tranche", "value": LOOK},
+                     {"name": "manifest", "path": str(manifest_path),
+                      "sha256": manifest_sha256}],
+        label_files=label_files)
     return counts
 
 
@@ -575,6 +591,8 @@ def merge_confirm_decodes(parts_dir: Path, out_dir: Path, *, manifests: Mapping[
     alone. One gzipped file per model, ``tlog.confirm.<model>.jsonl.gz``, and
     ``meta.confirm.json`` (never the look's ``meta.json``) with each tranche's
     :func:`tadabur.tlog_tranches.claim_record` under ``claims`` when the caller supplies them.
+    ``provenance.json`` records the producers' identities and hashes the pooled files (#334,
+    ADR-0014), and an excluded producer refuses the merge before any label file is written.
     """
     tranches = spec.confirm_tranches
     if set(manifests) != set(tranches):
@@ -610,18 +628,25 @@ def merge_confirm_decodes(parts_dir: Path, out_dir: Path, *, manifests: Mapping[
                                  f"(first {extra[:1]})")
             lines.extend({**line, "tranche": role} for line in found)
         pooled[model] = sorted(lines, key=lambda line: line["key"])
+    identities = _part_identities(parts_dir, models)
+    parents = lineage.identity_parents(identities)
+    lineage.require_clean({"parents": parents})
     out_dir = Path(out_dir)
+    label_files = [out_dir / f"tlog.confirm.{model}.jsonl.gz" for model in models]
     out_dir.mkdir(parents=True, exist_ok=True)
     counts = {}
     for model, lines in pooled.items():
         write_shard(lines, out_dir / f"tlog.confirm.{model}.jsonl.gz")
         counts[model] = len(lines)
     meta = {**provenance, "tranches": list(tranches), "models": list(models),
-            "rows": counts,
-            "identities": _part_identities(parts_dir, models)}
+            "rows": counts, "identities": identities}
     if claims is not None:
         meta["claims"] = {role: dict(record) for role, record in claims.items()}
     write_json(meta, out_dir / "meta.confirm.json")
+    lineage.write_provenance(
+        out_dir, kind="label", source="tlog", parents=parents,
+        data_slices=[{"name": "tranche", "value": role} for role in tranches],
+        label_files=label_files)
     return counts
 
 

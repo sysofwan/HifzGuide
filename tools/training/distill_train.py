@@ -61,6 +61,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from training import lineage
 from training.decoding import averaged_state
 from training.distill_data import (
     DistillWindowDataset,
@@ -692,17 +693,60 @@ def preflight(
     return peak_gib, fits
 
 
+def _run_parents(config: TrainConfig, init_from: Path | None) -> list[dict]:
+    """The run's parents: its warm start with the digest of its bytes, then the KL teacher."""
+    parents = []
+    if init_from is not None:
+        source = Path(init_from)
+        parent = {"name": source.parent.name or source.stem, "path": str(source)}
+        # refuse an excluded warm start by path before hashing a 1.9 GB checkpoint
+        lineage.require_clean({"parents": [parent]})
+        from tadabur.tlog_index import sha256_file
+
+        parent["sha256"] = sha256_file(source)
+        parents.append(parent)
+    parents.append(lineage.base_parent(config.teacher_revision))
+    return parents
+
+
+def _run_data_slices(config: TrainConfig) -> list[dict]:
+    """What the run reads: the validation clips, the streamed rows and their pinned digests."""
+    slices = [{"name": "audio_root", "path": config.audio_root}]
+    if config.stream_shards:
+        slices.append({"name": "stream_shards", "value": config.stream_shards})
+    for name in ("exposure_use", "mix"):
+        if value := getattr(config, name):
+            slices.append({"name": name, "value": value})
+    for name in ("tlog_schedule", "frame_manifest", "tlog_after"):
+        if path := getattr(config, name):
+            slices.append({"name": name, "path": path,
+                           "sha256": getattr(config, f"{name}_sha256")})
+    return slices
+
+
 def write_run_config(
     out_dir: Path, config: TrainConfig, init_from: Path | None, use_ema: bool
 ) -> None:
-    """Write the run's config, plus the warm start it was given.
+    """Write the run's provenance and config, plus the warm start it was given.
 
     The warm start is provenance, not config: a resume restores weights from the checkpoint
     and never reads ``--init-from``, so it must not join :data:`RESUME_CRITICAL_FIELDS` (which
     compares a checkpoint's config against a resume's). It is still recorded, because which
     weights a run learned on top of defines the run and is not recoverable from the
     checkpoint it produced.
+
+    ``lineage.FILENAME`` beside the config records the parents with their digests, what the
+    run reads and where its data comes from, and it is written first: an excluded warm start
+    or teacher refuses the run before either file (or a checkpoint) exists (#334, ADR-0014).
     """
+    lineage.write_provenance(
+        out_dir,
+        kind="train",
+        parents=_run_parents(config, init_from),
+        data_slices=_run_data_slices(config),
+        # a streamed run (or a mix with one) trains on tlog rows; otherwise on a clip directory
+        source="tlog" if config.stream_shards or config.mix else "audio-root",
+    )
     (out_dir / CONFIG_FILENAME).write_text(
         json.dumps(
             {

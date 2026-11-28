@@ -75,6 +75,7 @@ from pathlib import Path
 
 import torch
 
+from training import lineage
 from training.distill_student import (
     PRESETS,
     TEACHER_HIDDEN_SIZE,
@@ -957,6 +958,12 @@ def main() -> None:
         del random_student
 
     write_checkpoint(args.out, student, spec, report)
+    # the checkpoint is a sub-network of the base teacher, and nothing else (#334, ADR-0014):
+    # the manifest sits beside it for the run that consumes it with --init-from
+    lineage.write_provenance(
+        args.out.parent, kind="train", parents=[lineage.base_parent()],
+        data_slices=[{"name": "audio_root", "path": str(args.audio_root)}],
+        source="audio-root")
 
     if args.json:
         print(json.dumps(report, indent=2))

@@ -213,6 +213,38 @@ def test_a_resume_with_a_clean_checkpoint_keeps_its_manifest_byte_identical(tmp_
     assert record["initialisation"] == {"init_from": str(warm), "init_weights": "ema"}
 
 
+def test_a_resume_refuses_a_warm_start_it_would_not_record(tmp_path):
+    """A clean run stopped before its first checkpoint: a warm start here is a new descent."""
+    out = tmp_path / "run"
+    config = _train_config(out)
+    dt.write_run_config(out, config, None, False)
+    config_path = out / dt.CONFIG_FILENAME
+    written = config_path.read_bytes()
+    manifest = (out / lineage.FILENAME).read_bytes()
+    warm = _checkpoint(tmp_path, "h448_stream", "checkpoint.pt")  # allowed, but unrecorded
+
+    with pytest.raises(SystemExit) as refusal:
+        dt.write_run_config(out, config, warm, True, resume=True)
+
+    assert "--init-from" in str(refusal.value)
+    assert config_path.read_bytes() == written
+    assert (out / lineage.FILENAME).read_bytes() == manifest
+
+
+def test_a_resume_with_a_checkpoint_may_still_name_a_warm_start(tmp_path):
+    """The restore overwrites the warm start, so the recorded parents stay the true ones."""
+    out = tmp_path / "run"
+    config = _train_config(out)
+    dt.write_run_config(out, config, None, False)
+    manifest = (out / lineage.FILENAME).read_bytes()
+    _checkpoint(tmp_path, "run", dt.CHECKPOINT_FILENAME)
+    warm = _checkpoint(tmp_path, "h448_stream", "checkpoint.pt")
+
+    dt.write_run_config(out, config, warm, True, resume=True)
+
+    assert (out / lineage.FILENAME).read_bytes() == manifest
+
+
 # --- labelling --------------------------------------------------------------------------------
 
 

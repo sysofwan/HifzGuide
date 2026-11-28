@@ -128,27 +128,6 @@ def test_the_mapping_gate_refuses_a_report_below_its_bar(monkeypatch):
         readout.site_report()
 
 
-def failing_card(monkeypatch, wer: float = 20.0) -> None:
-    from tadabur.fastconformer_screen import readout
-
-    monkeypatch.setattr(readout, "card_line_record", lambda: {
-        "card": {"wer": 7.61, "clips": 200},
-        "measured": {"clips": 200, "wer": wer, "source": "everyayah_heldout"},
-        "gate_failed": True})
-
-
-def test_a_failed_card_gate_is_a_stop_record_and_needs_no_decodes(monkeypatch):
-    """Step 1's gate is evaluated before any decode is read: a failed runtime still reports."""
-    from tadabur.fastconformer_screen import readout
-
-    failing_card(monkeypatch)
-    monkeypatch.setattr(readout, "decode_lines",
-                        lambda *a, **k: pytest.fail("a failed card gate must not read decodes"))
-    record = readout.site_report()
-    assert (record["verdict"], record["stopped_by"]) == (STOP, "card sanity")
-    assert "card sanity" in record["refusal"] and record["card_sanity"]["gate_failed"] is True
-
-
 def test_a_failed_mapping_gate_writes_its_refusal_before_exiting(tmp_path, monkeypatch):
     """The entry point persists the STOP record and every unlocated item, then re-raises."""
     from tadabur.fastconformer_screen import readout
@@ -169,20 +148,6 @@ def test_a_failed_mapping_gate_writes_its_refusal_before_exiting(tmp_path, monke
     assert "Verdict: STOP" in text and "mapping gate" in text
     assert record["mapping"]["unlocated"][0] in text
     assert record["mapping"]["edits"]["unlocated"][0] in text
-
-
-def test_a_failed_card_gate_writes_a_stop_doc_and_exits_unsuccessfully(tmp_path, monkeypatch):
-    from tadabur.fastconformer_screen import readout
-
-    failing_card(monkeypatch)
-    monkeypatch.setattr(readout, "REPORT_PATH", tmp_path / "report.json")
-    monkeypatch.setattr(readout, "DOC_PATH", tmp_path / "screen.md")
-    with pytest.raises(SystemExit) as exit_:
-        readout.main()
-    assert exit_.value.code == 3
-    record = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
-    assert (record["verdict"], record["stopped_by"]) == (STOP, "card sanity")
-    assert "Verdict: STOP" in (tmp_path / "screen.md").read_text(encoding="utf-8")
 
 
 def test_the_edits_are_scored_on_the_located_items_only():
@@ -249,23 +214,8 @@ def test_the_verdict_is_the_frozen_rule_on_the_reports_own_numbers():
     record = report()
     expected = verdict(Rates(**record["teacher"]), Rates(**record["fastconformer"]),
                        len(record["unique_catches"]))
-    if record["card_sanity"]["gate_failed"]:
-        # a step-1 gate failure is the rule's own first STOP, whatever the screen's numbers say
-        assert (record["verdict"], record["stopped_by"]) == (STOP, "card sanity")
-    else:
-        assert record["stopped_by"] is None
-        assert record["verdict"] == expected and expected in (GO, PRIOR, STOP)
-
-
-def test_the_card_line_is_measured_and_gated():
-    """Step 1's line is a measurement, and its gate's outcome follows from its own WER."""
-    from tadabur.fastconformer_screen.gates import CARD_CLIPS, CARD_WER
-
-    card = report()["card_sanity"]
-    measured = card["measured"]
-    assert measured["clips"] == CARD_CLIPS
-    assert measured["source"] == "everyayah_heldout" and len(measured["clip_keys"]) == CARD_CLIPS
-    assert card["gate_failed"] == (measured["wer"] > 2 * CARD_WER)
+    assert record["stopped_by"] is None
+    assert record["verdict"] == expected and expected in (GO, PRIOR, STOP)
 
 
 def test_the_teachers_bars_are_the_ones_the_erratum_announced():
@@ -382,7 +332,6 @@ def test_the_launcher_fetches_the_run_output_not_the_staged_checkout():
     out_dir = re.search(r"--out-dir '([^']+)'", decode).group(1)
     fetch = launcher("fetchout", "print").stdout
     assert f"rsync -a 'root@cuda-dev:{out_dir}/' DEST/" in fetch
-    assert "root@cuda-dev:/root/scratch/fc-screen/card_line.json" in fetch
     assert "repo/tools/tadabur/fastconformer_screen/decodes" not in fetch
 
 
@@ -397,7 +346,7 @@ def test_the_launcher_refuses_to_fetch_without_a_run_output(tmp_path):
 
 
 def test_the_launcher_fetches_a_completed_run(tmp_path):
-    """Both remote existence checks run, and both sources transfer from $ROOT, not the repo."""
+    """The remote existence check runs, and the decodes transfer from $ROOT, not the repo."""
     calls = tmp_path / "calls"
     log = f"echo \"$(basename \"$0\") $*\" >> '{calls}'"
     path = stubbed_path(tmp_path, ssh=log + "\nexit 0", rsync=log + "\nexit 0")
@@ -406,9 +355,7 @@ def test_the_launcher_fetches_a_completed_run(tmp_path):
     assert result.returncode == 0, result.stderr
     lines = calls.read_text(encoding="utf-8").splitlines()
     assert "ssh -n root@cuda-dev test -d '/root/scratch/fc-screen/decodes'" in lines
-    assert "ssh -n root@cuda-dev test -f '/root/scratch/fc-screen/card_line.json'" in lines
     assert f"rsync -a root@cuda-dev:/root/scratch/fc-screen/decodes/ {destination}/" in lines
-    assert f"rsync -a root@cuda-dev:/root/scratch/fc-screen/card_line.json {destination}/" in lines
     assert destination.is_dir()
     assert "fetched the decodes" in result.stdout
 

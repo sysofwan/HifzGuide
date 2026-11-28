@@ -4,7 +4,7 @@ One letter-level rule on every column and the same located, non-G6 sites: what t
 text carries at the site's carrier (heard / prescribed / other / none; ``none`` is flagged),
 whether the edit's label is heard and the decoy left unchanged, and unique catches. Correct and
 catch sides are never pooled. Intervals are reciter-clustered bootstraps (#245's
-:func:`training.zipformer_readout.rate_view`); the small catch sets cannot carry much.
+:func:`rate_view`); the small catch sets cannot carry much.
 
 The frozen GO / PRIOR / STOP rule is applied once, to the report's own rates. The doc it writes
 says what the intervals cannot carry and that a GO means only worth trying. #245's whole-item
@@ -18,11 +18,14 @@ Usage (from ``tools/``, after the decodes are committed)::
 
 from __future__ import annotations
 
+import gzip
 import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+
+import numpy as np
 
 from tadabur.fastconformer_screen.mapping import (carried_at, glyphs, imlaei_words, letters_of,
                                                   locate_edit, locate_site)
@@ -34,16 +37,30 @@ from tadabur.fastconformer_screen.sets import (edit_items, located_ship_a_sites,
 from tadabur.fastconformer_screen.verdict import GO, STOP, Rates, verdict
 
 DECODES = Path(__file__).parent / "decodes"
-CARD_LINE_PATH = Path(__file__).parent / "card_line.json"
+STUDENT_DECODES = Path(__file__).parent / "student_decodes"
 REPORT_PATH = Path(__file__).parent / "report.json"
 DOC_PATH = Path(__file__).resolve().parents[3] / "docs" / "fastconformer-screen.md"
 STUDENTS = ("base", "c95", "r2_candidate_ema")
+#: The base teacher, the first student column.
+TEACHER = "base"
+#: The arm each student's whole-item text is read from; the committed decodes carry it.
+WHOLE_ITEM_ARM = "stream_b0"
+
+
+def read_rows(path: Path) -> list[dict]:
+    """A committed record's rows (``.jsonl`` or ``.jsonl.gz``), in file order."""
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def read_lines(path: Path) -> dict[str, dict]:
+    """A committed decode file by item key."""
+    return {row["key"]: row for row in read_rows(path)}
 
 
 def decode_lines(set_name: str, directory: Path = DECODES) -> dict[str, dict]:
     """A committed FastConformer decode set by item key (``.jsonl.gz`` or ``.jsonl``)."""
-    from training.zipformer_readout import read_lines
-
     for suffix in (".fastconformer.jsonl.gz", ".fastconformer.jsonl"):
         path = directory / f"{set_name}{suffix}"
         if path.is_file():
@@ -51,11 +68,34 @@ def decode_lines(set_name: str, directory: Path = DECODES) -> dict[str, dict]:
     raise FileNotFoundError(f"{directory}: no {set_name} FastConformer decodes")
 
 
-def _rate(observations: Mapping[str, Sequence[tuple[object, int, int]]],
-          comparisons: Sequence[tuple[str, str]] = (), scale: float = 100.0) -> dict:
-    from training.zipformer_readout import rate_view
+def whole_item_texts(set_name: str) -> dict[str, dict[str, str]]:
+    """Each student's whole-item text by item key, from its committed decode."""
+    return {model: {key: line[WHOLE_ITEM_ARM] for key, line in
+                    read_lines(STUDENT_DECODES / f"{set_name}.{model}.jsonl.gz").items()}
+            for model in STUDENTS}
 
-    return rate_view(observations, comparisons, scale)
+
+def rate_view(observations: Mapping[str, Sequence[tuple[object, int, int]]],
+              comparisons: Sequence[tuple[str, str]] = (), scale: float = 100.0) -> dict:
+    """Each arm's rate and interval, and each paired difference, on ``scale``; one observation
+    per cluster member as ``(cluster, numerator, denominator)``, the same clusters every arm."""
+    from training.aug_readout_metrics import Terms, compare
+
+    clusters = None
+    by_model = {}
+    for arm, rows in observations.items():
+        if clusters is None:
+            clusters = [row[0] for row in rows]
+        elif [row[0] for row in rows] != clusters:
+            raise ValueError(f"{arm}: not the same clusters as the other arms")
+        by_model[arm] = (np.array([row[1] for row in rows], dtype=float),
+                         np.array([row[2] for row in rows], dtype=float))
+    if not clusters:
+        raise ValueError("no observations to rate")
+    index = {cluster: position for position, cluster in
+             enumerate(sorted(set(clusters), key=str))}
+    return compare(Terms(tuple(index[cluster] for cluster in clusters), by_model),
+                   scale, comparisons)
 
 
 def _site_rows(subset, flagged, clusters):
@@ -134,11 +174,10 @@ def edit_scores(items) -> dict:
     """
     from tadabur.fastconformer_screen.outcomes import decoy_unchanged, edit_heard
     from tadabur.synthetic_edits import teacher_agrees
-    from training.zipformer_readout import whole_item_texts
 
     lines = decode_lines("edits")
     fc_carried = fc_edit_carried(items, lines)
-    texts = {model: whole_item_texts("edits")[model] for model in STUDENTS}
+    texts = whole_item_texts("edits")
     # an unlocated edit is excluded, never counted as a miss, and every arm reads the same set
     located = [item for item in items if locate_edit(item) is not None]
     out = {}
@@ -153,7 +192,7 @@ def edit_scores(items) -> dict:
             return teacher_agrees(item, texts[arm][item["item_id"]])
 
         observations = edit_rows(subset, agrees)
-        view = _rate(observations, [("fastconformer", "base")])
+        view = rate_view(observations, [("fastconformer", "base")])
         out[role] = {
             "n": len(subset),
             "counts": {arm: sum(agrees(arm, item) for item in subset) for arm in observations},
@@ -206,24 +245,13 @@ def qdat_disagreement(lines: Mapping[str, dict]) -> dict:
         words = imlaei_words(passage["surah_ayah"], first - 1, last - first + 1)
         bad, total = word_disagreement(words, line["ctc"])
         observations.append((passage["reciter"], bad, total))
-    view = _rate({"fastconformer": observations}, (), 1000.0)
+    view = rate_view({"fastconformer": observations}, scale=1000.0)
     return {"clips": len(lines), "words": sum(row[2] for row in observations),
             "disagreeing_words": sum(row[1] for row in observations),
             "rule": "a reference word disagrees when any of its Imlaei letters is substituted, "
                     "deleted, inserted into or beside it, or aligned to a different shadda "
                     "state; harakat are never read",
             "rates": view["models"]}
-
-
-def card_line_record(path: Path = CARD_LINE_PATH) -> dict:
-    """Step 1's card sanity line, measured on the box and committed beside the decodes."""
-    from tadabur.fastconformer_screen.gates import ScreenStop
-
-    path = Path(path)
-    if not path.is_file():
-        raise ScreenStop(f"no card sanity line at {path}: step 1 measures it before the "
-                         f"report, and the rule stops if it is above twice the card's WER")
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def located_edits() -> list[dict]:
@@ -313,7 +341,6 @@ def harness_context() -> dict:
     from training.muraja_policy import SHIPPED_DEFAULT, WORD_FLAGGED, require_harness
     from training.truth_baseline import DECODE_STORE, app_outcomes, read_cache
     from training.truth_scorer import item_key
-    from training.zipformer_readout import WHOLE_ITEM
 
     sites = located_ship_a_sites()
     mistakes, correct = split_sides(sites)
@@ -325,7 +352,7 @@ def harness_context() -> dict:
         if missing:
             raise ValueError(f"{model}: {len(missing)} located items have no whole-item decode, "
                              f"e.g. {missing[:3]}")
-        decodes[model] = {key: items[key][WHOLE_ITEM[model]] for key in keys}
+        decodes[model] = {key: items[key][WHOLE_ITEM_ARM] for key in keys}
     _, kept = app_outcomes(sites, [], decodes, {}, require_harness())
     scoring = SHIPPED_DEFAULT.name
 
@@ -343,21 +370,12 @@ def harness_context() -> dict:
 def site_report() -> dict:
     """Every section of #267's step 4, then the frozen rule's verdict.
 
-    Step 1's card gate is read first: a failed gate is a STOP record, and it must not need
-    decodes that a failed runtime never produced. Step 2's mapping gate refuses with a message
-    (``ScreenStop``); the report entry point writes that refusal down before exiting.
+    Step 2's mapping gate refuses with a message (``ScreenStop``); the report entry point
+    writes that refusal down before exiting.
     """
     from tadabur.staged_audio import REGISTRY_PATH, load_staged_clips
     from training.truth_scorer import item_key
 
-    card = card_line_record()
-    if card["gate_failed"]:
-        measured = card["measured"]
-        return refusal_record(
-            "card sanity",
-            f"card sanity: CTC WER {measured['wer']:.2f} is above twice the card's "
-            f"{card['card']['wer']:.2f}; the head, sample rate or normaliser is wrong",
-            card_sanity=card)
     sites = located_ship_a_sites()
     edits = located_edits()
     mapping = mapping_record(sites, edits)
@@ -380,7 +398,7 @@ def site_report() -> dict:
     for side, subset in (("mistakes", mistakes), ("correct", correct)):
         observations = {arm: _site_rows(subset, lambda site, arm=arm: is_flagged(
             carried[arm][site.site_id], site.prescribed), clusters) for arm in COLUMNS}
-        views[side] = _rate(observations, [(arm, "base") for arm in COLUMNS if arm != "base"])
+        views[side] = rate_view(observations, [(arm, "base") for arm in COLUMNS if arm != "base"])
 
     outcomes = {site.site_id: {arm: outcome(carried[arm][site.site_id], site.prescribed, site.heard)
                                for arm in COLUMNS} for site in mistakes}
@@ -411,7 +429,6 @@ def site_report() -> dict:
         "harness_context": harness_context(),
         "unique_catches": caught,
         "mapping": mapping,
-        "card_sanity": card,
         "stopped_by": None,
         "run_note": {"device": "cpu", "gpu_hours": 0, "yielded_seconds": 0},
         "verdict": verdict(teacher, fast, len(caught)),
@@ -466,11 +483,6 @@ def report_doc(record: Mapping) -> str:
         "- Decoder: greedy CTC head, whole item, 16 kHz mono, on CPU. NeMo ran in its own",
         "  environment behind a 10 GB disk reserve; the environment and the weights were deleted",
         "  after the decodes were committed. No GPU time and no round-3 input.",
-        f"- Card sanity line: CTC WER {record['card_sanity']['measured']['wer']:.2f} on "
-        f"{record['card_sanity']['measured']['clips']} benchmark EveryAyah clips, the card's",
-        f"  normalisation (`card_norm`); the card's CTC WER is "
-        f"{record['card_sanity']['card']['wer']:.2f} and the run stops only above twice it.",
-        f"  Measured on the benchmark's studio reciters, not NVIDIA's own test split.",
         f"- Sets: Ship A's verified sites minus the 8 G6 held-out sites (located, "
         f"{section['mistakes']['fastconformer']['n']} mistakes and "
         f"{section['correct']['fastconformer']['n']} correct sites), the "

@@ -88,7 +88,7 @@ class _Recording:
 def _stub_source(monkeypatch, groups, on_transcribe=None):
     """Replace the set's shard reader and the model with fakes: no shard, no audio, no NeMo."""
     from tadabur.fastconformer_screen import decode as module
-    from training import zipformer_screen_decode
+    from training import screen_sources
 
     def recordings(_set, _directory):
         return iter([_Recording(rows) for rows in groups])
@@ -101,8 +101,8 @@ def _stub_source(monkeypatch, groups, on_transcribe=None):
             spans.on_transcribe(len(spans.recorded))
         return f"text-{len(spans.recorded)}"
 
-    monkeypatch.setattr(zipformer_screen_decode, "recordings", recordings)
-    monkeypatch.setattr(zipformer_screen_decode, "pending_items", _pending)
+    monkeypatch.setattr(screen_sources, "recordings", recordings)
+    monkeypatch.setattr(screen_sources, "pending_items", _pending)
     monkeypatch.setattr(module, "transcribe", transcribe)
     return spans
 
@@ -155,9 +155,9 @@ class _CountingRecording:
 
 def _real_pending(monkeypatch, recordings):
     """The driver's own pending_items, over counting recordings (no stubbed generator)."""
-    from training import zipformer_screen_decode
+    from training import screen_sources
 
-    monkeypatch.setattr(zipformer_screen_decode, "recordings", lambda *a: iter(recordings))
+    monkeypatch.setattr(screen_sources, "recordings", lambda *a: iter(recordings))
 
 
 def test_an_existing_pause_file_stops_before_the_recording_is_loaded(tmp_path, monkeypatch):

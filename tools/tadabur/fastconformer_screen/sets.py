@@ -110,7 +110,7 @@ def teacher_bars() -> Rates:
     already reads the carrier. Computed from committed decodes, so it is pre-outcome.
     """
     from tadabur.fastconformer_screen.outcomes import is_flagged, student_carried
-    from training.zipformer_readout import TEACHER, whole_item_texts
+    from tadabur.fastconformer_screen.readout import TEACHER, whole_item_texts
 
     sites = located_ship_a_sites()
     mistakes, correct = split_sides(sites)

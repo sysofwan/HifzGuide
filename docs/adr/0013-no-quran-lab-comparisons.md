@@ -65,8 +65,9 @@ mitigation: the trained weights are the exposed artifact.
   <https://github.com/sysofwan/hifzguide-quranlab-comparison> (checkpoint sha256 `8490b63d…`,
   `89352371…`, `1193e211…`; exported with `training.publish_hf --ema`). Each zip's notice keeps
   the training corpora's own terms and credits (Tadabur is CC BY-NC 4.0) as the dataset owners'
-  terms, not as added licence terms. The private mini-v2 HF repository still carries the staged
-  CC BY-NC card; replace it with NPL-1.3 before it is ever made public.
+  terms, not as added licence terms. The private mini-v2 HF repository, which still carried the
+  staged CC BY-NC card, was deleted by the owner on 2026-11-28; the NPL repo is its weights'
+  only publication.
 - Timeline: #245 merged 2026-11-02 12:11 UTC; round-3 training started from `r2_candidate_ema`
   at 2026-11-02 18:05 UTC. Round 3 itself was never scored on Quran-Lab material.
 

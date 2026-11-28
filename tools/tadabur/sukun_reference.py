@@ -17,14 +17,16 @@ Each site is the **consonant** that carries the sukun and the case that names wh
   same rule, a word-final bare consonant before the next word);
 * :data:`SAKT` — the ``ۜ`` right after it says to read it sakin and pause briefly
   (``مَنۜ رَااقڇ``, the carrier is the ``ن``);
-* :data:`WAQF_FINAL` — no consonant follows it in the reference at all, so the pause at the
-  reference's end falls on it (``رَحِۦۦم``);
+* :data:`WAQF_FINAL` — no consonant follows it before the next pause, so the pause falls on
+  it: the reference's end (``رَحِۦۦم``), or, in a corrected segment that joins paused runs,
+  the end of the run it is in;
 * :data:`GEMINATE` — the first half of a doubled consonant (``رَببِ``, lam shamsiyya, or an
   idgham written as a doubled letter across a word boundary). It is ``harmless``: the
   sukun is real but nothing about the recitation distinguishes it, so a label drawn there
   tests nothing.
 
-Never a site: a consonant that carries a haraka, the madd letters ``ا ۥ ۦ``, the ghunna
+Never a site: a consonant that carries a vowel — a haraka or the imala fatha ``۪``
+(11:41 ``مَجڇر۪ــهَاا``, a vowel with no model class) — the madd letters ``ا ۥ ۦ``, the ghunna
 ``ں`` / ``۾``, and a run of three or more identical letters (a ghunna or madd elongation, or
 an idgham run like ``مَرَضَوووَلَهُم``) — no single one of them is a prescribed sukun.
 
@@ -54,6 +56,12 @@ from .truth_sites import CONSONANTS
 QALQALA = "ڇ"
 #: The sakt mark. The consonant before it is the carrier: read sakin, then pause briefly.
 SAKT_MARK = "ۜ"
+#: The imala fatha (``۪``, written ``۪ــ``: 11:41 ``مَجڇر۪ــهَاا``) — a vowel on the page with
+#: no model class, so the phonetizer's three harakat alone would read the ر as sakin.
+IMALA = "۪"
+#: Every vowel the phonetizer writes after a consonant: the three harakat plus the imala
+#: fatha. A consonant followed by one of them is vowelled, never prescribed a sukun.
+VOWELS = SHORT_VOWELS | {IMALA}
 
 MID_WORD = "mid_word"
 WASL_FINAL = "wasl_final"
@@ -78,16 +86,26 @@ class SukunSite:
     harmless: bool = False
 
 
-def sukun_sites(reference: str, offsets: Sequence[int]) -> list[SukunSite]:
+def sukun_sites(
+    reference: str, offsets: Sequence[int], pauses: Sequence[int] = ()
+) -> list[SukunSite]:
     """Every prescribed-sukun carrier of ``reference``, in reference order.
 
     ``offsets`` are the per-word character offsets (:func:`tadabur.waqf_segments.
     hafs_segment_reference`): they decide wasl-final from mid-word, since a wasl merge
     leaves no space where a word ends. The end of the reference is the pause.
+
+    ``pauses`` are the reference indices at which a new run begins after a pause, as
+    :func:`tadabur.waqf_correction.paused_segment` realizes a corrected segment's cuts (it
+    joins independently phonetized runs, each with its own waqf at its end): a run's last
+    consonant is :data:`WAQF_FINAL` too, for the same reason.
     """
     if not offsets or offsets[0] != 0 or offsets[-1] != len(reference) \
             or any(b <= a for a, b in zip(offsets, offsets[1:])):
         raise ValueError("word offsets do not partition the reference")
+    if any(b <= a for a, b in zip(pauses, pauses[1:])) \
+            or any(not 0 < pause < len(reference) for pause in pauses):
+        raise ValueError("pause indices do not split the reference")
     sites: list[SukunSite] = []
     for i, char in enumerate(reference):
         if char not in CONSONANTS:
@@ -101,30 +119,39 @@ def sukun_sites(reference: str, offsets: Sequence[int]) -> list[SukunSite]:
             if i + 2 >= len(reference) or reference[i + 2] != char:
                 sites.append(SukunSite(i, GEMINATE, harmless=True))
             continue
-        if following in SHORT_VOWELS:
+        if following in VOWELS:
             continue
         if following == SAKT_MARK:
             sites.append(SukunSite(i, SAKT))
             continue
-        sites.append(SukunSite(i, _case(reference, offsets, i)))
+        run_end = _run_end(pauses, i, len(reference))
+        sites.append(SukunSite(i, _case(reference, offsets, i, run_end)))
     return sites
 
 
-def _case(reference: str, offsets: Sequence[int], index: int) -> str:
-    """Where a sakin ``index`` sits: mid-word, wasl-final, or the reference's waqf."""
+def _run_end(pauses: Sequence[int], index: int, end: int) -> int:
+    """The end of the paused run ``index`` is in: the next pause, or the reference's end."""
+    following = bisect.bisect_right(pauses, index)
+    return pauses[following] if following < len(pauses) else end
+
+
+def _case(reference: str, offsets: Sequence[int], index: int, run_end: int) -> str:
+    """Where a sakin ``index`` sits: mid-word, wasl-final, or a run's waqf at ``run_end``."""
     following = next(
         (j for j in range(index + 1, len(reference)) if reference[j] in CONSONANTS), None
     )
-    if following is None:
+    if following is None or following >= run_end:
         return WAQF_FINAL
     word = bisect.bisect_right(offsets, index)
     return MID_WORD if bisect.bisect_right(offsets, following) == word else WASL_FINAL
 
 
-def sukun_case_counts(reference: str, offsets: Sequence[int]) -> Counter:
+def sukun_case_counts(
+    reference: str, offsets: Sequence[int], pauses: Sequence[int] = ()
+) -> Counter:
     """The sukun sites of one reference, by case: the capacity counts both the mining pool
     and the sealed panel report."""
-    return Counter(site.case for site in sukun_sites(reference, offsets))
+    return Counter(site.case for site in sukun_sites(reference, offsets, pauses))
 
 
 def sukun_by_ayah(

@@ -59,7 +59,8 @@ def _real(surah_ayah: str) -> tuple[str, list[int]]:
 #:   {p} the waqf-final consonant at the pause (``ءَحَد{p}ڇ``, ``رَحِۦۦم{p}``)
 #:   {g} the first half of a geminate: lam shamsiyya, or an idgham written as a doubled letter
 #: Never tagged: madd (ا ۥ ۦ), ikhfa ں and iqlab ۾, idgham runs of three (``مَرَضَوووَ`` 2:10),
-#: a consonant with a haraka (the connecting kasra of ``ءَنِ ع{m}بُدُ`` 71:3 is not sukun).
+#: a consonant with a haraka (the connecting kasra of ``ءَنِ ع{m}بُدُ`` 71:3 is not sukun), or
+#: one with the imala fatha ۪ (11:41 ``مَج{m}ڇر۪ــهَاا``: the ر is vowelled with imala).
 TABLE = {
     "1:1": "بِس{m}مِ ل{g}لَااهِ ر{g}رَح{m}مَاانِ ر{g}رَحِۦۦم{p}",
     "1:2": "ءَل{m}حَم{m}دُ لِل{g}لَااهِ رَب{g}بِ ل{m}عَاالَمِۦۦن{p}",
@@ -72,6 +73,8 @@ TABLE = {
     "2:10": "فِۦۦ قُلُۥۥبِهِممممَرَضُںںںفَزَاادَهُمُ ل{g}لَااهُ مَرَضَوووَلَهُم{w} عَذَاابُن{w}"
             " ءَلِۦۦمُ۾۾۾بِمَاا كَاانُۥۥ يَك{m}ذِبُۥۥن{p}",
     "71:3": "ءَنِ ع{m}بُدُ ل{g}لَااهَ وَت{g}تَقُۥۥهُ وَءَطِۦۦعُۥۥن{p}",
+    "11:41": "وَقَاالَ ر{m}كَبُۥۥ فِۦۦهَاا بِس{m}مِ ل{g}لَااهِ مَج{m}ڇر۪ــهَاا وَمُر{m}سَااهَاااا"
+             " ءِننننَ رَب{g}بِۦۦ لَغَفُۥۥرُر{g}رَحِۦۦم{p}",
 }
 
 

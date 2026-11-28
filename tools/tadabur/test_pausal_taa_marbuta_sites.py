@@ -80,3 +80,25 @@ def test_a_paused_taa_marbuta_site_is_not_mined():
         and _local_word(site.row.word_offsets, site.site.reference_index) == 17
         for site in mined
     )
+
+
+def test_the_pausal_haa_is_not_drawn_as_a_sukun_site():
+    # A corrected segment joins paused runs, each realized with its own waqf at its end: the
+    # run's last consonant (the pausal ه) is waqf-final, which Muraja exempts, and the combined
+    # reference alone would call it wasl-final because the next run's consonant follows.
+    from tadabur.sukun_reference import WASL_FINAL, WAQF_FINAL, sukun_sites
+    from tadabur.waqf_segments import hafs_paused_reference
+
+    base, h448, clip, registry = _fixture()
+    cuts = {(NAME, 0): (CUT,)}
+    corrected = pool_candidates([clip], {f"{NAME}#0": base}, {f"{NAME}#0": h448}, registry,
+                                _tanween, cuts=cuts)
+    words = _uthmani_words("2:254")
+    reference, offsets = hafs_paused_reference(words, (CUT,))
+    haa = max(i for i in range(offsets[17], offsets[18]) if reference[i] == "ه")
+    assert [(site.index, site.case) for site in sukun_sites(reference, offsets)
+            if site.index == haa] == [(haa, WASL_FINAL)]
+    assert [(site.index, site.case) for site in sukun_sites(reference, offsets, (offsets[CUT],))
+            if site.index == haa] == [(haa, WAQF_FINAL)]
+    assert not any(candidate.site.mark == "sukun"
+                   and candidate.site.reference_index == haa for candidate in corrected)

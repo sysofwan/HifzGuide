@@ -91,6 +91,7 @@ from .panel_seal import (
     SealedPanelError,
     unsealed,
 )
+from .sukun_reference import sukun_case_counts
 from .staged_audio import (
     SEALED_PANEL,
     IndexRow,
@@ -403,16 +404,19 @@ def panel_exposures(staged: Mapping[str, StagedClip]) -> list[Exposure]:
 
 def reference_capacity(clips: list[PanelClip]) -> dict:
     """The candidate sites the segments' realized references hold, per listening stratum
-    (:func:`tadabur.mining_pool.reference_counts`), read from the references alone. No
+    (:func:`tadabur.mining_pool.reference_counts` and
+    :func:`tadabur.sukun_reference.sukun_case_counts`), read from the references alone. No
     decode enters it, so it sizes mining without scoring anything."""
     total: Counter = Counter()
+    sukun: Counter = Counter()
     for clip in clips:
         for seg in clip.segments:
             total += reference_counts(seg.reference)
+            sukun += sukun_case_counts(seg.reference, seg.raw_word_offsets)
     return {
         "haraka_carriers": {name: total[name] for name in ("damma", "fatha", "kasra")},
         "reference_geminates": total["reference_geminates"],
-        "sukun_mid_word_carriers": total["sukun_mid_word_carriers"],
+        "sukun_sites": dict(sorted(sukun.items())),
         "pair_carriers": {pair: total[pair] for pair in TARGET_PAIRS},
     }
 

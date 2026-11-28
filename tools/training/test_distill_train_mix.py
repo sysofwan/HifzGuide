@@ -99,12 +99,15 @@ def test_a_changed_schedule_or_frame_manifest_is_refused_on_resume(tmp_path):
 def test_the_run_config_records_the_mix_the_hashes_and_the_warm_start(tmp_path):
     config = _mixed_config(tmp_path, frame_manifest_sha256="c" * 64)
     Path(config.out_dir).mkdir()
-    dt.write_run_config(Path(config.out_dir), config, Path("/box/issue-178/checkpoint.pt"), True)
+    warm_start = tmp_path / "checkpoints" / "h448_stream" / "checkpoint.pt"
+    warm_start.parent.mkdir(parents=True)
+    warm_start.write_bytes(b"#334's provenance hashes the warm start")
+    dt.write_run_config(Path(config.out_dir), config, warm_start, True)
     record = json.loads((Path(config.out_dir) / dt.CONFIG_FILENAME).read_text(encoding="utf-8"))
     assert record["mix"] == MIX
     assert record["tlog_schedule_sha256"] == sha256_file(SCHEDULE_PATH)
     assert record["frame_manifest_sha256"] == "c" * 64
-    assert record["initialisation"] == {"init_from": "/box/issue-178/checkpoint.pt",
+    assert record["initialisation"] == {"init_from": str(warm_start),
                                         "init_weights": "ema"}
 
 

@@ -197,18 +197,26 @@ def derive_corrections(verdicts_path: Path = VERDICTS_PATH,
     return sorted(found, key=lambda row: (row.audio_filename, row.start_sample, row.cut_word))
 
 
-def paused_segment(segment: PoolSegment, words: Sequence[str], cuts: Iterable[int]) -> PoolSegment:
-    """The segment realized with a waqf at each of ``cuts`` (absolute ayah word indices).
+def paused_segment(
+    segment: PoolSegment, words: Sequence[str], cuts: Iterable[int]
+) -> tuple[PoolSegment, tuple[int, ...]]:
+    """The segment realized with a waqf at each of ``cuts`` (absolute ayah word indices),
+    and the reference indices at which each paused run begins — the pause boundaries
+    :func:`tadabur.sukun_reference.sukun_sites` needs to call a run's last consonant
+    waqf-final.
 
     A cut outside the segment leaves it unchanged, so a correction list may be applied to
     every segment of a clip."""
     local = tuple(sorted({cut - segment.word_start for cut in cuts
                           if segment.word_start < cut < segment.word_end}))
     if not local:
-        return segment
+        return segment, ()
     reference, offsets = hafs_paused_reference(
         list(words[segment.word_start:segment.word_end]), local)
-    return replace(segment, reference=reference, raw_word_offsets=tuple(offsets))
+    return (
+        replace(segment, reference=reference, raw_word_offsets=tuple(offsets)),
+        tuple(offsets[cut] for cut in local),
+    )
 
 
 def write_corrections(rows: list[Correction], path: Path = CORRECTION_PATH) -> None:

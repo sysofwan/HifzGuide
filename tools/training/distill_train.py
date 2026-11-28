@@ -61,6 +61,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from tadabur.tlog_index import sha256_file
+from training import lineage
 from training.decoding import averaged_state
 from training.distill_data import (
     DistillWindowDataset,
@@ -692,27 +694,160 @@ def preflight(
     return peak_gib, fits
 
 
+def _path_parent(source: Path) -> dict:
+    """A recorded checkpoint as a parent: its name and path, refused if that path is excluded."""
+    parent = {"name": source.parent.name or source.stem, "path": str(source)}
+    lineage.require_clean({"parents": [parent]})
+    return parent
+
+
+def _checkpoint_parent(source: Path) -> dict:
+    """A checkpoint as a manifest parent: its path checked, then the digest of its bytes.
+
+    The path is refused before hashing a 1.9 GB checkpoint; the digest is checked after,
+    because a renamed copy of an excluded checkpoint is still that checkpoint.
+    """
+    parent = _path_parent(Path(source))
+    parent["sha256"] = sha256_file(source)
+    lineage.require_clean({"parents": [parent]})
+    return parent
+
+
+def _run_parents(config: TrainConfig, init_from: Path | None) -> list[dict]:
+    """The run's parents: its warm start with the digest of its bytes, then the KL teacher."""
+    parents = [] if init_from is None else [_checkpoint_parent(init_from)]
+    parents.append(lineage.base_parent(config.teacher_revision))
+    return parents
+
+
+def _resume_parents(out_dir: Path, config: TrainConfig, init_from: Path | None,
+                    recorded: dict | None) -> list[dict]:
+    """What a resume continues: its warm start, the run's recorded one and the checkpoint.
+
+    A resume must not be certified from an unrelated record. Without a manifest (a run that
+    started before #334) these are the manifest's parents, taken from the files the resume
+    continues rather than from the teacher alone: recording the teacher alone would certify a
+    run whose checkpoint may descend from anything. With a manifest they are still checked —
+    an existing record certifies the run's start, not the warm start this launch was given nor
+    the checkpoint a later resume restores — but the manifest itself is not rewritten.
+
+    A recorded warm start may have been cleared from its scratch directory; its path is still
+    refused if it is excluded, and no digest is invented for it.
+    """
+    sources = [init_from] if init_from is not None else []
+    if recorded and recorded.get("init_from"):
+        sources.append(Path(recorded["init_from"]))
+    checkpoint = Path(out_dir) / CHECKPOINT_FILENAME
+    if checkpoint.is_file():
+        sources.append(checkpoint)
+    parents = []
+    for source in sources:
+        if any(parent["path"] == str(source) for parent in parents):
+            continue
+        parents.append(_checkpoint_parent(source) if source.is_file() else _path_parent(source))
+    parents.append(lineage.base_parent(config.teacher_revision))
+    return parents
+
+
+def _run_data_slices(config: TrainConfig) -> list[dict]:
+    """What the run reads: the validation clips, the streamed rows and their pinned digests."""
+    slices = [{"name": "audio_root", "path": config.audio_root}]
+    if config.stream_shards:
+        slices.append({"name": "stream_shards", "value": config.stream_shards})
+    for name in ("exposure_use", "mix"):
+        if value := getattr(config, name):
+            slices.append({"name": name, "value": value})
+    for name in ("tlog_schedule", "frame_manifest", "tlog_after"):
+        if path := getattr(config, name):
+            slices.append({"name": name, "path": path,
+                           "sha256": getattr(config, f"{name}_sha256")})
+    return slices
+
+
+def _write_run_provenance(out_dir: Path, config: TrainConfig, parents: list[dict]) -> None:
+    """Write a training run's manifest: its parents, what it reads and where its data is from."""
+    lineage.write_provenance(
+        out_dir, kind="train", parents=parents, data_slices=_run_data_slices(config),
+        # a streamed run (or a mix with one) trains on tlog rows; a clip dir otherwise
+        source="tlog" if config.stream_shards or config.mix else "audio-root",
+    )
+
+
+def _recorded_initialisation(config_path: Path) -> dict | None:
+    """The warm start the run recorded when it first launched, if it recorded one."""
+    if not config_path.is_file():
+        return None
+    recorded = json.loads(config_path.read_text(encoding="utf-8")).get("initialisation")
+    return recorded if isinstance(recorded, dict) else None
+
+
+def _initialisation(init_from: Path | None, use_ema: bool,
+                    recorded: dict | None) -> dict:
+    """The run config's warm-start block: this launch's, else the one the run recorded."""
+    if init_from is None and recorded is not None:
+        return recorded
+    return {
+        "init_from": None if init_from is None else str(init_from),
+        "init_weights": None if init_from is None else ("ema" if use_ema else "live"),
+    }
+
+
 def write_run_config(
-    out_dir: Path, config: TrainConfig, init_from: Path | None, use_ema: bool
+    out_dir: Path, config: TrainConfig, init_from: Path | None, use_ema: bool,
+    resume: bool = False,
 ) -> None:
-    """Write the run's config, plus the warm start it was given.
+    """Write the run's provenance and config, plus the warm start it was given.
 
     The warm start is provenance, not config: a resume restores weights from the checkpoint
     and never reads ``--init-from``, so it must not join :data:`RESUME_CRITICAL_FIELDS` (which
     compares a checkpoint's config against a resume's). It is still recorded, because which
     weights a run learned on top of defines the run and is not recoverable from the
     checkpoint it produced.
+
+    ``lineage.FILENAME`` beside the config records the parents with their digests, what the
+    run reads and where its data comes from, and it is written first: an excluded warm start
+    or teacher refuses the run before either file (or a checkpoint) exists (#334, ADR-0014).
+
+    A resume passes no ``--init-from`` and continues the run the existing files describe, so
+    it must not rewrite them from this launch's empty arguments: the recorded ``initialisation``
+    is kept, and the manifest is re-checked by the guard and left byte-identical rather than
+    rewritten without the checkpoint the run grew from.
+
+    Every weight a resume would train from is checked first, manifest or not: the checkpoint it
+    restores (with the digest of its bytes), any ``--init-from`` this launch was given, and the
+    warm start the run's config recorded. An existing manifest certifies the run's start, not
+    the checkpoint a later resume restores, so its presence must not disable the guard. Without
+    a manifest (a run that started before #334) those parents are written down; with one the
+    manifest stays byte-identical. Hashing the restored checkpoint costs one read per resume.
+
+    A resume with a manifest and no checkpoint to restore is refused, whatever ``--init-from``
+    says: it would train from scratch or from a warm start while the record still named the
+    interrupted run's parents, so a checkpoint-free restart belongs in a fresh ``--out-dir``.
     """
-    (out_dir / CONFIG_FILENAME).write_text(
+    out_dir = Path(out_dir)
+    config_path = out_dir / CONFIG_FILENAME
+    manifest_path = out_dir / lineage.FILENAME
+    recorded = _recorded_initialisation(config_path) if resume else None
+    if resume:
+        if manifest_path.is_file() and not (out_dir / CHECKPOINT_FILENAME).is_file():
+            raise SystemExit(
+                "refusing --resume without a checkpoint to continue: this launch would train "
+                "from scratch or from a warm start, while provenance.json still records the "
+                "interrupted run's parents. Start the new run in a fresh --out-dir."
+            )
+        parents = _resume_parents(out_dir, config, init_from, recorded)
+        if manifest_path.is_file():
+            lineage.require_clean(json.loads(manifest_path.read_text(encoding="utf-8")))
+        else:
+            _write_run_provenance(out_dir, config, parents)
+    else:
+        _write_run_provenance(out_dir, config, _run_parents(config, init_from))
+    initialisation = _initialisation(init_from, use_ema, recorded)
+    config_path.write_text(
         json.dumps(
             {
                 **asdict(config),
-                "initialisation": {
-                    "init_from": None if init_from is None else str(init_from),
-                    "init_weights": (
-                        None if init_from is None else ("ema" if use_ema else "live")
-                    ),
-                },
+                "initialisation": initialisation,
             },
             indent=2,
             ensure_ascii=False,
@@ -817,7 +952,7 @@ def train(
 
     out_dir = Path(config.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    write_run_config(out_dir, config, init_from, use_ema)
+    write_run_config(out_dir, config, init_from, use_ema, resume=resume)
 
     spec = PRESETS[config.preset]
     print(f"[setup] preset {config.preset}: {spec}")

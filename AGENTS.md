@@ -137,6 +137,16 @@ Publishing a new asset release is handled by the **`hifzguide-asset-release`** s
   `tools/test_no_quran_lab_material.py` fails, naming file and line, when a tracked file mentions
   a banned name; the ADR, this file and the test itself are the only exceptions.
 
+### Lineage guard
+
+- **The clean tlog fine-tune descends only from Muaalem, w2v-bert-2.0 and h448.** C95, r2, r3
+  and everything built on them — including the excluded model's outputs, Muraja data graded by
+  app model assets from v1.0.8 on, and benchmark-derived artifacts — are refused as parents or
+  label sources. `training.lineage` holds the lists and the guard: every training or labelling
+  run writes `provenance.json` beside its outputs, and `training/test_lineage_guard.py` fails,
+  naming file and line, when a committed `provenance.json` or `run_config.json` names excluded
+  lineage. See [`docs/adr/0014-clean-lineage.md`](docs/adr/0014-clean-lineage.md).
+
 ### Git
 
 - Include the co-author trailer for the harness that made the commit:

@@ -18,16 +18,17 @@ so the selection never has to be redone for a new checkpoint.
     (``empty``: the carrier aligned, no haraka after it), emitted that haraka
     (``matched``), or anything else (``other``: another haraka, or a misheard or unaligned
     carrier), read by :func:`training.tashkeel_eval.vowel_sites`' carrier anchoring;
-  - a **mid-word prescribed sukun**: a single consonant followed, inside its word, by another
-    consonant or the qalqala mark, so the mushaf writes sukun on it. Each decode emitted
-    nothing after the aligned carrier (``empty``), a haraka (``haraka``), or misheard it
-    (``other``) (:func:`carrier_marks`).
+  - a **prescribed sukun** (:func:`tadabur.sukun_reference.sukun_sites`, the one rule, #335):
+    each case Muraja grades — mid-word, wasl-final (tanween-izhar's ``ن`` included) and
+    sakt, and a qalqala letter wherever its ``ڇ`` stands. Each decode emitted nothing after
+    the aligned carrier (``empty``), a haraka (``haraka``), or misheard it (``other``)
+    (:func:`carrier_marks`). Waqf-final sukun is not drawn (Muraja exempts waqf-final
+    tashkeel, so listening time there is wasted), and a geminate's first half is harmless.
 
   *Mid-word* means a letter of the same word follows the mark (``raw_word_offsets`` give the
   words). A word whose Uthmani text carries tanween ends at its last haraka: the ``ن`` /
   ``ں`` / assimilated letter after it is the tanween's realization, not a letter of the
-  word, so the case ending is never mid-word. Word-final marks depend on waqf and wasl and
-  are out of scope (the weak-label rows of acceptance rules §1).
+  word, so the case ending is never mid-word.
 * **shaddah**: every reference geminate (the first of the doubled consonant) inside one word,
   where the base decoded one consonant (``held:base_single``) or not (``held:base_rest``). A
   geminate whose halves fall in two words (idgham across a word boundary) is its own stratum,
@@ -110,6 +111,7 @@ from .mining_pool import (
 from .pool_stream import H448_DECODES_PATH, load_stream_decodes
 from .smith_waterman import smith_waterman
 from .staged_audio import StagedClip, load_staged_clips, verify_staged
+from .sukun_reference import GRADED_CASES, sukun_sites
 from .truth_sites import (
     CONSONANTS,
     HARAKA_CHARS,
@@ -180,8 +182,6 @@ CROSS_WORD = "cross_word"
 
 HARAKA_NAMES = tuple(sorted(HARAKA_CHARS))
 _CHAR_TO_HARAKA = {char: name for name, char in HARAKA_CHARS.items()}
-#: The qalqala mark the phonetizer writes after a sakin qalqala letter: a sukun carrier.
-QALQALA = "ڇ"
 #: Madd letters: after a haraka they lengthen it, so they reveal it on the page.
 MADD = frozenset("اۥۦ")
 _TANWEEN = frozenset("\u064b\u064c\u064d")
@@ -350,8 +350,13 @@ def sukun_outcomes(decode: str, reference: str) -> dict[int, str]:
 
 
 def _tashkeel_found(
-    reference: str, decodes: Mapping[str, str], limits: list[int]
+    reference: str, decodes: Mapping[str, str], limits: list[int], offsets: list[int],
+    pauses: tuple[int, ...],
 ) -> list[Found]:
+    """The mid-word haraka sites (``limits`` cut a tanween word at its case ending) and the
+    sukun sites of the one rule (:func:`tadabur.sukun_reference.sukun_sites`, which reads the
+    words from ``offsets`` and the corrected pauses from ``pauses``) in the cases Muraja
+    grades: mid-word, wasl-final and sakt."""
     harakat = {model: haraka_outcomes(d, reference) for model, d in decodes.items()}
     sukun = {model: sukun_outcomes(d, reference) for model, d in decodes.items()}
     found: list[Found] = []
@@ -363,12 +368,11 @@ def _tashkeel_found(
             name = _CHAR_TO_HARAKA[following]
             stratum = tashkeel_stratum(name, harakat[BASE][i], harakat[H448][i])
             found.append(Found(stratum, name, name, i))
-        single = run_start(reference, i) == i and following != carrier
-        if single and (following in CONSONANTS or following == QALQALA) \
-                and _mid_word(reference, limits, i):
-            stratum = tashkeel_stratum(SUKUN, sukun[BASE].get(i, OTHER),
-                                       sukun[H448].get(i, OTHER))
-            found.append(Found(stratum, SUKUN, SUKUN, i))
+    for site in sukun_sites(reference, offsets, pauses):
+        if site.case in GRADED_CASES:
+            stratum = tashkeel_stratum(SUKUN, sukun[BASE].get(site.index, OTHER),
+                                       sukun[H448].get(site.index, OTHER))
+            found.append(Found(stratum, SUKUN, SUKUN, site.index))
     return found
 
 
@@ -446,13 +450,15 @@ def _pair_found(reference: str, decode: str) -> list[Found]:
 
 
 def segment_sites(
-    reference: str, base: str, h448: str, offsets: list[int], tanween: list[bool]
+    reference: str, base: str, h448: str, offsets: list[int], tanween: list[bool],
+    pauses: tuple[int, ...] = (),
 ) -> list[Found]:
     """Every eligible site in one kept segment, stratified by the base decode and, for
-    tashkeel, by the ``h448`` b=0 stream's text for the segment too."""
+    tashkeel, by the ``h448`` b=0 stream's text for the segment too. ``pauses`` are a
+    corrected segment's internal waqf boundaries (see ``sukun_sites``)."""
     limits = word_limits(reference, offsets, tanween)
     return (
-        _tashkeel_found(reference, {BASE: base, H448: h448}, limits)
+        _tashkeel_found(reference, {BASE: base, H448: h448}, limits, offsets, pauses)
         + _shaddah_found(reference, base, offsets)
         + _pair_found(reference, base)
     )
@@ -543,15 +549,17 @@ def pool_candidates(
             if not segment.kept:
                 continue
             segment_cuts = corrections.get((clip.audio_filename, segment.start_sample))
+            pauses: tuple[int, ...] = ()
             if segment_cuts:
                 if words is None:
                     words = tuple(uthmani_words(clip.surah_ayah))
-                segment = paused_segment(segment, words, segment_cuts)
+                segment, pauses = paused_segment(segment, words, segment_cuts)
             key = segment_key(clip.audio_filename, segment.segment_index)
             for found in segment_sites(
                 segment.reference, base_decodes[key], h448_decodes[key],
                 list(segment.raw_word_offsets),
                 tanween[segment.word_start:segment.word_end],
+                pauses,
             ):
                 site = TruthSite(
                     site_id=site_id(clip.audio_filename, segment.segment_index,

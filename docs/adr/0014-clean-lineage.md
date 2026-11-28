@@ -63,14 +63,24 @@ Path fragments, matched case-insensitively in any string: `aug94_candidate_v2`,
 Fragments are word-like on purpose; a bare hex fragment would match an unrelated digest by
 chance.
 
-Also refused:
+Short aliases, matched as a token of their own: `c95` — the committed decodes name C95
+`tlog.mined.c95.jsonl.gz`, `tlog.look.c95.jsonl.gz` and so on, never by its run directory —
+and `candidate_ema` / `control_ema`, the arms rounds 1 and 2 decoded (#178's candidate and
+#223's control). A token boundary is required because a few characters occur inside unrelated
+names and digests (`abc95f…` is not the alias). A future round that wants one of these names
+for an allowed model renames it, as round 3 did (`r3_candidate_ema`).
 
-- **the excluded model's outputs**, in any form (ADR-0013);
+Also refused, by the names ADR-0013 already bans (the guard imports that ADR's list rather than
+spell it here, because a tracked file outside ADR-0013's allowlist may not):
+
+- **the excluded model's outputs**, in any form (ADR-0013): a data slice, parent or label path
+  naming it is refused;
 - **Muraja data graded by model assets from v1.0.8 on**, because those assets carry the excluded
   model. A label manifest whose `source` is `device` must name its `model_asset_version`, and
   the guard refuses a missing, unreadable or 1.0.8+ value rather than assume it old;
 - **benchmark-derived artifacts** of any kind, including decodes scored against them and label
-  sets built by joining them.
+  sets built by joining them, and any local copy of the above that the tracked-file scan cannot
+  see: the runtime guard refuses it from the manifest.
 
 The chain, for the record: h448 → C95 (#94) → #178 → r2 (#228) → r3 (#252). h448 is allowed;
 everything after it is not. A future candidate descends from h448 and the base teacher, never
@@ -116,20 +126,29 @@ of `RESUME_CRITICAL_FIELDS`: a checkpoint written before #334 has no manifest, a
 must not be refused for that. A resume continues the run the manifest describes, so it
 re-checks the file and leaves it byte-identical (with the `initialisation` block in
 `run_config.json`) rather than rewriting it from an `--init-from` a resume does not pass.
+A resume of a run that has **no** manifest takes its lineage from the files it continues: the
+checkpoint it restores (with the digest of its bytes) and the warm start `run_config.json`
+recorded, both refused if they name excluded lineage. Recording the teacher alone would
+certify a checkpoint that may descend from anything; a recorded warm start that has been
+cleared from its scratch directory is recorded by path, and no digest is invented for it.
 
 Entry points that write it now:
 
 - `training.distill_train.write_run_config` — beside `run_config.json`, before either is
   written, so an excluded warm start refuses the run with no config or checkpoint produced.
   It hashes the warm start's bytes; on a 1.9 GB checkpoint that costs about ten seconds once,
-  at startup.
-- `training.teacher_init.main` — beside the checkpoint it initialises.
+  at startup. A resume reconstructs the parents from the restored checkpoint and the recorded
+  warm start (above).
+- `training.teacher_init.main` — it checks the assembled record before any GPU work and writes
+  the manifest beside the checkpoint it initialises *before* saving that checkpoint, so an
+  excluded calibration input leaves neither an initialised checkpoint nor a manifest.
 - the label merges that write label files: `tlog_mining.merge.merge_mined_decodes`,
   `tlog_mining.merge.merge_phase_c_decodes`, `tlog_eval_decode.merge_decodes`,
   `tlog_eval_decode.merge_confirm_decodes`. The parents are the producers' identity records,
-  read by one strict reader: a parts directory missing a model's record refuses the merge
-  rather than writing a manifest without that parent. An excluded decoder refuses it before
-  any label file is written.
+  read by one strict reader: a parts directory missing a model's record, or carrying one that
+  names no `model_ref` and no checkpoint digest or hub revision, refuses the merge rather than
+  writing a manifest that certifies a friendly alias instead of the weights. An excluded
+  decoder refuses it before any label file is written.
 
 A future trainer or labeller (#342) uses the same helper rather than a second manifest.
 
@@ -166,8 +185,10 @@ to hear what was not said, which is the same text prior that ADR-0011 exists to 
 - The guard is a **denylist**: a parent set no list here names is admitted. Adding a new lineage
   is therefore an owner decision recorded in this ADR, not a code change alone.
 - The repo's own tests changed shape where the guard requires it: `distill_train`'s run-config
-  tests warm-start from a real file because the manifest hashes it, and the phase B and phase C
-  merge tests pool the allowed models because the committed ones are excluded lineage.
+  tests warm-start from a real file because the manifest hashes it, and the look, confirm,
+  round-3, phase B and phase C merge tests pool the allowed models — the merge refuses the
+  committed model sets, which include C95 by its alias — because the committed ones are
+  excluded lineage.
 - Open pins, to close in the ADR when known: the w2v-bert-2.0 revision, v1.0.6's `models.zip`
   SHA-256, and the published h448 mini safetensors' SHA-256. None is invented in the guard; a
   manifest that records only a name for them is honest.

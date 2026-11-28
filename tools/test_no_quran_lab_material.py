@@ -7,17 +7,16 @@ fails, naming file and line, when a tracked file mentions one of the banned name
 
 from __future__ import annotations
 
+import gzip
 import re
 import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-BANNED = re.compile(
-    rb"zipformer|quran-lab|quranlab|muno459|quranic-asr-benchmark|quran-tajweed-benchmark"
-    rb"|tajweedformer|fastconformer-quran|sherpa",
-    re.IGNORECASE,
-)
+TERMS = (b"zipformer", b"quran-lab", b"quranlab", b"muno459", b"quranic-asr-benchmark",
+         b"quran-tajweed-benchmark", b"tajweedformer", b"fastconformer-quran", b"sherpa")
+BANNED = re.compile(b"|".join(map(re.escape, TERMS)), re.IGNORECASE)
 
 NEWLINE = b"\n"
 
@@ -35,14 +34,31 @@ def tracked_files() -> list[str]:
     return sorted(name.decode("utf-8") for name in listing.split(b"\0") if name)
 
 
+def line_hits(label: str, data: bytes) -> list[str]:
+    # the corpus holds ~3 GB of gzip'd decodes: a lowered substring test is ~10x faster than
+    # the case-insensitive regex, which then runs only on the files that hit
+    lowered = data.lower()
+    if not any(term in lowered for term in TERMS):
+        return []
+    return [f"{label}:{data.count(NEWLINE, 0, hit.start()) + 1}: {hit.group().decode('utf-8')}"
+            for hit in BANNED.finditer(data)]
+
+
+def scan(path: str, raw: bytes) -> list[str]:
+    """Every banned name in a tracked file's path and bytes; a gzip is scanned raw and unpacked."""
+    found = [f"{path}: path contains {hit.group().decode('utf-8')}"
+             for hit in BANNED.finditer(path.encode("utf-8"))]
+    found += line_hits(path, raw)
+    if path.endswith(".gz"):
+        found += line_hits(f"{path} (decompressed)", gzip.decompress(raw))
+    return found
+
+
 def mentions(path: str) -> list[str]:
-    """``path:line: term`` for each banned name in a file, read as bytes (gz and binary too)."""
     file = REPO / path
     if not file.is_file():  # a deletion not yet staged
         return []
-    data = file.read_bytes()
-    return [f"{path}:{data.count(NEWLINE, 0, hit.start()) + 1}: {hit.group().decode('utf-8')}"
-            for hit in BANNED.finditer(data)]
+    return scan(path, file.read_bytes())
 
 
 def test_no_tracked_file_outside_the_allowlist_mentions_quran_lab():
@@ -56,3 +72,13 @@ def test_the_guard_matches_every_banned_name_case_insensitively():
                  "quran-tajweed-benchmark", "TajweedFormer", "fastconformer-quran", "sherpa-onnx"):
         assert BANNED.search(f"x {name} y".encode()), name
     assert not BANNED.search(b"NVIDIA fastconformer, quran.db, qdat_bench")
+
+
+def test_the_scan_catches_a_banned_path_and_a_banned_name_inside_a_gzip():
+    packed = gzip.compress(b'{"model": "x"}\n{"model": "ZipFormer"}\n')
+    assert BANNED.search(packed) is None  # invisible to a raw scan
+    assert scan("data/decodes.jsonl.gz", packed) == [
+        "data/decodes.jsonl.gz (decompressed):2: ZipFormer"]
+    assert scan("tools/zipformer_run.py", b"") == [
+        "tools/zipformer_run.py: path contains zipformer"]
+    assert scan("tools/clean.py", b"nothing here\n") == []

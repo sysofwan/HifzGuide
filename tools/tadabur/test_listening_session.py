@@ -73,8 +73,9 @@ def test_the_base_decode_says_what_it_emitted_after_each_matched_carrier():
 
 def test_a_mid_word_haraka_is_stratified_by_what_each_decode_emitted_there():
     reference = f"ك{FATHA}ت{FATHA}ب"  # كَتَب: the fatha on ت is mid-word, ب is word-final
+    # The final ب has no haraka: since #335 it is also a waqf-final sukun site (index 4).
     assert _tashkeel(_found(reference, f"ك{FATHA}تب")) == {
-        (T("fatha", "matched"), 0), (T("fatha", "empty"), 2)}
+        (T("fatha", "matched"), 0), (T("fatha", "empty"), 2), (T("sukun", "empty"), 4)}
     assert (T("fatha", "other"), 2) in _found(reference, f"ك{FATHA}ت{KASRA}ب")
 
 
@@ -109,8 +110,9 @@ def test_word_spans_come_from_the_offsets_not_the_spaces():
     reference = f"ك{FATHA}ت{FATHA}ب{FATHA}ر"
     split = _tashkeel(_found(reference, reference, offsets=[0, 4, len(reference)]))
     joined = _tashkeel(_found(reference, reference))
-    assert {index for _, index in split} == {0, 4}
-    assert {index for _, index in joined} == {0, 2, 4}
+    # The final ر has no haraka: since #335 it is the waqf-final sukun site (index 6).
+    assert {index for _, index in split} == {0, 4, 6}
+    assert {index for _, index in joined} == {0, 2, 4, 6}
 
 
 def test_a_mid_word_sukun_is_stratified_by_whether_the_base_voweled_it():
@@ -120,15 +122,31 @@ def test_a_mid_word_sukun_is_stratified_by_whether_the_base_voweled_it():
     assert (T("sukun", "empty", "other"), 2) in _found(reference, reference, h448="ي")
 
 
-def test_a_qalqala_letter_is_a_sukun_site_only_mid_word():
+def test_a_qalqala_letter_is_a_sukun_site_wherever_its_mark_stands():
+    # #335: ڇ is the sukun evidence, so a qalqala letter at the pause is a site too (it was
+    # excluded as "word-final" before the one rule).
     mid = f"ي{FATHA}قڇت{DAMMA}ل"
     end = f"ي{FATHA}قڇ"
     assert (T("sukun", "empty"), 2) in _found(mid, mid)
-    assert not [s for s in _found(end, end) if s[0].startswith("new_audit:sukun")]
+    assert (T("sukun", "empty"), 2) in _found(end, end)
+
+
+def test_wasl_final_sakt_and_waqf_final_sukun_are_sites_too():
+    # قُلْ هُ: the ل is wasl-final (it was out of scope as a word-final mark before #335).
+    wasl = f"ق{DAMMA}ل ه{DAMMA}"
+    assert (T("sukun", "empty"), 2) in _found(wasl, wasl, offsets=[0, 4, len(wasl)])
+    # مَنۜ رَ: the carrier of sakt is the ن, before the mark.
+    sakt = f"م{FATHA}نۜ ر{FATHA}"
+    assert (T("sukun", "empty"), 2) in _found(sakt, sakt, offsets=[0, 5, len(sakt)])
+    # قُل at the end of the reference: the waqf-final consonant.
+    pause = f"ق{DAMMA}ل"
+    assert (T("sukun", "empty"), 2) in _found(pause, pause)
 
 
 def test_the_halves_of_a_geminate_are_not_sukun_sites():
-    reference = f"ر{FATHA}بب{KASRA}ي"
+    # Ends on a haraka: the final consonant of an unvoweled end would be a waqf-final site
+    # (#335); the geminate's first half is only "sukun harmless", so it is no stratum site.
+    reference = f"ر{FATHA}بب{KASRA}ي{FATHA}"
     assert not [s for s in _found(reference, reference) if s[0].startswith("new_audit:sukun")]
 
 

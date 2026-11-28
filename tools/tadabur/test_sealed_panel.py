@@ -470,7 +470,7 @@ def test_build_manifest_converts_spans_and_round_trips(tmp_path):
 
 def test_reference_capacity_reads_every_segments_reference():
     def segment(index, reference):
-        return PanelSegment(index, 0, 1, 0, 100, reference, (0,))
+        return PanelSegment(index, 0, 1, 0, 100, reference, (0, len(reference)))
 
     clip = PanelClip(
         "a.wav", "2:255", 1, 2, None, 0, 2, 0.0, 1.0, (0.0, 1.0),
@@ -480,6 +480,10 @@ def test_reference_capacity_reads_every_segments_reference():
     assert capacity["haraka_carriers"] == {"damma": 0, "fatha": 2, "kasra": 1}
     assert capacity["reference_geminates"] == 1
     assert capacity["pair_carriers"]["ذ↔ز"] == 1
+    # The one sukun rule (#335) over each segment's word offsets, replacing the old
+    # ``sukun_mid_word_carriers``: only the geminate ب of رَببِ is a site (harmless).
+    assert capacity["sukun_sites"] == {"geminate": 1}
+    assert "sukun_mid_word_carriers" not in capacity
 
 
 # --- the committed panel ---------------------------------------------------------------

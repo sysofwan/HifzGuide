@@ -182,7 +182,11 @@ def test_capacity_counts_each_stratum_from_the_base_decode():
     assert counts["shaddah"]["base_single_at_geminate"] == 1
     assert counts["pairs"]["ذ↔ز"] == {"base_other_letter": 1, "reference_carriers": 1}
     assert counts["pairs"]["ذ↔ظ"] == {"base_other_letter": 0, "reference_carriers": 1}
-    assert counts["sukun_mid_word_carriers"] == 1  # the ل before ذ; not the geminate ب
+    # One sukun rule (#335), per case, over the segment's words (0, 5, 9): the geminate ب is
+    # harmless, the ل before ذ is mid-word, and the final ل is the waqf-final consonant. The
+    # old count (mid-word consonant before a consonant) saw only the ل before ذ.
+    assert counts["sukun_sites"] == {"geminate": 1, "mid_word": 1, "waqf_final": 1}
+    assert "sukun_mid_word_carriers" not in counts
 
 
 def test_a_selection_without_segmentation_is_refused():

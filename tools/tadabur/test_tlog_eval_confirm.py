@@ -215,7 +215,9 @@ def test_the_clip_cache_holds_a_confirm_tranches_gating_clips_only(tmp_path, mon
 # --- the pooled merge -----------------------------------------------------------------------------
 
 
-MODELS = ("base", "c95")
+#: The merge refuses an excluded decoder before writing anything (#334, ADR-0014), so these
+#: fixtures pool the two allowed models: the committed round's set (which named C95) is history.
+MODELS = ("base", "h448")
 
 
 def _lines(rows, model: str, *, drop=(), repeat=False, extra=False) -> list[dict]:
@@ -239,7 +241,8 @@ def _parts(tmp_path: Path, manifests, faults=None) -> Path:
                          _lines(rows, model, **fault))
     for model in MODELS:
         (parts / f"{model}.identity.json").write_text(
-            json.dumps({"model": model, "identity": {"checkpoint_sha256": "a" * 64},
+            json.dumps({"model": model,
+                        "identity": {"model_ref": model, "checkpoint_sha256": "a" * 64},
                         "fingerprints": {}}), encoding="utf-8")
     return parts
 
@@ -258,7 +261,7 @@ def test_the_merge_pools_both_tranches_into_one_sorted_file_per_model(tmp_path):
     counts = ted.merge_confirm_decodes(_parts(tmp_path, manifests), out, manifests=manifests,
                                        provenance={"code_sha": "c" * 40}, models=MODELS,
                                        claims=claims)
-    assert counts == {"base": 4, "c95": 4}
+    assert counts == {"base": 4, "h448": 4}
     for model in MODELS:
         with gzip.open(out / f"tlog.confirm.{model}.jsonl.gz", "rt", encoding="utf-8") as handle:
             lines = [json.loads(line) for line in handle]
@@ -270,9 +273,9 @@ def test_the_merge_pools_both_tranches_into_one_sorted_file_per_model(tmp_path):
                               for role, rows in manifests.items()}
     meta = json.loads((out / "meta.confirm.json").read_text(encoding="utf-8"))
     assert meta["code_sha"] == "c" * 40 and meta["models"] == list(MODELS)
-    assert meta["rows"] == {"base": 4, "c95": 4}
+    assert meta["rows"] == {"base": 4, "h448": 4}
     assert meta["claims"] == claims
-    assert set(meta["identities"]) == {"tlog.confirm/base", "tlog.confirm/c95"}
+    assert set(meta["identities"]) == {"tlog.confirm/base", "tlog.confirm/h448"}
     assert not (out / "meta.json").exists()
     manifest = json.loads((out / "provenance.confirm.json").read_text(encoding="utf-8"))
     assert {parent["name"] for parent in manifest["parents"]} == set(MODELS)
@@ -286,8 +289,8 @@ def test_the_merge_pools_both_tranches_into_one_sorted_file_per_model(tmp_path):
     ("confirm.2", {"extra": True})])
 def test_the_merge_refuses_a_model_that_misses_repeats_or_adds_a_row(tmp_path, role, fault):
     manifests = _manifest_rows()
-    parts = _parts(tmp_path, manifests, {(role, "c95"): fault})
-    with pytest.raises(ValueError, match="c95"):
+    parts = _parts(tmp_path, manifests, {(role, "h448"): fault})
+    with pytest.raises(ValueError, match="h448"):
         ted.merge_confirm_decodes(parts, tmp_path / "decodes", manifests=manifests,
                                   provenance={}, models=MODELS)
     assert not (tmp_path / "decodes").exists() or not list((tmp_path / "decodes").iterdir())

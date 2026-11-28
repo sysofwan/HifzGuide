@@ -369,7 +369,13 @@ def test_no_audio_is_written_next_to_the_decodes(tmp_path):
     assert all(payload not in path.read_bytes() for path in written)
 
 
-# --- merging the parts --------------------------------------------------------------------------
+# --- merging the parts -------------------------------------------------------------------------
+
+
+#: The merge refuses an excluded decoder before writing anything (#334, ADR-0014), so the
+#: merges expected to succeed pool the two allowed producers; the committed round's files are
+#: history (``docs/adr/0014-clean-lineage.md``).
+MERGE_MODELS = ("base", "h448")
 
 
 def _write_part_identities(parts: Path, models=ted.MODELS) -> None:
@@ -412,9 +418,9 @@ def test_the_merge_writes_one_sorted_file_per_model_and_a_meta(tmp_path):
     out = tmp_path / "decodes"
     provenance = {"code_sha": "c" * 40, "timings": {"wall_seconds": 12.5}}
     counts = ted.merge_decodes(_parts(tmp_path, rows), out, manifest_path=manifest,
-                               provenance=provenance)
-    assert counts == {model: 3 for model in ted.MODELS}
-    for model in ted.MODELS:
+                               provenance=provenance, models=MERGE_MODELS)
+    assert counts == {model: 3 for model in MERGE_MODELS}
+    for model in MERGE_MODELS:
         with gzip.open(out / f"tlog.look.{model}.jsonl.gz", "rt", encoding="utf-8") as handle:
             keys = [json.loads(line)["key"] for line in handle]
         assert keys == sorted(f"{row['audio_path']}#0" for row in rows)
@@ -422,17 +428,17 @@ def test_the_merge_writes_one_sorted_file_per_model_and_a_meta(tmp_path):
     assert meta["code_sha"] == "c" * 40 and meta["timings"] == {"wall_seconds": 12.5}
     assert meta["manifest_sha256"] == _sha256(manifest.read_bytes())
     assert meta["manifest_rows"] == 3
-    assert meta["models"] == list(ted.MODELS)
-    assert meta["rows"] == {model: 3 for model in ted.MODELS}
+    assert meta["models"] == list(MERGE_MODELS)
+    assert meta["rows"] == {model: 3 for model in MERGE_MODELS}
 
 
 @pytest.mark.parametrize("fault", ["drop", "repeat", "extra"])
 def test_the_merge_refuses_a_model_that_misses_repeats_or_adds_a_row(tmp_path, fault):
     rows = [_manifest_row(index) for index in (1, 2, 3)]
-    parts = _parts(tmp_path, rows, **{fault: "c95"})
-    with pytest.raises(ValueError, match="c95"):
+    parts = _parts(tmp_path, rows, **{fault: "h448"})
+    with pytest.raises(ValueError, match="h448"):
         ted.merge_decodes(parts, tmp_path / "decodes", manifest_path=_manifest(tmp_path, rows),
-                          provenance={})
+                          provenance={}, models=MERGE_MODELS)
 
 
 def test_the_merge_refuses_parts_that_do_not_name_their_decoder(tmp_path):
@@ -442,8 +448,25 @@ def test_the_merge_refuses_parts_that_do_not_name_their_decoder(tmp_path):
     (parts / "h448.identity.json").unlink()
     with pytest.raises(ValueError, match="h448"):
         ted.merge_decodes(parts, tmp_path / "decodes", manifest_path=_manifest(tmp_path, rows),
-                          provenance={})
+                          provenance={}, models=MERGE_MODELS)
     assert not (tmp_path / "decodes").exists() or not list((tmp_path / "decodes").iterdir())
+
+
+@pytest.mark.parametrize("identity", [
+    {},
+    {"identity": {}},
+    {"identity": {"model_ref": "h448"}},
+    {"identity": {"checkpoint_sha256": "a" * 64}},
+])
+def test_the_merge_refuses_a_present_identity_that_names_no_weights(tmp_path, identity):
+    """A record that exists but says nothing is no better than a missing one: no labels."""
+    rows = [_manifest_row(1)]
+    parts = _parts(tmp_path, rows)
+    (parts / "h448.identity.json").write_text(json.dumps(identity), encoding="utf-8")
+    with pytest.raises(ValueError, match="identity|model_ref|sha256|hub revision"):
+        ted.merge_decodes(parts, tmp_path / "decodes", manifest_path=_manifest(tmp_path, rows),
+                          provenance={}, models=MERGE_MODELS)
+    assert not (tmp_path / "decodes").exists()
 
 
 # --- the slice gate -----------------------------------------------------------------------------

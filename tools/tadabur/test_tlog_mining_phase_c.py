@@ -283,7 +283,10 @@ def _write_parts(parts: Path, rows, *, models=MERGE_MODELS, skip=(), extra=None)
                             encoding="utf-8")
     for model in models:
         (parts / f"{model}.identity.json").write_text(
-            json.dumps({"identity": {"model_ref": model}, "fingerprint": {"store": "checks"}}),
+            json.dumps({"identity": {"model_ref": model,
+                                     "checkpoint_sha256": hashlib.sha256(
+                                         model.encode()).hexdigest()},
+                        "fingerprint": {"store": "checks"}}),
             encoding="utf-8")
 
 
@@ -340,7 +343,8 @@ def test_the_meta_reports_label_sources_of_the_mined_rows_the_listing_and_the_id
         for row in listed[tranche])
     assert set(meta["identities"]) == {f"tlog.mined/{MERGE_MODEL}"}
     assert meta["identities"][f"tlog.mined/{MERGE_MODEL}"]["identity"] == {
-        "model_ref": MERGE_MODEL}
+        "model_ref": MERGE_MODEL,
+        "checkpoint_sha256": hashlib.sha256(MERGE_MODEL.encode()).hexdigest()}
     manifest = json.loads(
         (tmp_path / "out" / f"provenance.{MERGE_MODEL}.json").read_text(encoding="utf-8"))
     assert [parent["name"] for parent in manifest["parents"]] == [MERGE_MODEL]

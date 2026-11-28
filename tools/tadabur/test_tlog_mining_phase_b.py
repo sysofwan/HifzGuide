@@ -414,7 +414,10 @@ def _write_parts(parts: Path, rows, *, models=MERGE_MODELS, skip=(), extra=None)
                             encoding="utf-8")
     for model in models:
         (parts / f"{model}.identity.json").write_text(
-            json.dumps({"identity": {"model_ref": model}, "fingerprint": {"store": "checks"}}),
+            json.dumps({"identity": {"model_ref": model,
+                                     "checkpoint_sha256": hashlib.sha256(
+                                         model.encode()).hexdigest()},
+                        "fingerprint": {"store": "checks"}}),
             encoding="utf-8")
 
 
@@ -464,7 +467,8 @@ def test_the_meta_reports_counts_per_label_source_the_listed_rows_and_the_identi
         (tranche, item_key(row["audio_path"]), "55:17") for tranche in MINED
         for row in listed[tranche])
     assert set(meta["identities"]) == {f"tlog.mined/{model}" for model in MERGE_MODELS}
-    assert meta["identities"]["tlog.mined/base"]["identity"] == {"model_ref": "base"}
+    assert meta["identities"]["tlog.mined/base"]["identity"] == {
+        "model_ref": "base", "checkpoint_sha256": hashlib.sha256(b"base").hexdigest()}
 
 
 @pytest.mark.parametrize("problem", ["missing", "repeated", "listed", "absent model"])

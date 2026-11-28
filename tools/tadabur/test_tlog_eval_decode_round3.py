@@ -424,7 +424,9 @@ def test_a_confirm_decode_reads_only_the_spec_s_tranches(tmp_path, chosen, monke
 # --- the pooled merge -----------------------------------------------------------------------------
 
 
-MODELS = ("base", "c95")
+#: The merge refuses an excluded decoder before writing anything (#334, ADR-0014), so the
+#: pooled fixtures use the two allowed producers; round 3's committed C95 files are history.
+MODELS = ("base", "h448")
 
 
 #: Each tranche's clips are its own: real tranches share no clip, so the pooled merge's
@@ -450,7 +452,8 @@ def _r3_parts(tmp_path: Path, manifests: dict, faults: dict | None = None) -> Pa
                          _lines(rows, model, **faults.get((role, model), {})))
     for model in MODELS:
         (parts / f"{model}.identity.json").write_text(
-            json.dumps({"model": model, "identity": {"checkpoint_sha256": "a" * 64},
+            json.dumps({"model": model,
+                        "identity": {"model_ref": model, "checkpoint_sha256": "a" * 64},
                         "fingerprints": {}}), encoding="utf-8")
     return parts
 
@@ -464,7 +467,7 @@ def test_the_round_3_merge_pools_confirm_3_and_confirm_4(tmp_path):
     counts = ted.merge_confirm_decodes(_r3_parts(tmp_path, manifests), out, manifests=manifests,
                                        provenance={"code_sha": "c" * 40}, models=MODELS,
                                        spec=ROUND3)
-    assert counts == {"base": 6, "c95": 6}
+    assert counts == {"base": 6, "h448": 6}
     for model in MODELS:
         with gzip.open(out / f"tlog.confirm.{model}.jsonl.gz", "rt", encoding="utf-8") as handle:
             lines = [json.loads(line) for line in handle]
@@ -492,8 +495,8 @@ def test_the_round_3_merge_needs_exactly_its_two_tranches(tmp_path, roles):
 def test_the_round_3_merge_refuses_a_model_that_misses_repeats_or_adds_a_row(
         tmp_path, role, fault):
     manifests = _r3_manifests()
-    parts = _r3_parts(tmp_path, manifests, {(role, "c95"): fault})
-    with pytest.raises(ValueError, match="c95"):
+    parts = _r3_parts(tmp_path, manifests, {(role, "h448"): fault})
+    with pytest.raises(ValueError, match="h448"):
         ted.merge_confirm_decodes(parts, tmp_path / "decodes", manifests=manifests,
                                   provenance={}, models=MODELS, spec=ROUND3)
 

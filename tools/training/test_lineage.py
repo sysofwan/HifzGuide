@@ -5,11 +5,20 @@ file pins the contract of ``training.lineage``, the one module the entry points 
 
 * ``FORBIDDEN_SHA256``: ``{sha256: name}`` of every checkpoint or release file that descends from
   C95, r2 or r3.
+* ``FORBIDDEN_PATH_FRAGMENTS`` / ``FORBIDDEN_ALIASES``: the excluded runs' directory names, and
+  the short aliases the committed decodes use (``c95``, ``candidate_ema``, ``control_ema``),
+  matched on token boundaries; ``EXCLUDED_SOURCE_NAMES`` are ADR-0013's banned names, imported
+  from its guard.
 * ``FILENAME``: the manifest's name beside a run's outputs, ``"provenance.json"``.
 * ``require_clean(manifest: Mapping) -> None``: ``SystemExit`` naming the offending value when any
-  string anywhere in the manifest is a forbidden SHA-256 (case-insensitive) or contains a
-  forbidden path fragment, or when the manifest's ``source`` is ``"device"`` and its
-  ``model_asset_version`` is missing, unparsable or 1.0.8 or later (fail closed).
+  string anywhere in the manifest is a forbidden SHA-256 (case-insensitive), contains a
+  forbidden path fragment or excluded source name, or is a forbidden alias on a token boundary,
+  or when the manifest's ``source`` is ``"device"`` and its ``model_asset_version`` is missing,
+  unparsable or 1.0.8 or later (fail closed).
+* ``read_identities(parts_dir, models, *, key_prefix) -> {key: record}``: the producers' records,
+  refused (``ValueError``) when one is missing or names no ``model_ref`` and no checkpoint
+  digest or hub revision; ``identity_parents`` turns each into a parent named by its
+  ``model_ref``.
 * ``write_provenance(out_dir, *, kind, parents=(), data_slices=(), label_files=(), source="",
   model_asset_version=None) -> Path``: runs ``require_clean`` on what it is about to write, then
   writes ``<out_dir>/provenance.json`` (sorted keys, UTF-8, byte-identical on a rerun). A parent
@@ -28,9 +37,13 @@ from pathlib import Path
 
 import pytest
 
+from test_no_quran_lab_material import TERMS as ADR_0013_TERMS
 from training import lineage
 
 REPO = Path(__file__).resolve().parents[2]
+
+#: The excluded model's outputs and the benchmarks built from them, as ADR-0013 spells them.
+EXCLUDED_SOURCES = tuple(term.decode("utf-8") for term in ADR_0013_TERMS)
 
 C95 = "8490b63d0664827d5a2e2e3121eb4af7b22069273db39268c7638cc7d8839cd6"
 R2_CANDIDATE = "893523710186cb16854dd62a258331644e2284abbee8b2cb54e8ab9d32dbea58"
@@ -137,6 +150,27 @@ def test_a_forbidden_checkpoint_path_is_refused_and_named(path):
     assert path in _refused(_train({"name": "warm start", "path": path}))
 
 
+@pytest.mark.parametrize("alias", ["c95", "candidate_ema", "control_ema"])
+def test_an_excluded_alias_is_refused_as_a_parent_and_as_a_label_source(alias):
+    # the committed decodes name their decoders by alias, not by run directory
+    assert alias in _refused(_train({"name": alias, "path": alias}))
+    assert alias in _refused({"kind": "label", "label_files": [
+        {"path": f"tools/tadabur/tlog_mining/decodes/tlog.mined.{alias}.jsonl.gz",
+         "sha256": "0" * 64}]})
+
+
+def test_an_alias_needs_a_token_of_its_own():
+    # a few characters occur inside unrelated names and digests; a substring test would refuse
+    lineage.require_clean({"kind": "label", "data_slices": [
+        {"sha256": "abc95f" + "0" * 58}, {"name": "candidate_emax"}]})
+
+
+@pytest.mark.parametrize("source", EXCLUDED_SOURCES)
+def test_an_excluded_source_is_refused_as_a_data_slice(source):
+    assert source in _refused({"kind": "label", "data_slices": [
+        {"name": "labels", "path": f"/scratch/{source}/labels.jsonl"}]})
+
+
 def test_the_published_mini_model_is_not_confused_with_its_forbidden_successor():
     lineage.require_clean(_train({"name": "mini", "path": "sysofwan/hifzguide-muaalem-mini"}))
 
@@ -206,6 +240,45 @@ def test_a_device_manifest_is_refused_before_it_is_written(tmp_path):
         lineage.write_provenance(tmp_path / "run", kind="label", source="device",
                                  model_asset_version="1.0.9")
     assert not (tmp_path / "run" / lineage.FILENAME).exists()
+
+
+# --- the producer records the parents come from -----------------------------------------------
+
+
+@pytest.mark.parametrize("record", [
+    {},
+    {"identity": None},
+    {"identity": {}},
+    {"identity": {"model_ref": ""}},
+    {"identity": {"model_ref": "h448"}},
+    {"identity": {"model_ref": "base", "checkpoint_sha256": ""}},
+])
+def test_an_identity_record_that_does_not_name_its_weights_is_refused(tmp_path, record):
+    # a friendly model alias in the file name is not evidence of which weights decoded
+    (tmp_path / "h448.identity.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError):
+        lineage.read_identities(tmp_path, ["h448"], key_prefix="tlog.look")
+
+
+def test_a_checkpoint_identity_becomes_a_parent_with_its_ref_and_digest(tmp_path):
+    (tmp_path / "h448.identity.json").write_text(json.dumps(
+        {"identity": {"model_ref": "/runs/h448_stream/checkpoint.pt",
+                      "checkpoint_sha256": H448, "weights": "ema"}}), encoding="utf-8")
+    parents = lineage.identity_parents(
+        lineage.read_identities(tmp_path, ["h448"], key_prefix="tlog.look"))
+    assert parents == [{"name": "/runs/h448_stream/checkpoint.pt",
+                        "path": "/runs/h448_stream/checkpoint.pt", "sha256": H448}]
+
+
+def test_a_hub_identity_becomes_a_parent_with_its_resolved_revision(tmp_path):
+    (tmp_path / "base.identity.json").write_text(json.dumps(
+        {"identity": {"model_ref": "obadx/muaalem-model-v3_2",
+                      "hub_revision": MUAALEM_REVISION}}), encoding="utf-8")
+    parents = lineage.identity_parents(
+        lineage.read_identities(tmp_path, ["base"], key_prefix="tlog.look"))
+    assert parents == [{"name": "obadx/muaalem-model-v3_2",
+                        "path": "obadx/muaalem-model-v3_2",
+                        "hub_revision": MUAALEM_REVISION}]
 
 
 # --- the scan ---------------------------------------------------------------------------------

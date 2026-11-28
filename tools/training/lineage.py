@@ -8,9 +8,11 @@ model assets from v1.0.8 on.
 Two layers enforce it:
 
 * :func:`require_clean` is the runtime guard the entry points call before they write anything.
-  It walks a manifest and refuses any value that is a forbidden SHA-256 or contains a
-  forbidden path fragment, and it refuses Muraja device data whose ``model_asset_version`` is
-  missing, unreadable or 1.0.8 or later (fail closed).
+  It walks a manifest and refuses any value that is a forbidden SHA-256, contains a forbidden
+  path fragment, carries one of the excluded runs' short aliases (:data:`FORBIDDEN_ALIASES`, on
+  a token boundary), or names one of ADR-0013's excluded sources
+  (:data:`EXCLUDED_SOURCE_NAMES`), and it refuses Muraja device data whose
+  ``model_asset_version`` is missing, unreadable or 1.0.8 or later (fail closed).
 * :func:`scan_text` is the static guard's scanner
   (``training/test_lineage_guard.py``): it reports one ``<label>:<line>: <reason>`` per line
   of a committed ``provenance*.json`` or ``run_config.json`` that names excluded lineage.
@@ -19,8 +21,9 @@ Two layers enforce it:
 suffixed name when several runs share a directory: the parents it continues (with digests of
 their bytes), the data slices it reads and the label files it pooled (with their digests). The
 part directory's producer records are read by :func:`read_identities`, which refuses a model
-whose record is missing rather than write a manifest with no parent for it. Sorted keys, no
-timestamps, atomic write, so a rerun writes identical bytes.
+whose record is missing or does not name the weights that decoded, rather than write a manifest
+with no parent for it. Sorted keys, no timestamps, atomic write, so a rerun writes identical
+bytes.
 
 Legacy records are out of scope. ``models.json`` and ``meta*.json`` are evaluation identities
 that name C95, r2 and r3 on purpose, and the committed measurement history is history; only
@@ -33,11 +36,13 @@ so a new parent set is an owner decision recorded in that ADR.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from tadabur.tlog_index import sha256_file, write_json
+from test_no_quran_lab_material import TERMS as BANNED_NAMES
 from training.distill_student import TEACHER_MODEL_ID
 
 #: Written into a run's output directory, beside its meta and checkpoint. A directory that
@@ -85,6 +90,23 @@ FORBIDDEN_PATH_FRAGMENTS = (
     "hifzguide-muaalem-mini-v2",
 )
 
+#: Short aliases the committed decodes and records use for an excluded run, matched between
+#: token boundaries: three characters occur by chance inside unrelated names and digests, but a
+#: token of their own is the alias and nothing else.
+FORBIDDEN_ALIASES = (
+    # C95 (#94), which round 1's and round 2's decodes call by this alias
+    "c95",
+    # #178's candidate and #223's control, the arms round 1 and round 2 decoded
+    "candidate_ema",
+    "control_ema",
+)
+
+#: ADR-0013's banned names — the excluded model's outputs and the benchmarks built from them.
+#: Imported from that ADR's guard instead of spelled here, because a tracked file outside its
+#: allowlist may not write them; a run that reads such a source is as excluded as one that
+#: descends from it, and only the runtime guard can refuse an untracked local copy.
+EXCLUDED_SOURCE_NAMES = tuple(name.decode("utf-8") for name in BANNED_NAMES)
+
 #: A manifest's ``source`` for Muraja app exports; its labels carry the assets that graded them.
 DEVICE_SOURCE = "device"
 
@@ -108,6 +130,7 @@ def read_identities(parts_dir: Path, models: Iterable[str], *,
     This is the one reader of a part directory's producer records, and a missing one is a
     ``ValueError``: a merge that cannot say which weights decoded the parts cannot certify
     them, and a manifest with no parents would look clean while the label files are not.
+    :func:`_required_identity` refuses a present but incomplete record for the same reason.
     """
     directory = Path(parts_dir)
     identities = {}
@@ -116,26 +139,45 @@ def read_identities(parts_dir: Path, models: Iterable[str], *,
         if not path.exists():
             raise ValueError(f"no identity record for {model} in {directory}: the parts do "
                              f"not say which weights decoded them")
-        identities[f"{key_prefix}/{model}"] = json.loads(path.read_text(encoding="utf-8"))
+        identities[f"{key_prefix}/{model}"] = _required_identity(path)
     return identities
+
+
+def _required_identity(path: Path) -> dict:
+    """The producer record at ``path``, refused unless it names the weights that decoded.
+
+    ``training.truth_baseline.model_identity`` writes ``model_ref`` with either the
+    checkpoint's SHA-256 or the hub revision it resolved to. A record carrying neither, or no
+    ``model_ref``, cannot say which weights produced the labels; the model's friendly alias in
+    the file name is not evidence, and a manifest built on it would certify the alias.
+    """
+    record = json.loads(path.read_text(encoding="utf-8"))
+    identity = record.get("identity") if isinstance(record, Mapping) else None
+    if not isinstance(identity, Mapping):
+        raise ValueError(f"{path}: no identity block, so it does not say which weights decoded")
+    if not str(identity.get("model_ref") or "").strip():
+        raise ValueError(f"{path}: the identity names no model_ref")
+    if not any(str(identity.get(field) or "").strip()
+               for field in ("checkpoint_sha256", "hub_revision")):
+        raise ValueError(f"{path}: the identity records neither a checkpoint sha256 nor a hub "
+                         f"revision, so it does not say which weights decoded")
+    return dict(record)
 
 
 def identity_parents(identities: Mapping[str, Mapping]) -> list[dict]:
     """Each decoder's recorded identity as a manifest parent, in ``identities`` order.
 
-    ``identities`` is a part directory's ``<model>.identity.json`` records, keyed as the run's
-    meta keys them (``tlog.look/<model>``); the record's ``identity`` block names the weights
-    that actually decoded, which is what the lineage guard needs.
+    ``identities`` is a part directory's checked ``<model>.identity.json`` records, keyed as the
+    run's meta keys them (``tlog.look/<model>``); the record's ``identity`` block names the
+    weights that actually decoded, which is what the lineage guard needs.
     """
-    return [_identity_parent(key.rsplit("/", 1)[-1], record)
-            for key, record in identities.items()]
+    return [_identity_parent(record) for record in identities.values()]
 
 
-def _identity_parent(name: str, record: Mapping) -> dict:
-    """A parent from one identity record: its ref, its checkpoint digest and hub revision."""
-    identity = record.get("identity")
-    identity = identity if isinstance(identity, Mapping) else record
-    parent = {"name": str(identity.get("model_ref") or name)}
+def _identity_parent(record: Mapping) -> dict:
+    """A parent from one checked identity record: its ref, its checkpoint digest and revision."""
+    identity = record["identity"]
+    parent = {"name": str(identity["model_ref"])}
     for field, key in (("path", "model_ref"), ("sha256", "checkpoint_sha256"),
                        ("hub_revision", "hub_revision")):
         if identity.get(key):
@@ -233,13 +275,23 @@ def _strings(value: Any, where: str = "") -> Iterator[tuple[str, str]]:
 
 
 def _violations(value: str) -> list[str]:
-    """Why ``value`` names excluded lineage: a forbidden digest or path fragment, verbatim."""
+    """Why ``value`` names excluded lineage: a forbidden digest, path, alias or source."""
     lowered = value.lower()
     reasons = [f"forbidden lineage {name}: {value} (sha256 {sha})"
                for sha, name in FORBIDDEN_SHA256.items() if sha in lowered]
     reasons += [f"forbidden lineage path {fragment}: {value}"
                 for fragment in FORBIDDEN_PATH_FRAGMENTS if fragment.lower() in lowered]
+    reasons += [f"forbidden lineage alias {alias}: {value}" for alias in _aliases(value)]
+    reasons += [f"forbidden source {name}: {value}"
+                for name in EXCLUDED_SOURCE_NAMES if name in lowered]
     return reasons
+
+
+def _aliases(value: str) -> list[str]:
+    """The forbidden short aliases ``value`` carries as a token of their own."""
+    return [alias for alias in FORBIDDEN_ALIASES
+            if re.search(rf"(?<![0-9a-z]){re.escape(alias)}(?![0-9a-z])", value,
+                         re.IGNORECASE)]
 
 
 def _device_problems(manifest: Mapping) -> list[str]:

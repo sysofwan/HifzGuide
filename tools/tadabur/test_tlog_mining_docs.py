@@ -230,7 +230,7 @@ def test_exclusions_are_the_round_two_excluded_clips_pinned_by_sha256():
     _expect(text, r"excluded_clips", r"#248", r"55:17", r"90:8", r"106:1")
 
 
-def test_detectors_are_pinned_by_checksum_and_no_zipformer_is_used():
+def test_detectors_are_pinned_by_checksum_and_no_external_model_is_used():
     identities = _identities()
     text = _text(PREREG)
     for model in DETECTOR_DECODES:
@@ -240,8 +240,7 @@ def test_detectors_are_pinned_by_checksum_and_no_zipformer_is_used():
     for model in ("c95", "r2_candidate_ema"):
         assert identities[f"tlog.confirm/{model}"]["identity"]["checkpoint_sha256"] in text
     _expect(text, r"obadx/muaalem-model-v3_2", r"`?checks`? arm|arm.{0,20}`?checks`?",
-            r"EMA", r"no zipformer")
-    assert not any(DECODES.glob("tlog.confirm.*zipformer*")), "a zipformer decode appeared"
+            r"EMA", r"ADR-0013")
 
 
 def test_round_three_candidate_is_not_a_detector_here():

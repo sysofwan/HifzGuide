@@ -1,7 +1,7 @@
 """The static lineage guard: no committed run config or label manifest names excluded lineage.
 
 Fails naming file and line, like ``tools/test_no_quran_lab_material.py``. It scans only the
-files the new scheme writes (``provenance.json`` and ``run_config.json``, wherever they are
+files the new scheme writes (``provenance*.json`` and ``run_config.json``, wherever they are
 committed). Legacy ``meta*.json``, ``models.json`` and the committed measurement history name
 C95, r2 and r3 on purpose and are out of scope (docs/adr/0014-*.md says why).
 """
@@ -14,14 +14,19 @@ from pathlib import Path
 from training import lineage
 
 REPO = Path(__file__).resolve().parents[2]
-MANIFEST_NAMES = ("provenance.json", "run_config.json")
+
+
+def is_manifest(path: str) -> bool:
+    """A file the provenance scheme writes: ``run_config.json`` or ``provenance*.json``."""
+    name = Path(path).name
+    return name == "run_config.json" or (name.startswith("provenance") and name.endswith(".json"))
 
 
 def tracked_manifests() -> list[str]:
     listing = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, check=True,
                              capture_output=True).stdout
     paths = sorted(name.decode("utf-8") for name in listing.split(b"\0") if name)
-    return [path for path in paths if Path(path).name in MANIFEST_NAMES]
+    return [path for path in paths if is_manifest(path)]
 
 
 def test_no_committed_run_config_or_provenance_manifest_names_excluded_lineage():

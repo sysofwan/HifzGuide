@@ -92,7 +92,7 @@ from .tlog_tranches import CONFIRM_ROLES, GATING, TRANCHES_DIR, load_tranche, re
 from training import lineage
 from training.aug_readout_gate import look_models, model_spec
 from training.aug_readout_spec import (C95_SHA256, CANDIDATE_SHA256, CONSONANT1, CONSONANT2,
-                                       SPECS, RoundSpec, tlog_round)
+                                       SPECS, TLOG_CONFIRM, RoundSpec, tlog_round)
 from training.external_decode import (ModelSpec, Recording, append_timing, decode_recordings,
                                       load_decoders)
 from training.nonpro_decode import item_key
@@ -525,7 +525,9 @@ def merge_decodes(parts_dir: Path, out_dir: Path, *, manifest_path: Path,
 
     ``provenance.json`` records the weights that decoded and hashes the pooled files (#334,
     ADR-0014), so a parts directory whose identity is excluded lineage refuses the merge before
-    any label file is written.
+    any label file is written. A missing identity record is refused too: without it the manifest
+    could not name its parents. The confirm merge writes ``provenance.confirm.json`` beside its
+    ``meta.confirm.json``, so a decodes directory holding both keeps both records.
     """
     selected = gating_rows(read_jsonl(Path(manifest_path)))
     expected = {item_key(row["audio_path"]) for row in selected}
@@ -533,7 +535,7 @@ def merge_decodes(parts_dir: Path, out_dir: Path, *, manifest_path: Path,
                 if row["filename_label"] is not None}
     spans = ident_spans()
     identified = sorted(labelled & set(spans))
-    identities = _part_identities(parts_dir, models)
+    identities = lineage.read_identities(parts_dir, models, key_prefix=TLOG_CONFIRM)
     parents = lineage.identity_parents(identities)
     lineage.require_clean({"parents": parents})
     manifest_sha256 = sha256_file(Path(manifest_path))
@@ -591,8 +593,10 @@ def merge_confirm_decodes(parts_dir: Path, out_dir: Path, *, manifests: Mapping[
     alone. One gzipped file per model, ``tlog.confirm.<model>.jsonl.gz``, and
     ``meta.confirm.json`` (never the look's ``meta.json``) with each tranche's
     :func:`tadabur.tlog_tranches.claim_record` under ``claims`` when the caller supplies them.
-    ``provenance.json`` records the producers' identities and hashes the pooled files (#334,
-    ADR-0014), and an excluded producer refuses the merge before any label file is written.
+    ``provenance.confirm.json`` records the producers' identities and hashes the pooled files
+    (#334, ADR-0014), and an excluded producer refuses the merge before any label file is
+    written. The look merge's own record is ``provenance.json``, so the shared decodes
+    directory keeps both.
     """
     tranches = spec.confirm_tranches
     if set(manifests) != set(tranches):
@@ -628,7 +632,7 @@ def merge_confirm_decodes(parts_dir: Path, out_dir: Path, *, manifests: Mapping[
                                  f"(first {extra[:1]})")
             lines.extend({**line, "tranche": role} for line in found)
         pooled[model] = sorted(lines, key=lambda line: line["key"])
-    identities = _part_identities(parts_dir, models)
+    identities = lineage.read_identities(parts_dir, models, key_prefix=TLOG_CONFIRM)
     parents = lineage.identity_parents(identities)
     lineage.require_clean({"parents": parents})
     out_dir = Path(out_dir)
@@ -646,19 +650,8 @@ def merge_confirm_decodes(parts_dir: Path, out_dir: Path, *, manifests: Mapping[
     lineage.write_provenance(
         out_dir, kind="label", source="tlog", parents=parents,
         data_slices=[{"name": "tranche", "value": role} for role in tranches],
-        label_files=label_files)
+        label_files=label_files, filename="provenance.confirm.json")
     return counts
-
-
-def _part_identities(parts_dir: Path, models: Sequence[str]) -> dict[str, dict]:
-    """The producers' own identity records, keyed as ``models.json`` keys them: the records
-    ``load_decoders`` wrote beside the parts, so the sitting validates the weights that actually
-    decoded the sealed tranches, not only the model names."""
-    from training.aug_readout_spec import TLOG_CONFIRM
-
-    return {f"{TLOG_CONFIRM}/{model}": json.loads(path.read_text(encoding="utf-8"))
-            for model in models
-            if (path := Path(parts_dir) / f"{model}.identity.json").exists()}
 
 
 # --- the slice gate -----------------------------------------------------------------------------

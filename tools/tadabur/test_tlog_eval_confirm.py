@@ -33,7 +33,8 @@ from pathlib import Path
 import pytest
 
 from tadabur import tlog_eval_decode as ted
-from tadabur.test_tlog_eval_decode import _manifest_row, _sha256, _stream, _write_jsonl
+from tadabur.test_tlog_eval_decode import (_manifest, _manifest_row, _sha256, _stream,
+                                           _write_jsonl, _parts as _look_parts)
 from training import round2_fixtures as fx
 from training import round2_verdict_fixtures as rv
 
@@ -273,6 +274,10 @@ def test_the_merge_pools_both_tranches_into_one_sorted_file_per_model(tmp_path):
     assert meta["claims"] == claims
     assert set(meta["identities"]) == {"tlog.confirm/base", "tlog.confirm/c95"}
     assert not (out / "meta.json").exists()
+    manifest = json.loads((out / "provenance.confirm.json").read_text(encoding="utf-8"))
+    assert {parent["name"] for parent in manifest["parents"]} == set(MODELS)
+    assert {Path(item["path"]).name for item in manifest["label_files"]} == {
+        f"tlog.confirm.{model}.jsonl.gz" for model in MODELS}
 
 
 @pytest.mark.parametrize("role, fault", [
@@ -286,6 +291,26 @@ def test_the_merge_refuses_a_model_that_misses_repeats_or_adds_a_row(tmp_path, r
         ted.merge_confirm_decodes(parts, tmp_path / "decodes", manifests=manifests,
                                   provenance={}, models=MODELS)
     assert not (tmp_path / "decodes").exists() or not list((tmp_path / "decodes").iterdir())
+
+
+def test_the_look_and_confirm_merges_keep_their_own_manifest_in_one_directory(tmp_path):
+    """Both merges write into the spec's ``decodes/``; each run keeps its own record."""
+    out = tmp_path / "decodes"
+    look_rows = [_manifest_row(1)]
+    ted.merge_decodes(_look_parts(tmp_path / "look", look_rows), out,
+                      manifest_path=_manifest(tmp_path / "look", look_rows),
+                      provenance={}, models=("base",))
+    manifests = _manifest_rows()
+    ted.merge_confirm_decodes(_parts(tmp_path / "confirm", manifests), out, manifests=manifests,
+                              provenance={}, models=MODELS)
+    look = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
+    confirm = json.loads((out / "provenance.confirm.json").read_text(encoding="utf-8"))
+    assert [parent["name"] for parent in look["parents"]] == ["base"]
+    assert {parent["name"] for parent in confirm["parents"]} == set(MODELS)
+    assert {Path(item["path"]).name for item in look["label_files"]} == {
+        "tlog.look.base.jsonl.gz"}
+    assert {Path(item["path"]).name for item in confirm["label_files"]} == {
+        f"tlog.confirm.{model}.jsonl.gz" for model in MODELS}
 
 
 def test_the_merge_needs_both_tranches_and_no_third(tmp_path):

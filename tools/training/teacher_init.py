@@ -959,11 +959,12 @@ def main() -> None:
 
     write_checkpoint(args.out, student, spec, report)
     # the checkpoint is a sub-network of the base teacher, and nothing else (#334, ADR-0014):
-    # the manifest sits beside it for the run that consumes it with --init-from
+    # the manifest sits beside it for the run that consumes it with --init-from, named for
+    # this step so a training run in the same directory keeps its own record
     lineage.write_provenance(
         args.out.parent, kind="train", parents=[lineage.base_parent()],
         data_slices=[{"name": "audio_root", "path": str(args.audio_root)}],
-        source="audio-root")
+        source="audio-root", filename="provenance.init.json")
 
     if args.json:
         print(json.dumps(report, indent=2))

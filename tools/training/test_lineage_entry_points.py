@@ -144,6 +144,7 @@ def test_the_look_merge_writes_a_label_manifest_hashing_every_label_file(tmp_pat
                       provenance={"code_sha": "c" * 40}, models=MODELS)
     manifest = _provenance(out)
     assert manifest["kind"] == "label"
+    assert [parent["name"] for parent in manifest["parents"]] == list(MODELS)
     label_files = {Path(item["path"]).name: item["sha256"] for item in manifest["label_files"]}
     assert label_files == {f"tlog.look.{model}.jsonl.gz": _sha256(out / f"tlog.look.{model}.jsonl.gz")
                            for model in MODELS}

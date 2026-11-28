@@ -52,6 +52,7 @@ exactly as they are (no ``spec`` argument).
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -60,9 +61,12 @@ from types import SimpleNamespace
 import pytest
 
 from tadabur import tlog_eval_decode as ted
-from tadabur.test_tlog_mining_phase_b import (AMENDMENT, MINED, SHARD_OF, _batch_rows, _claimed, _decode_args, _driver_args,
-                                              _listing, _no_stream, _phonetizable, _quiet_box,
-                                              _tranche)
+from tadabur.test_tlog_mining_phase_b import (AMENDMENT, MINED, SHARD_OF,
+                                              MERGE_MODELS as PHASE_B_MODELS,
+                                              _batch_rows, _claimed, _decode_args,
+                                              _driver_args, _listing, _merge_inputs,
+                                              _no_stream, _phonetizable, _quiet_box,
+                                              _tranche, _write_parts as _write_b_parts)
 from tadabur.test_tlog_mining_selection import _split_tree
 from tadabur.tlog_mining import __main__ as cli
 from tadabur.tlog_mining import merge, mined_decode, selection
@@ -300,7 +304,8 @@ def test_the_merge_writes_mined_and_gating_files_and_its_own_meta_never_phase_bs
     _merge(tmp_path, rows, listed)
     assert _names(tmp_path) == sorted([f"tlog.mined.{MERGE_MODEL}.jsonl.gz",
                                        f"tlog.gating.{MERGE_MODEL}.jsonl.gz",
-                                       f"meta.{MERGE_MODEL}.json", lineage.FILENAME])
+                                       f"meta.{MERGE_MODEL}.json",
+                                       f"provenance.{MERGE_MODEL}.json"])
     by_key = {item_key(row["audio_path"]): (tranche, row)
               for tranche in MINED for row in rows[tranche]}
     for kind, wanted in (("mined", lambda row: row["stratum"] != "gating"),
@@ -336,6 +341,9 @@ def test_the_meta_reports_label_sources_of_the_mined_rows_the_listing_and_the_id
     assert set(meta["identities"]) == {f"tlog.mined/{MERGE_MODEL}"}
     assert meta["identities"][f"tlog.mined/{MERGE_MODEL}"]["identity"] == {
         "model_ref": MERGE_MODEL}
+    manifest = json.loads(
+        (tmp_path / "out" / f"provenance.{MERGE_MODEL}.json").read_text(encoding="utf-8"))
+    assert [parent["name"] for parent in manifest["parents"]] == [MERGE_MODEL]
 
 
 @pytest.mark.parametrize("problem", ["missing gating", "missing mined", "repeated", "listed",
@@ -360,6 +368,35 @@ def test_a_clip_in_both_tranches_is_refused(tmp_path):
     _write_parts(tmp_path / "parts", rows)
     with pytest.raises(ValueError, match="both"):
         _merge(tmp_path, rows, listed)
+
+
+def test_the_two_pooled_runs_keep_their_own_manifest_in_one_directory(tmp_path):
+    """Phase B and phase C pool into the committed ``decodes/`` directory: two runs, two records.
+
+    Phase B's ``provenance.json`` must survive phase C's merge, exactly as ``meta.json`` must,
+    and each manifest's label hashes must still match the files it names.
+    """
+    out = tmp_path / "out"
+    b_rows, b_listed = _merge_inputs(tmp_path)
+    _write_b_parts(tmp_path / "b_parts", b_rows)
+    merge.merge_mined_decodes(tmp_path / "b_parts", out, rows=b_rows, unphonetizable=b_listed,
+                              provenance={"code_sha": "b"}, models=PHASE_B_MODELS)
+    c_model = "candidate_ema"  # the committed runs' producers are disjoint; so are the fixtures'
+    c_rows, c_listed = _inputs()
+    _write_parts(tmp_path / "c_parts", c_rows, models=(c_model,))
+    merge.merge_phase_c_decodes(tmp_path / "c_parts", out, rows=c_rows,
+                                unphonetizable=c_listed, provenance={"code_sha": "c"},
+                                models=(c_model,))
+    phase_b = json.loads((out / lineage.FILENAME).read_text(encoding="utf-8"))
+    phase_c = json.loads((out / f"provenance.{c_model}.json").read_text(encoding="utf-8"))
+    assert phase_b["label_files"] and phase_c["label_files"]
+    for manifest in (phase_b, phase_c):
+        for item in manifest["label_files"]:
+            assert hashlib.sha256(Path(item["path"]).read_bytes()).hexdigest() == item["sha256"]
+    assert {Path(item["path"]).name for item in phase_b["label_files"]} == {
+        f"tlog.mined.{model}.jsonl.gz" for model in PHASE_B_MODELS}
+    assert {Path(item["path"]).name for item in phase_c["label_files"]} == {
+        f"tlog.mined.{c_model}.jsonl.gz", f"tlog.gating.{c_model}.jsonl.gz"}
 
 
 # --- the driver -------------------------------------------------------------------------------

@@ -202,7 +202,7 @@ def merge_mined_decodes(parts_dir: Path, out_dir: Path, *,
                           "label_source": manifests[tranche][line["key"]]["label_source"]}
                          for line in found)
         pooled[model] = sorted(lines, key=lambda line: line["key"])
-    identities = _mined_identities(parts_dir, models)
+    identities = lineage.read_identities(parts_dir, models, key_prefix=MINED_PREFIX)
     parents = lineage.identity_parents(identities)
     # refuse weights that may not label this corpus before any label file is written
     lineage.require_clean({"parents": parents})
@@ -245,7 +245,8 @@ def merge_phase_c_decodes(parts_dir: Path, out_dir: Path, *,
     The meta is never ``meta.json``: that is phase B's committed file, and phase C must leave it
     byte-identical. ``provenance.json`` records the weights that decoded and hashes both pooled
     files (#334, ADR-0014), so an excluded decoder refuses the merge before anything is
-    written. Returns each output's row count.
+    written; it is named ``provenance.<model>.json`` for the same reason the meta is, because
+    phase B's manifest stays in the shared directory. Returns each output's row count.
     """
     if set(rows) != set(PHASE_C_TRANCHES):
         raise ValueError(f"the phase C merge takes exactly the phase C tranches "
@@ -264,7 +265,7 @@ def merge_phase_c_decodes(parts_dir: Path, out_dir: Path, *,
             else:
                 pooled["mined"].append({**line, "tranche": tranche,
                                         "label_source": row["label_source"]})
-    identities = _mined_identities(parts_dir, models)
+    identities = lineage.read_identities(parts_dir, models, key_prefix=MINED_PREFIX)
     parents = lineage.identity_parents(identities)
     # phase C is round 3's own decode: refuse it up front if those weights are excluded
     lineage.require_clean({"parents": parents})
@@ -286,7 +287,8 @@ def merge_phase_c_decodes(parts_dir: Path, out_dir: Path, *,
                out_dir / f"meta.{models[0]}.json")
     lineage.write_provenance(
         out_dir, kind="label", source="tlog", parents=parents,
-        data_slices=_tranche_slices(PHASE_C_TRANCHES), label_files=label_files)
+        data_slices=_tranche_slices(PHASE_C_TRANCHES), label_files=label_files,
+        filename=f"provenance.{models[0]}.json")
     return counts
 
 
@@ -336,18 +338,6 @@ def _tranche_lines(parts_dir: Path, tranche: str, model: str) -> list[dict]:
     """One tranche's and model's part records, every shard file in name order."""
     return [line for path in sorted(Path(parts_dir).glob(f"tlog.{tranche}.*.{model}.jsonl"))
             for line in read_jsonl(path)]
-
-
-def _mined_identities(parts_dir: Path, models: Sequence[str]) -> dict[str, dict]:
-    """The producers' identity records beside the parts, keyed ``tlog.mined/<model>``."""
-    identities = {}
-    for model in models:
-        path = Path(parts_dir) / f"{model}.identity.json"
-        if not path.exists():
-            raise ValueError(f"no identity record for {model} in {parts_dir}: the parts do not "
-                             f"say which weights decoded them")
-        identities[f"{MINED_PREFIX}/{model}"] = json.loads(path.read_text(encoding="utf-8"))
-    return identities
 
 
 def _read_parts(parts_dir: Path) -> dict[str, dict]:

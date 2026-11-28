@@ -372,6 +372,16 @@ def test_no_audio_is_written_next_to_the_decodes(tmp_path):
 # --- merging the parts --------------------------------------------------------------------------
 
 
+def _write_part_identities(parts: Path, models=ted.MODELS) -> None:
+    """The producers' identity records beside the parts, as ``load_decoders`` writes them."""
+    for model in models:
+        (parts / f"{model}.identity.json").write_text(
+            json.dumps({"model": model,
+                        "identity": {"model_ref": model,
+                                     "checkpoint_sha256": _sha256(model.encode())}}),
+            encoding="utf-8")
+
+
 def _parts(tmp_path: Path, rows, *, drop=None, repeat=None, extra=None) -> Path:
     """Per-shard parts for every model, written as ``run_shard`` writes them (shuffled order)."""
     parts = tmp_path / "parts"
@@ -386,6 +396,7 @@ def _parts(tmp_path: Path, rows, *, drop=None, repeat=None, extra=None) -> Path:
         if model == extra:
             lines = lines + [{"key": "not-in-the-manifest.flac#0", "stream_b0": "", "checks": []}]
         _write_jsonl(ted.decodes_path(parts, SHARD, model), lines)
+    _write_part_identities(parts)
     return parts
 
 
@@ -422,6 +433,17 @@ def test_the_merge_refuses_a_model_that_misses_repeats_or_adds_a_row(tmp_path, f
     with pytest.raises(ValueError, match="c95"):
         ted.merge_decodes(parts, tmp_path / "decodes", manifest_path=_manifest(tmp_path, rows),
                           provenance={})
+
+
+def test_the_merge_refuses_parts_that_do_not_name_their_decoder(tmp_path):
+    """Without the producer's record the manifest cannot say which weights decoded: refuse."""
+    rows = [_manifest_row(1)]
+    parts = _parts(tmp_path, rows)
+    (parts / "h448.identity.json").unlink()
+    with pytest.raises(ValueError, match="h448"):
+        ted.merge_decodes(parts, tmp_path / "decodes", manifest_path=_manifest(tmp_path, rows),
+                          provenance={})
+    assert not (tmp_path / "decodes").exists() or not list((tmp_path / "decodes").iterdir())
 
 
 # --- the slice gate -----------------------------------------------------------------------------
@@ -523,6 +545,7 @@ def test_the_merge_checks_the_gating_selection_not_the_whole_look_manifest(tmp_p
     parts = tmp_path / "parts"
     _write_jsonl(ted.decodes_path(parts, SHARD, "base"),
                  [{"key": "2_1_1.flac#0", "checks": []}])
+    _write_part_identities(parts, models=("base",))
     counts = ted.merge_decodes(parts, tmp_path / "decodes",
                                manifest_path=_manifest(tmp_path, rows), provenance={},
                                models=("base",))
@@ -537,6 +560,7 @@ def test_the_merge_refuses_a_part_row_outside_the_gating_selection(tmp_path):
     _write_jsonl(ted.decodes_path(parts, SHARD, "base"),
                  [{"key": "2_1_1.flac#0", "checks": []},
                   {"key": "2_1_2.flac#0", "checks": []}])
+    _write_part_identities(parts, models=("base",))
     with pytest.raises(ValueError, match="base"):
         ted.merge_decodes(parts, tmp_path / "decodes", manifest_path=_manifest(tmp_path, rows),
                           provenance={}, models=("base",))
@@ -557,6 +581,7 @@ def test_the_merge_writes_the_identified_span_and_counts_a_row_it_could_not_join
          "checks": []},
         {"key": "2_1_3.flac#0", "surah_ayah": None, "word_from": None, "word_to": None,
          "checks": []}])
+    _write_part_identities(parts, models=("base",))
     ted.merge_decodes(parts, tmp_path / "decodes", manifest_path=_manifest(tmp_path, rows),
                       provenance={}, models=("base",))
     with gzip.open(tmp_path / "decodes" / "tlog.look.base.jsonl.gz", "rt",

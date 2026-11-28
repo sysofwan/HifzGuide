@@ -15,9 +15,12 @@ Two layers enforce it:
   (``training/test_lineage_guard.py``): it reports one ``<label>:<line>: <reason>`` per line
   of a committed ``provenance.json`` or ``run_config.json`` that names excluded lineage.
 
-:func:`write_provenance` writes ``provenance.json`` beside a run's outputs: the parents it
-continues (with digests of their bytes), the data slices it reads and the label files it
-pooled (with their digests). Sorted keys and no timestamps, so a rerun writes identical bytes.
+:func:`write_provenance` writes the run's record beside its outputs — ``provenance.json``, or a
+suffixed name when several runs share a directory: the parents it continues (with digests of
+their bytes), the data slices it reads and the label files it pooled (with their digests). The
+part directory's producer records are read by :func:`read_identities`, which refuses a model
+whose record is missing rather than write a manifest with no parent for it. Sorted keys, no
+timestamps, atomic write, so a rerun writes identical bytes.
 
 Legacy records are out of scope. ``models.json`` and ``meta*.json`` are evaluation identities
 that name C95, r2 and r3 on purpose, and the committed measurement history is history; only
@@ -34,10 +37,12 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from tadabur.tlog_index import sha256_file
+from tadabur.tlog_index import sha256_file, write_json
 from training.distill_student import TEACHER_MODEL_ID
 
-#: Written into a run's output directory, beside ``run_config.json`` and the checkpoint.
+#: Written into a run's output directory, beside its meta and checkpoint. A directory that
+#: holds more than one run's files (``decodes/`` holds phase B's and phase C's) uses a suffixed
+#: name per run, the same way the metas do; :func:`write_provenance` takes it as ``filename``.
 FILENAME = "provenance.json"
 
 #: Every checkpoint or release file that descends from C95, r2 or r3, by SHA-256, named as it
@@ -94,6 +99,25 @@ def base_parent(revision: str = "") -> dict:
     if revision:
         parent["hub_revision"] = revision
     return parent
+
+
+def read_identities(parts_dir: Path, models: Iterable[str], *,
+                    key_prefix: str) -> dict[str, dict]:
+    """Each model's ``<model>.identity.json`` beside the parts, keyed ``<key_prefix>/<model>``.
+
+    This is the one reader of a part directory's producer records, and a missing one is a
+    ``ValueError``: a merge that cannot say which weights decoded the parts cannot certify
+    them, and a manifest with no parents would look clean while the label files are not.
+    """
+    directory = Path(parts_dir)
+    identities = {}
+    for model in models:
+        path = directory / f"{model}.identity.json"
+        if not path.exists():
+            raise ValueError(f"no identity record for {model} in {directory}: the parts do "
+                             f"not say which weights decoded them")
+        identities[f"{key_prefix}/{model}"] = json.loads(path.read_text(encoding="utf-8"))
+    return identities
 
 
 def identity_parents(identities: Mapping[str, Mapping]) -> list[dict]:
@@ -163,14 +187,19 @@ def write_provenance(
     label_files: Iterable[Path] = (),
     source: str = "",
     model_asset_version: str | None = None,
+    filename: str = FILENAME,
 ) -> Path:
-    """Write ``<out_dir>/provenance.json`` for a run of ``kind``; returns its path.
+    """Write ``<out_dir>/<filename>`` for a run of ``kind``; returns its path.
 
     ``parents`` are the checkpoints and hub models the run continues — a mapping with any of
     ``name``, ``path``, ``sha256``, ``hub_revision`` — ``data_slices`` what it reads, and
-    ``label_files`` the files it pooled, whose digests are computed here. The manifest is
-    checked by :func:`require_clean` before the directory is created, so a refused run leaves
-    no manifest behind.
+    ``label_files`` the files it pooled, whose digests are computed here. ``filename`` names
+    the run's record when several runs share an output directory.
+
+    The manifest is checked by :func:`require_clean` before the directory is created, so a
+    refused run leaves no manifest behind, and written atomically (temp + rename, the tlog
+    writers' ``write_json``) so a kill mid-write cannot leave a truncated one that the static
+    scan would read as clean.
     """
     manifest = {
         "kind": kind,
@@ -183,23 +212,21 @@ def write_provenance(
     if model_asset_version is not None:
         manifest["model_asset_version"] = model_asset_version
     require_clean(manifest)
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / FILENAME
-    # sorted keys, no timestamps, and UTF-8 so a rerun writes identical bytes and Arabic
-    # survives the read
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-                    encoding="utf-8")
+    path = Path(out_dir) / filename
+    # sorted keys and no timestamps, so a rerun writes identical bytes and Arabic survives
+    write_json(manifest, path)
     return path
 
 
 def _strings(value: Any, where: str = "") -> Iterator[tuple[str, str]]:
-    """Every string in a JSON value with its location, in document order."""
+    """Every string in a JSON value with its location, keys included, in document order."""
     if isinstance(value, str):
         yield where, value
     elif isinstance(value, Mapping):
         for key, item in value.items():
-            yield from _strings(item, f"{where}.{key}" if where else str(key))
+            key_where = f"{where}.{key}" if where else str(key)
+            yield f"{key_where} (key)", str(key)
+            yield from _strings(item, key_where)
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
         for index, item in enumerate(value):
             yield from _strings(item, f"{where}[{index}]")
@@ -211,7 +238,7 @@ def _violations(value: str) -> list[str]:
     reasons = [f"forbidden lineage {name}: {value} (sha256 {sha})"
                for sha, name in FORBIDDEN_SHA256.items() if sha in lowered]
     reasons += [f"forbidden lineage path {fragment}: {value}"
-                for fragment in FORBIDDEN_PATH_FRAGMENTS if fragment in lowered]
+                for fragment in FORBIDDEN_PATH_FRAGMENTS if fragment.lower() in lowered]
     return reasons
 
 

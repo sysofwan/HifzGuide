@@ -308,6 +308,17 @@ def test_ce_rejects_a_mask_or_labels_of_the_wrong_shape_and_a_43_way_student():
         dl.sukun_frame_ce(_teacher(), labels, _mask())
 
 
+def test_a_label_sentinel_under_the_mask_is_refused():
+    """``label_mask`` is the authority: an ``IGNORE_INDEX`` where it says "labelled" is a
+    labeller bug, and must not degrade into a device-side index error in ``cross_entropy``.
+    """
+    labels, mask = _labels(), _mask((0, 0))
+    labels[0, 0] = dl.IGNORE_INDEX
+
+    with pytest.raises(ValueError, match="class ids"):
+        dl.sukun_frame_ce(_student(), labels, mask)
+
+
 def test_ce_is_float32_whatever_the_input_dtype():
     loss = dl.sukun_frame_ce(_student().bfloat16(), _labels(), _mask((0, 0)))
 
@@ -392,6 +403,14 @@ def test_agreement_is_scored_in_the_teachers_space_not_on_the_raw_student_argmax
 def test_a_ce_weight_without_labels_is_refused():
     with pytest.raises(ValueError):
         _assemble(dl.DistillLossConfig(sukun_ce_weight=1.0), _student().float())
+
+
+def test_a_head_that_is_neither_vocabulary_is_refused():
+    """A third width is a wiring bug, not something to dispatch on silently."""
+    student = _logits(NUM_STUDENT_CLASSES + 1, seed=24).float()
+
+    with pytest.raises(ValueError, match="teacher vocabulary"):
+        _assemble(dl.DistillLossConfig(), student)
 
 
 def test_a_43_way_student_still_takes_the_existing_path():

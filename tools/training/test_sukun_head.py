@@ -31,14 +31,18 @@ from tadabur.phoneme_vocab import (
     NUM_STUDENT_CLASSES,
     PHONEME_PAD_ID,
     SUKUN_CHAR,
+    SUKUN_ID,
     greedy_ctc_decode,
     two_step_decode,
 )
+from training import distill_loss as dl
 from training import distill_student as ds
-from training.sukun_head import expand_phoneme_head
+from training.sukun_head import SUKUN_MARGIN, expand_phoneme_head
 
 HEAD_WEIGHT = f"level_to_lm_head.{ds.PHONEME_LEVEL}.weight"
 HEAD_BIAS = f"level_to_lm_head.{ds.PHONEME_LEVEL}.bias"
+
+HEAD_DIM = 8
 
 TOY = ds.StudentSpec("toy", hidden_size=128, intermediate_size=256, num_attention_heads=2, num_hidden_layers=2)
 
@@ -117,6 +121,11 @@ def test_the_expansion_adds_exactly_one_row_to_the_phoneme_head(base):
     assert grown[HEAD_BIAS].shape == (NUM_STUDENT_CLASSES,)
     assert torch.equal(grown[HEAD_WEIGHT][:NUM_PHONEME_CLASSES], state[HEAD_WEIGHT])
     assert torch.equal(grown[HEAD_BIAS][:NUM_PHONEME_CLASSES], state[HEAD_BIAS])
+    # The new row's *values* are the step-0 guarantee: blank's row, one fixed margin lower.
+    assert torch.equal(grown[HEAD_WEIGHT][SUKUN_ID], state[HEAD_WEIGHT][PHONEME_PAD_ID])
+    assert grown[HEAD_BIAS][SUKUN_ID].item() == pytest.approx(
+        state[HEAD_BIAS][PHONEME_PAD_ID].item() - SUKUN_MARGIN
+    )
 
 
 def test_the_expansion_leaves_every_other_tensor_alone(base):
@@ -159,6 +168,22 @@ def test_the_expanded_model_gives_the_same_logits_on_the_teacher_classes(base, e
     assert torch.allclose(new[..., :NUM_PHONEME_CLASSES], old, atol=1e-5)
 
 
+def test_the_sukun_logit_is_the_blank_logit_a_fixed_margin_below(base, expanded):
+    """Input-independent, so the identity below holds on h448's audio, not just here.
+
+    The new row is blank's row, so every frame's sukun logit is that frame's blank logit
+    minus ``SUKUN_MARGIN``. No feature vector can close the gap, which is what makes the
+    step-0 decode identity a property of the initialisation rather than of these features.
+    """
+    model, features = base
+
+    old, new = _logits(model, features), _logits(expanded, features)
+
+    assert torch.allclose(
+        new[..., SUKUN_ID], old[..., PHONEME_PAD_ID] - SUKUN_MARGIN, atol=1e-3
+    )
+
+
 def test_the_new_row_sits_far_below_the_winning_class_on_every_frame(base, expanded):
     """The row that keeps the fold from stealing a frame: sukun is nowhere near the argmax."""
     _, features = base
@@ -191,3 +216,52 @@ def test_the_fixture_decodes_are_not_trivially_empty(base):
 
     assert all(len(text) >= 5 for text in decoded)
     assert len(set(decoded)) == len(decoded)
+
+
+# --- Step 0 must not be a dead end: the new row has to train -----------------------------
+
+# ``distill_train``'s optimiser, and the horizon a few hundred steps gives.
+LEARNING_RATE = 1e-4
+STEPS = 400
+
+
+def test_the_new_class_is_trainable_at_the_runs_learning_rate():
+    """The init must sit inside float32's steppable range at ``distill_train``'s lr.
+
+    Adam moves a bias by at most ``lr = 1e-4`` per step. At ``-1e4`` float32's ULP is
+    9.8e-4, so every gradient step rounds away and the class never learns -- the CE's only
+    visible effect would be flattening the other 43 logits. Measured on the head alone,
+    whose CE gradient on a sukun frame is ``p_sukun - 1`` on the shut logit.
+
+    Weight decay is off so the measurement is the *gradient's* movement: at this margin the
+    run's 0.01 decay adds a further ~3e-5/step, while at ``-1e4`` the decay's representable
+    steps are the only movement the bias ever gets -- toward zero at 9.8e-3/step, so ~10^6
+    steps to thaw the class.
+    """
+    torch.manual_seed(0)
+    base_head = torch.nn.Linear(HEAD_DIM, NUM_PHONEME_CLASSES)
+    grown = expand_phoneme_head(
+        {
+            HEAD_WEIGHT: base_head.weight.detach().clone(),
+            HEAD_BIAS: base_head.bias.detach().clone(),
+        }
+    )
+    head = torch.nn.Linear(HEAD_DIM, NUM_STUDENT_CLASSES)
+    with torch.no_grad():
+        head.weight.copy_(grown[HEAD_WEIGHT])
+        head.bias.copy_(grown[HEAD_BIAS])
+
+    optimizer = torch.optim.AdamW(head.parameters(), lr=LEARNING_RATE, weight_decay=0.0)
+    features = torch.randn(1, HEAD_DIM)
+    labels = torch.full((1, 1), SUKUN_ID)
+    mask = torch.ones(1, 1, dtype=torch.bool)
+    before = head.bias[SUKUN_ID].item()
+
+    for _ in range(STEPS):
+        loss = dl.sukun_frame_ce(head(features).unsqueeze(0), labels, mask)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+    moved = head.bias[SUKUN_ID].item() - before
+    assert moved == pytest.approx(STEPS * LEARNING_RATE, rel=0.1), moved

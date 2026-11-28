@@ -69,9 +69,9 @@ from tadabur.phoneme_vocab import (
 # Blank/pad class of the phoneme head. Same id in both vocabularies.
 BLANK_ID = PHONEME_PAD_ID
 
-# The labeller's "no label here" sentinel (torch's ``ignore_index`` convention). Frames it
-# marks are excluded by ``label_mask`` anyway; it is what a labeller writes at unlabelled
-# frames so a stale label can never be read as class 0 (blank).
+# The labeller's "no label here" sentinel (torch's ``ignore_index`` convention). A frame
+# under a False ``label_mask`` bit may hold anything; ``sukun_frame_ce`` rejects this value
+# under a True bit, so a stale label can never be read as class 0 (blank).
 IGNORE_INDEX = -100
 
 # Defaults chosen so neither weighting dominates: with ~50% non-blank during speech, a 3x
@@ -243,9 +243,15 @@ def _kl_to_teacher(
     temperature: float,
 ) -> torch.Tensor:
     """The KL for whichever head the student has: 44 classes fold, 43 do not."""
-    if student_logits.shape[-1] == NUM_STUDENT_CLASSES:
+    student_classes = student_logits.shape[-1]
+    if student_classes == NUM_STUDENT_CLASSES:
         return folded_weighted_kl(student_logits, teacher_logits, weights, temperature)
-    return weighted_kl(student_logits, teacher_logits, weights, temperature)
+    if student_classes == NUM_PHONEME_CLASSES:
+        return weighted_kl(student_logits, teacher_logits, weights, temperature)
+    raise ValueError(
+        f"student logits must be {NUM_PHONEME_CLASSES} classes (teacher vocabulary) or "
+        f"{NUM_STUDENT_CLASSES} (that plus sukun), got {tuple(student_logits.shape)}"
+    )
 
 
 class FeatureProjector(nn.Module):
@@ -540,9 +546,12 @@ def sukun_frame_ce(
     frames, and ``label_mask`` is a bool ``[B, T]``, True where the frame is labelled.
 
     A word the labeller could not call is masked over its whole span of frames, which
-    therefore contribute neither loss nor gradient -- the labels under the mask are never
-    read. The mean is over labelled frames, so a window with nothing labelled is a finite
-    0.0 rather than NaN. *Provisional* label format until #342 fixes the labeller output.
+    therefore contribute neither loss nor gradient -- the labels under a False bit are never
+    read, whatever they hold. A label under a True bit must be a real class id: an
+    ``IGNORE_INDEX`` that slipped past the mask is a labeller bug and raises here rather
+    than as a device-side index error in ``cross_entropy``. The mean is over labelled
+    frames, so a window with nothing labelled is a finite 0.0 rather than NaN.
+    *Provisional* label format until #342 fixes the labeller output.
     """
     if student_logits.shape[-1] != NUM_STUDENT_CLASSES:
         raise ValueError(
@@ -560,11 +569,18 @@ def sukun_frame_ce(
     if labels.dtype.is_floating_point:
         raise ValueError(f"labels must hold class ids, got {labels.dtype}")
 
-    if not bool(label_mask.any()):
+    labelled = labels[label_mask]
+    if labelled.numel() == 0:
         # Sum, not mean: an empty selection has no mean, and a zero that still reaches
         # backward() keeps an all-masked batch from breaking the step.
         return student_logits.float().sum() * 0.0
-    return F.cross_entropy(student_logits.float()[label_mask], labels[label_mask])
+    if bool((labelled < 0).any() | (labelled >= NUM_STUDENT_CLASSES).any()):
+        raise ValueError(
+            f"labels under the mask must be class ids in [0, {NUM_STUDENT_CLASSES}), "
+            f"got {int(labelled.min())}..{int(labelled.max())} -- {IGNORE_INDEX} belongs "
+            "only under a False mask bit"
+        )
+    return F.cross_entropy(student_logits.float()[label_mask], labelled)
 
 
 @dataclass(frozen=True)

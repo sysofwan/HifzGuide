@@ -320,8 +320,9 @@ number this work is accountable for. See ADR-0010.
   `h448` 116.3M → 83.2 MB → 1 chunk (the widest that still fits); `h256` 38.2M → 27.9 MB.
   `--verify` asserts the `(1, 250, 160) → (1, 125, 43)` contract.
   `build_student(spec, num_classes=44)` builds the clean-tlog head instead (sukun as class
-  43); `sukun_head.expand_phoneme_head` widens a 43-class checkpoint's state dict to it,
-  with the new bias low enough that the step-0 decode is unchanged.
+  43); `sukun_head.expand_phoneme_head` widens a 43-class checkpoint's state dict to it, the
+  new row being blank's row one fixed margin lower — step-0 decode unchanged, and the margin
+  small enough that Adam at the run's 1e-4 can still train the class.
 
   Size is modelled over **graph constants, not parameters**, and students use **rotary**
   position embeddings rather than the teacher's `relative_key`. A traced `relative_key`

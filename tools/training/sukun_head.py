@@ -3,18 +3,23 @@
 The student emits one class the base teacher cannot: sukun (id 43, ``tadabur.phoneme_vocab``,
 #336). Warm-starting that student from a 43-class checkpoint such as h448 therefore needs
 exactly one change -- the output layer gains a row -- and :func:`expand_phoneme_head` makes
-it on a state dict, so every other tensor, including h448's trained head, arrives untrained
-by the widening:
+it on a state dict, so every other tensor, including h448's trained head, arrives untouched:
 
-- **the new weight row is zero**, so the sukun logit is input-independent: whatever the
-  hidden state, its logit is the bias;
-- **the new bias is very negative** (:data:`SUKUN_INITIAL_BIAS`), so at step 0 the sukun
-  gate ``sigmoid(z_sukun - z_blank)`` is essentially zero on every frame and the fold
-  (sukun's mass joins blank) cannot steal a letter frame.
+- **the new weight row is blank's**, so the sukun logit is the blank logit shifted by a
+  constant on *every* frame -- ``z_sukun = z_blank - SUKUN_MARGIN`` -- whatever the input;
+- **the new bias is blank's bias minus** :data:`SUKUN_MARGIN`, so the sukun gate
+  ``sigmoid(z_sukun - z_blank)`` is ``sigmoid(-margin)`` at step 0: shut on every frame, and
+  the fold's ``exp(-margin)`` of blank's mass cannot overtake a letter.
 
 The result is a model whose two-step decode (``phoneme_vocab.two_step_decode``) equals the
 43-class model's greedy decode for any ``tau_s``: warm-starting changes nothing until
 training moves the new row. Both facts are asserted by ``test_sukun_head.py``.
+
+The margin has to be small enough that the row can still *train*. Adam moves a bias by at
+most its learning rate, and the run uses ``lr = 1e-4`` (``distill_train.py``), so a sentinel
+far from zero (``-1e4``) sits below float32's ULP and AdamW's decoupled decay
+(``lr * wd * |bias|``) pushes it further out every step -- the class would never learn.
+``-30`` is 1.9e-6 ULP at this lr, and ``exp(-30) ≈ 9e-14`` is below any float32 logit gap.
 
 Usage::
 
@@ -29,28 +34,27 @@ from collections.abc import Mapping
 
 import torch
 
-from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES
+from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, PHONEME_PAD_ID
 from training.distill_student import PHONEME_LEVEL
 
 HEAD_PREFIX = f"level_to_lm_head.{PHONEME_LEVEL}"
 HEAD_WEIGHT = f"{HEAD_PREFIX}.weight"
 HEAD_BIAS = f"{HEAD_PREFIX}.bias"
 
-# The new row's logit is this value on every frame. Any real logit in a trained or
-# randomly-initialised student is within a few hundred of zero, so this is "off" for the
-# argmax, for the fold, and for a gate as permissive as ``tau_s = 0.0025`` -- without
-# being ``-inf``, which would produce a NaN gradient the moment the row trains.
-SUKUN_INITIAL_BIAS = -1e4
+# How far below blank the new class starts: ``sigmoid(-30) ≈ 9e-14`` shuts the gate for any
+# arm's ``tau_s`` and ``exp(-30)`` is invisible to the fold, while float32 holds the logit
+# to ~2e-6 -- far inside Adam's 1e-4 step, so the CE can train it.
+SUKUN_MARGIN = 30.0
 
 
 def expand_phoneme_head(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """Return ``state_dict`` with the phoneme head widened from 43 to 44 classes.
 
     Every key and every other tensor is returned as-is (the mapping is copied, the state it
-    was given is not modified); the head's weight gains one zero row and its bias one
-    :data:`SUKUN_INITIAL_BIAS` entry, both keeping the original dtype and device. Refuses a
-    head that is not the 43-class teacher vocabulary, so it cannot be applied twice or to a
-    head of unknown width.
+    was given is not modified); the head's weight gains a copy of blank's row and its bias
+    one entry :data:`SUKUN_MARGIN` below blank's, both keeping the original dtype and
+    device. Refuses a head that is not the 43-class teacher vocabulary, so it cannot be
+    applied twice or to a head of unknown width.
     """
     weight, bias = state_dict[HEAD_WEIGHT], state_dict[HEAD_BIAS]
     if weight.shape[0] != NUM_PHONEME_CLASSES or bias.shape != (NUM_PHONEME_CLASSES,):
@@ -61,9 +65,9 @@ def expand_phoneme_head(state_dict: Mapping[str, torch.Tensor]) -> dict[str, tor
 
     grown = dict(state_dict)
     grown[HEAD_WEIGHT] = torch.cat(
-        [weight, weight.new_zeros(1, weight.shape[1])], dim=0
+        [weight, weight[PHONEME_PAD_ID : PHONEME_PAD_ID + 1]], dim=0
     )
     grown[HEAD_BIAS] = torch.cat(
-        [bias, bias.new_full((1,), SUKUN_INITIAL_BIAS)], dim=0
+        [bias, bias[PHONEME_PAD_ID : PHONEME_PAD_ID + 1] - SUKUN_MARGIN], dim=0
     )
     return grown

@@ -319,6 +319,9 @@ number this work is accountable for. See ADR-0010.
   backbone. `h512` 151.8M → 109.0 MB → 2 chunks; **`h384` 85.5M → 62.3 MB → 1 chunk**;
   `h448` 116.3M → 83.2 MB → 1 chunk (the widest that still fits); `h256` 38.2M → 27.9 MB.
   `--verify` asserts the `(1, 250, 160) → (1, 125, 43)` contract.
+  `build_student(spec, num_classes=44)` builds the clean-tlog head instead (sukun as class
+  43); `sukun_head.expand_phoneme_head` widens a 43-class checkpoint's state dict to it,
+  with the new bias low enough that the step-0 decode is unchanged.
 
   Size is modelled over **graph constants, not parameters**, and students use **rotary**
   position embeddings rather than the teacher's `relative_key`. A traced `relative_key`
@@ -343,6 +346,11 @@ number this work is accountable for. See ADR-0010.
 - **`distill_loss`** — **frame-weighted KL, and nothing else.** Non-blank frames are
   up-weighted (blank is 67% of frames) and the first **25** timesteps are up-weighted because
   `predictSplit` commits only those to the transcript.
+
+  The clean-tlog student's 44-class head takes the same KL on **folded** posteriors (sukun's
+  mass joins blank, so the 43-class teacher cannot tell the pair apart), plus an optional
+  frame CE over all 44 classes against the labeller's masked labels — the only term that
+  can separate blank from sukun. `sukun_ce_weight` defaults to 0.0.
 
   A feature-matching term and a CTC anchor were both tried and **both removed**; they survive
   as zero-weighted flags so the ablations reproduce. The CTC term is the more important

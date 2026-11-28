@@ -55,8 +55,18 @@ mitigation: the trained weights are the exposed artifact.
   v1.0.6 GitHub release and tag on 2026-11-28; it had been public since 2026-10-23 and had 3
   downloads. The checkpoint is kept privately, which is why releases jump from v1.0.5 to v1.0.7.
 - **v1.0.7** and the **mini-v2 HF weights** were warm-started from `r2_candidate_ema`, the arm
-  #245 scored. Licensing for them is undecided by the owner; this change neither relicenses nor
-  re-releases anything.
+  #245 scored.
+- **Owner decision, 2026-11-28: the affected models are NPL-1.3.** The **v1.0.7** release notes
+  say so, and the release carries the licence text as the `models_LICENSE.txt` asset (sha256
+  `009dfa9d…ebb19d4`). `models.zip` is unchanged, so its checksum still matches the release's
+  `manifest.json`. To meet §15 for every model the published comparison names, the PyTorch
+  weights of **C95**, **r2_candidate_ema** and **round 3 (mini-v2)** are published free under
+  NPL-1.3 as the `models-v1` release of
+  <https://github.com/sysofwan/hifzguide-quranlab-comparison> (checkpoint sha256 `8490b63d…`,
+  `89352371…`, `1193e211…`; exported with `training.publish_hf --ema`). Each zip's notice keeps
+  the training corpora's own terms and credits (Tadabur is CC BY-NC 4.0) as the dataset owners'
+  terms, not as added licence terms. The private mini-v2 HF repository still carries the staged
+  CC BY-NC card; replace it with NPL-1.3 before it is ever made public.
 - Timeline: #245 merged 2026-11-02 12:11 UTC; round-3 training started from `r2_candidate_ema`
   at 2026-11-02 18:05 UTC. Round 3 itself was never scored on Quran-Lab material.
 

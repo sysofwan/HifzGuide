@@ -138,21 +138,25 @@ def period(region: np.ndarray, sample_rate: int = 16000) -> int | None:
     return low + best if correlations[best] >= VOICED_CORRELATION else None
 
 
-def _whole_periods(length: int, p: int) -> tuple[int, int]:
+def whole_periods(length: int, p: int) -> tuple[int, int]:
     """``length`` as whole periods plus a remainder of at most half a period."""
     count = round(length / p)
     return count, length - count * p
 
 
-def crop(x: np.ndarray, start: int, length: int) -> Rendered:
+def crop(x: np.ndarray, start: int, length: int, p: int | None = None) -> Rendered:
     """``x`` with ``length`` samples removed at ``start``: ``len(x) - length`` samples.
 
     A periodic span loses whole periods at ``start`` and the remainder from the
-    :data:`RETIME_PERIODS` periods after it (module docstring)."""
-    p = period(_take(x, start, length))
+    :data:`RETIME_PERIODS` periods after it (module docstring). ``p`` is the span's pitch
+    period when the caller already knows it -- the two renders of one vowel pass the period
+    estimated on the whole of it, so neither is treated by a re-estimate of its own crop --
+    and the span's own estimate decides otherwise."""
+    if p is None:
+        p = period(_take(x, start, length))
     if p is None:
         return Rendered(_cut(x, start, length), APERIODIC, None, (start, start + length))
-    count, remainder = _whole_periods(length, p)
+    count, remainder = whole_periods(length, p)
     span = RETIME_PERIODS * p
     y = _cut(x, start, count * p) if count else x
     return Rendered(_retime(y, start, span, span - remainder), PERIODIC, p,
@@ -214,7 +218,7 @@ def stretch(
     if p is None:
         material = _noise_material(source, length + fade, seed, fade)
         return Rendered(replace_span(x, at, at, material, fade), APERIODIC, None, (at, at))
-    count, remainder = _whole_periods(length, p)
+    count, remainder = whole_periods(length, p)
     span = RETIME_PERIODS * p
     y = x
     if count:

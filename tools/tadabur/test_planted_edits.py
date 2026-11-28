@@ -3,9 +3,10 @@
 A **plant** crops the whole emission of a short vowel (V1 of CV.CV) from real audio, so C1
 is heard sakin: labelled ``sukun``. Its **decoy** crops the same vowel at the *same start
 sample*, with the same crop, fade and single join, but only the first ⌊n/2⌋ of its n pitch
-periods: the vowel is shortened, not removed, so the join is the same and the haraka is
-still heard: labelled ``unchanged``. Both renders must be periodic and the vowel at least
-4 periods long, or the pair is refused and counted.
+periods (plus the remainder past them, so both crops retime the same periods by the same
+amount): the vowel is shortened, not removed, so the join is the same and the haraka is
+still heard: labelled ``unchanged``. Both are rendered with the period estimated on the whole
+vowel, and the plant must be at least 4 periods long, or the pair is refused and counted.
 
 The waveform tests run on :mod:`tadabur.planted_fixtures` recitations, in which each
 character is a tone burst of its own pitch, so "is the vowel still there" is read off the
@@ -23,11 +24,13 @@ A manifest item carries (``item_record``): ``item_id`` (``pair_id:role``), ``pai
 from __future__ import annotations
 
 import copy
+import json
 from collections import Counter
 
 import numpy as np
 import pytest
 
+from tadabur import planted_edits
 from tadabur.exposure import (
     PLANTED_EDIT_EVAL,
     PLANTED_EDIT_TRAIN,
@@ -36,6 +39,7 @@ from tadabur.exposure import (
     Exposure,
     barred_recordings,
     load_registry,
+    planted_edit_exposures,
     write_empty,
     write_use,
 )
@@ -106,6 +110,32 @@ def test_a_vowel_of_fewer_than_four_periods_is_refused_for_it():
     with pytest.raises(Unusable) as refused:
         render_plant_pair(pair, x)
     assert refused.value.reason == "too_few_periods"
+
+
+def test_a_four_period_vowel_is_rendered_by_both_roles_at_the_same_period():
+    pair, x = plant_pair(vowel_burst=640)  # four periods of 160 samples
+    rendered = render_plant_pair(pair, x)
+    plant, decoy = rendered[EDIT], rendered[DECOY]
+    assert plant.period == decoy.period == 160
+    assert plant.path == decoy.path == PERIODIC
+    removed = len(x) - len(decoy.samples)
+    assert removed == 2 * 160  # the decoy keeps the other two periods
+
+
+def test_the_decoy_keeps_the_vowels_remainder_so_both_crops_retime_the_same():
+    pair, x = plant_pair(vowel_burst=1700)  # ten periods of 160 and a remainder of -60
+    rendered = render_plant_pair(pair, x)
+    plant, decoy = rendered[EDIT], rendered[DECOY]
+    start, length = pair.start_sample, pair.end_sample - pair.start_sample
+    p = plant.period
+    periods = round(length / p)
+    remainder = length - periods * p
+    assert remainder != 0
+    removed = len(x) - len(decoy.samples)
+    assert removed == (periods // 2) * p + remainder
+    # changed[1] - start is whole periods plus the retimed span in the source; what is left
+    # is the same span of the source retimed in both, by the same remainder.
+    assert (plant.changed[1] - start - length) == (decoy.changed[1] - start - removed)
 
 
 def test_refused_pairs_are_counted_by_reason_and_never_dropped_silently():
@@ -194,6 +224,9 @@ BROKEN = {
     "the decoy removes as much as the plant": lambda items: _set(
         ["length_change"], _by_role(items)[EDIT]["length_change"])(DECOY, items),
     "the decoy removes nothing": lambda items: _set(["length_change"], 0)(DECOY, items),
+    "the decoy retimes another span after the join": lambda items: _set(
+        ["render", "changed_end"],
+        _by_role(items)[DECOY]["render"]["changed_end"] + 160)(DECOY, items),
     "C1 is no site": lambda items: [_set(["reference_index"], 3)(r, items) for r in (EDIT, DECOY)],
     "the id does not name its pair and role": lambda items: _set(
         ["item_id"], "other:edit")(EDIT, items),
@@ -283,11 +316,31 @@ def test_exposure_rows_list_each_source_clip_once_under_its_halfs_use():
     assert all(Exposure(**row) for use_rows in rows.values() for row in use_rows)
 
 
-def test_a_registered_eval_plant_recording_is_barred_from_every_training_stream(tmp_path):
-    rows = exposure_rows(_split_items())
-    write_use(PLANTED_EDIT_EVAL, [Exposure(**row) for row in rows[PLANTED_EDIT_EVAL]], tmp_path)
-    write_use(PLANTED_EDIT_TRAIN, [Exposure(**row) for row in rows[PLANTED_EDIT_TRAIN]], tmp_path)
+def _write_plants(tmp_path, items):
+    """A run's manifest in ``tmp_path/run``, in the shape ``generate`` writes it: the
+    registry reads it from its own directory, as the committed one sits beside this module."""
+    run = tmp_path / "run"
+    run.mkdir()
+    path = run / "plants.jsonl"
+    path.write_text("".join(json.dumps(item, sort_keys=True) + "\n" for item in items),
+                    encoding="utf-8")
+    return path
+
+
+def test_the_registry_derives_both_halves_from_the_committed_plant_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(planted_edits, "PLANTS_PATH", _write_plants(tmp_path, _split_items()))
+    rows = planted_edit_exposures()
+    assert {use: [row.audio_filename for row in use_rows] for use, use_rows in rows.items()} == {
+        PLANTED_EDIT_TRAIN: ["train.wav"], PLANTED_EDIT_EVAL: ["eval.wav"]}
+    # And the eval half's recording is what every training stream is barred from.
+    for use, use_rows in rows.items():
+        write_use(use, use_rows, tmp_path)
     for use in load_registry(tmp_path).missing():
         write_empty(use, tmp_path)
-    barred = barred_recordings(TRAINING_BARRED_USES, load_registry(tmp_path))
-    assert barred == {(UNSEEN_SHARD, 1): (PLANTED_EDIT_EVAL,)}
+    assert barred_recordings(TRAINING_BARRED_USES, load_registry(tmp_path)) == {
+        (UNSEEN_SHARD, 1): (PLANTED_EDIT_EVAL,)}
+
+
+def test_before_the_run_the_registry_derives_both_halves_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(planted_edits, "PLANTS_PATH", tmp_path / "plants.jsonl")
+    assert planted_edit_exposures() == {PLANTED_EDIT_TRAIN: [], PLANTED_EDIT_EVAL: []}

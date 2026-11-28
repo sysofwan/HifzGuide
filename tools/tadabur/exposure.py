@@ -1509,7 +1509,7 @@ def build_registry(index_path: Path, directory: Path = EXPOSURE_DIR) -> None:
         "clips_v2 corpus (the filter's passes over shards 0-19), lost with audit_run/: "
         "which rows is unknown, so every row of the shards counts",
     ), directory)
-    for use, rows in synthetic_edit_exposures().items():
+    for use, rows in {**synthetic_edit_exposures(), **planted_edit_exposures()}.items():
         write_use(use, rows, directory)
     for use in load_registry(directory).missing():
         write_empty(use, directory)
@@ -1541,6 +1541,21 @@ def synthetic_edit_exposures() -> dict[str, list[Exposure]]:
 
     return {use: [Exposure(**row) for row in rows]
             for use, rows in exposure_rows(read_items()).items()}
+
+
+def planted_edit_exposures() -> dict[str, list[Exposure]]:
+    """The planted edits' source clips (whole), per half, from #343's committed
+    ``planted_edits/plants.jsonl`` through its own
+    :func:`tadabur.planted_edits.exposure_rows`.
+
+    No manifest means no run yet: both uses are then derived empty, which is how the
+    registry records a declared use nothing has written."""
+    from . import planted_edits
+
+    if not planted_edits.PLANTS_PATH.exists():
+        return {use: [] for use in (PLANTED_EDIT_TRAIN, PLANTED_EDIT_EVAL)}
+    return {use: [Exposure(**row) for row in rows]
+            for use, rows in planted_edits.exposure_rows(planted_edits.read_items()).items()}
 
 
 if __name__ == "__main__":

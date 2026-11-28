@@ -5,12 +5,13 @@ CV.CV into CVC.CV. This module plants it in real recitation audio: it crops the 
 emission of a short vowel at a :class:`tadabur.plant_sites.PlantSite`, so the consonant before
 it is heard sakin, and labels the item ``sukun``. Every plant has a **decoy** made from the
 same vowel at the same sample: the same crop, the same 10 ms crossfade and the same single
-join, but only the first ``⌊n/2⌋`` of the vowel's ``n`` pitch periods, so the vowel is
-shortened, not removed, and is labelled ``unchanged``. Both renders must take the periodic
-path and the plant must be at least four periods long, or the pair is refused and counted
-(:class:`tadabur.synthetic_edits.Unusable`). The plant and its decoy are otherwise byte-equal
-left of the join and differ only in how much vowel follows it — no splice artefact can tell
-a model "edited means sukun".
+join, but only the first ``⌊n/2⌋`` of the vowel's ``n`` pitch periods (plus the remainder the
+vowel carries past them, so both crops retime the same), so the vowel is shortened, not
+removed, and is labelled ``unchanged``. Both renders take the periodic path with the period
+estimated on the whole vowel, and the plant must be at least four periods long, or the pair is
+refused and counted (:class:`tadabur.synthetic_edits.Unusable`). The plant and its decoy are
+otherwise byte-equal left of the join and differ only in how much vowel follows it — no splice
+artefact can tell a model "edited means sukun".
 
 **The split.** ``planted_edit.train`` items come from #88's frame (``synthetic_edits
 .timed_clips()``, audited clips of reciters no evaluation item uses); ``planted_edit.eval``
@@ -94,6 +95,7 @@ from .synthetic_edits import (
     Unusable,
     check_disjoint,
     h448_unseen_shards,
+    stage_in_parallel,
     timed_frames,
     write_item,
 )
@@ -106,7 +108,15 @@ from .truth_sites import (
     write_truth_sites,
 )
 
-from .waveform_edits import FADE, PERIODIC, DoesNotFit, Rendered, crop, period
+from .waveform_edits import (
+    FADE,
+    PERIODIC,
+    DoesNotFit,
+    Rendered,
+    crop,
+    period,
+    whole_periods,
+)
 
 PLANTED_EDITS_DIR = Path(__file__).parent / "planted_edits"
 PLANTS_PATH = PLANTED_EDITS_DIR / "plants.jsonl"
@@ -141,27 +151,28 @@ def render_plant_pair(pair: PlantPair, x: np.ndarray) -> dict[str, PlantRender]:
     """The plant and its decoy of ``pair`` from the source audio ``x``.
 
     The plant crops the vowel's whole span; the decoy crops the same start for the first
-    ``⌊n/2⌋`` of its ``n`` pitch periods. Both must be periodic and the same period, or the
-    pair is :class:`Unusable` — its two items would otherwise be told apart by how they were
-    rendered rather than by what was said.
+    ``⌊n/2⌋`` of its ``n`` pitch periods plus the remainder the vowel carries past them, so
+    both crops remove whole periods and retime the same periods after the join by the same
+    remainder. Both are rendered with the period estimated on the whole vowel, never a
+    re-estimate of a crop: they may differ only in how much vowel follows the join, or the
+    pair is :class:`Unusable`.
     """
     start, end = pair.start_sample, pair.end_sample
     length = end - start
     p = period(x[start:end])
     if p is None:
         raise Unusable("not_periodic", f"{pair.pair_id}: the vowel has no pitch period")
-    periods = round(length / p)
+    periods, remainder = whole_periods(length, p)
     if periods < MIN_PERIODS:
-        raise Unusable("too_few_periods", f"{pair.pair_id}: {periods} periods of {p} samples")
-    spans = {EDIT: (start, end), DECOY: (start, start + (periods // 2) * p)}
+        raise Unusable("too_few_periods",
+                       f"{pair.pair_id}: {length} samples are {periods} periods of {p}")
+    spans = {EDIT: (start, end),
+             DECOY: (start, start + (periods // 2) * p + remainder)}
     try:
-        rendered = {role: crop(x, span[0], span[1] - span[0])
+        rendered = {role: crop(x, span[0], span[1] - span[0], p)
                     for role, span in spans.items()}
     except DoesNotFit as error:
         raise Unusable("does_not_fit", f"{pair.pair_id}: {error}") from error
-    if any(item.path != PERIODIC or item.period != p for item in rendered.values()):
-        raise Unusable("render_path", f"{pair.pair_id}: "
-                       f"{ {role: item.path for role, item in rendered.items()} }")
     return {
         role: PlantRender(item.samples, item.path, item.period, item.changed,
                           Change(AT_CARRIER, CROP, *spans[role], 0, None, None))
@@ -275,6 +286,12 @@ def _check_pair(pair_id: str, edit: dict, decoy: dict) -> None:
         raise ValueError(f"{pair_id}: the two renders do not share the periodic path")
     if not edit["length_change"] < decoy["length_change"] < 0:
         raise ValueError(f"{pair_id}: the decoy is not a shorter crop than the plant")
+    # Both crops remove whole periods and retime the periods after the join by their
+    # remainder: the same span, so the pitch right of the join is the same in both.
+    retimed = {item["render"]["changed_end"] - item["change"]["start_sample"]
+               + item["length_change"] for item in (edit, decoy)}
+    if len(retimed) != 1:
+        raise ValueError(f"{pair_id}: the two crops retime different spans after the join")
     reference = edit["reference"]
     offsets, index = tuple(edit["word_offsets"]), edit["reference_index"]
     if PlantSite(index) not in plant_sites(reference, offsets):
@@ -504,7 +521,10 @@ def _stage(args) -> None:
     with use :data:`tadabur.staged_audio.PLANTED_EDIT`.
 
     Which clips is a selection's decision (#345), not this function's: it stages the names
-    it is given, refusing one already registered for another use.
+    it is given, refusing one already registered for another use. The shards are read
+    ``--workers`` at a time and each once, and the registry is rewritten after every shard
+    (:func:`tadabur.synthetic_edits.stage_in_parallel`), so a resumed run re-verifies what
+    it staged rather than re-downloading it.
     """
     from .shard_reader import iter_selected_rows
 
@@ -521,18 +541,24 @@ def _stage(args) -> None:
     if taken := sorted(set(requests) & set(others)):
         raise SystemExit(f"{taken[0]} is already registered for another use")
     known = {n: c for n, c in registry.items() if PLANTED_EDIT in c.uses}
+    groups: dict[int, dict[str, frozenset[str]]] = {}
+    for name in sorted(requests):
+        groups.setdefault(index[name].shard % args.workers, {})[name] = frozenset({PLANTED_EDIT})
 
     def shard_rows(shard: int):
         return iter_selected_rows(shard, wanted[shard], cache_dir=args.shard_cache,
                                   columns=["audio", "reciter_id"])
 
-    def checkpoint(staged: dict[str, StagedClip]) -> None:
-        write_staged_clips([*others.values(), *staged.values()])
-        print(f"  {len(staged)} planted-edit clips staged so far", flush=True)
+    def write(entries: dict[str, StagedClip]) -> None:
+        write_staged_clips([*others.values(), *entries.values()])
+        print(f"  {len(entries)} planted-edit clips registered", flush=True)
 
-    staged, _ = stage_clips(requests, index, args.audio_dir, shard_rows, known,
-                            on_shard_done=checkpoint)
-    write_staged_clips([*others.values(), *staged.values()])
+    def run(requests, checkpoint):
+        return stage_clips(requests, index, args.audio_dir, shard_rows, known,
+                           on_shard_done=checkpoint)
+
+    staged, _ = stage_in_parallel(
+        [groups[k] for k in sorted(groups)], known, run, write, args.workers)
     print(f"Staged {len(staged)} planted-edit clips into {args.audio_dir}")
 
 
@@ -623,7 +649,7 @@ def _generate(args) -> None:
     registry = load_staged_clips()
     halves = {TRAIN: read_timed_clips(args.train_timed),
               EVAL: read_timed_clips(args.eval_timed)}
-    expected_use = {TRAIN: "synthetic_edit", EVAL: PLANTED_EDIT}
+    expected_use = {TRAIN: SYNTHETIC_EDIT, EVAL: PLANTED_EDIT}
     for split, clips in halves.items():
         for clip in clips:
             if expected_use[split] not in registry[clip.audio_filename].uses:
@@ -710,6 +736,8 @@ def main() -> None:
                        help="JSONL of the selected clips (rows with audio_filename)")
     stage.add_argument("--audio-dir", type=Path, required=True)
     stage.add_argument("--shard-cache", type=Path, required=True)
+    stage.add_argument("--workers", type=int, default=4,
+                       help="shards read at once (each 2.4 GB one is read once)")
     decode = commands.add_parser("decode", help="time the staged eval clips (GPU)")
     decode.add_argument("--clips", type=Path, default=None,
                         help="the clips to decode (default: every staged planted-edit clip)")

@@ -48,14 +48,20 @@ were not anchored is not planted.
 | | crop | label |
 |---|---|---|
 | plant | `[s, s + L)` — all of V1's emission | `sukun` |
-| decoy | `[s, s + ⌊n/2⌋·p)` — the first half of V1's `n` periods of `p` samples | `unchanged` |
+| decoy | `[s, s + ⌊n/2⌋·p + r)` — the first half of V1's `n` periods of `p` samples, plus `r`, the remainder V1 carries past those `n` periods | `unchanged` |
 
-Both go through the same crop, the same Hann crossfade and one join at the same sample `s`, and
-both must take the **periodic** path with the same period and `n ≥ 4`; otherwise the pair is
-`Unusable` and counted (`not_periodic`, `too_few_periods`, `does_not_fit`, `render_path`).
-The audio left of the join is byte-identical between plant and decoy: the only difference is
-how much vowel follows the join — nothing (plant) or at least half the vowel (decoy). A
-listener hears the decoy as a hurried short vowel, which is still a haraka.
+Both go through the same crop, the same Hann crossfade and one join at the same sample `s`,
+both are rendered with the **period estimated on the whole vowel** (never a re-estimate of a
+shorter crop), and the plant must be at least four periods long (`n ≥ 4`, so the decoy keeps
+at least two). Otherwise the pair is `Unusable` and counted (`not_periodic`,
+`too_few_periods`, `does_not_fit`).
+
+The decoy takes `r` as well as its whole periods so that both crops lose whole periods and
+retime the same `RETIME_PERIODS` periods after the join by the same remainder: the pitch
+contour right of the join is identical, and the only difference is which vowel samples were
+dropped. The audio left of the join is byte-identical between plant and decoy — nothing
+(plant) or at least half the vowel (decoy) follows it. A listener hears the decoy as a
+hurried short vowel, which is still a haraka.
 
 `check_manifest` refuses a pair whose plant and decoy differ beyond the crop: another crop
 start, another kind, another render path, a decoy that removes as much as the plant or
@@ -85,8 +91,9 @@ recordings, not even as an alias or a probable copy. `planted_edit.train` is a
 training use of this PRD.
 
 The exposure registry rows are `planted_edits.exposure_rows` (every source clip whole, under
-its half's use); `exposure/planted_edit.train.jsonl` and `exposure/planted_edit.eval.jsonl`
-are committed empty until the run fills them.
+its half's use), and `python -m tadabur.exposure build --index <the full shard index>`
+re-derives `exposure/planted_edit.train.jsonl` and `exposure/planted_edit.eval.jsonl` from
+`plants.jsonl` once the run has written it — the files are committed empty until then.
 
 ## The blind page
 
@@ -101,8 +108,13 @@ python -m tadabur.listening_session fetch --audio-dir <local dir> \
 python -m tadabur.tashkeel_audit_ui --audio-dir <the same local dir> \
     --edit-check tadabur/planted_edits/blind_check.jsonl \
     --edit-words tadabur/planted_edits/words.json \
-    --verdicts <a planted-edit verdicts file, never #88's>
+    --verdicts tadabur/planted_edits/verdicts.jsonl
 ```
+
+`--verdicts` is `tadabur/planted_edits/verdicts.jsonl` (the one tracked verdicts file for
+this work, whitelisted in `.gitignore`): the page's default is #88's synthetic-edit verdicts
+(`listening_session/verdicts.jsonl`), which must not take these items. The file is committed
+after the sitting, not before.
 
 Each row names the item's opaque audio file and the **source's** reference, carrier, mark and
 prescription — a plant and its decoy read identically — and never the pair, the role or the
@@ -119,7 +131,8 @@ From `tools/`, with the shard index of the 40 `h448`-unseen shards:
 ```bash
 # The eval-half selection (#345) names its clips; this stages exactly those names.
 python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \
-    --clips stage/eval_clips.jsonl --audio-dir stage/clips --shard-cache stage/hf_cache
+    --clips stage/eval_clips.jsonl --audio-dir stage/clips --shard-cache stage/hf_cache \
+    --workers 4
 python -m tadabur.planted_edits decode --clips stage/eval_clips.jsonl \
     --audio-dir stage/clips --out stage/eval_frames.json
 python -m tadabur.planted_edits generate \
@@ -132,5 +145,6 @@ python -m tadabur.planted_edits blind-check   # redraw the worklist, no audio ne
 revision) to get their word offsets; every clip's staged WAV is verified against its registry
 row, and a re-run is deterministic (salted ids and order only). The audio goes to
 `--out-dir/audio` and stays there: the manifest, the worklist and the checksums are what gets
-committed. `stage` reads each 2.4 GB shard once; the train half needs no staging because #88
-already holds those clips.
+committed. `stage` reads each 2.4 GB shard once, `--workers` of them at a time, and rewrites
+the staging registry after every shard, so a resumed run re-verifies rather than re-downloads;
+the train half needs no staging because #88 already holds those clips.

@@ -16,8 +16,8 @@ The reason is the Quran-Lab No-Profit License (NPL-1.3), in plain words:
   evaluated using the Work or its outputs".
 - **§15** and **§16** make a Derivative available to everyone under this licence, on these same
   terms.
-- **§10** ends the granted rights when the terms are breached, and the Derivative must then be
-  deleted.
+- **§10** ends the granted rights when the terms are breached, and if the licence is revoked the
+  Derivative must be deleted.
 
 So a HifzGuide model scored against a Quran-Lab benchmark — or warm-started from weights that
 were — would have to be free to everyone and could be ordered deleted. Neither is compatible

@@ -1,8 +1,8 @@
 """The fastconformer screen's helpers live in neutral modules, not in a removed comparison.
 
 The screen once borrowed its decode-line reader, rate view and recording sources from another
-screen's modules; those are gone (docs/adr/0013-no-quran-lab-comparisons.md), so the screen
-must resolve them from its own package and from ``training.screen_sources``.
+screen's modules; those are gone (ADR-0013), so the screen must resolve them from its own
+package and from ``training.screen_sources``.
 """
 
 from __future__ import annotations

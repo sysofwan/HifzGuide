@@ -610,18 +610,19 @@ def capacity(clips: list[PoolClip], decodes: dict[str, str]) -> dict:
     decode left empty (``omitted``) and matched; for shaddah, the reference geminates and
     the gemination mismatches by direction; per target pair, the reference carriers of
     either letter and the sites where the base decode has the other letter; and the
-    mid-word consonants with no haraka after them (the prescribed-sukun stratum's
-    population, a geminate's first half excluded).
+    prescribed-sukun sites by case (:func:`tadabur.sukun_reference.sukun_sites`, #335),
+    the population the listening session draws from.
     """
     from training.tashkeel_eval import MATCHED, OMITTED, vowel_sites
     from training.tashkeel_worklist import VOWEL_NAMES
 
+    from .sukun_reference import sukun_case_counts
     from .truth_sites import HARAKA_CHARS
 
     haraka = {name: Counter() for name in sorted(HARAKA_CHARS)}
     shaddah: Counter = Counter()
     pairs = {pair: Counter() for pair in TARGET_PAIRS}
-    sukun_mid_word = 0
+    sukun: Counter = Counter()
     directions = {DROPPED: "base_single_at_geminate", ADDED: "base_double_at_single"}
     for clip in clips:
         for seg in clip.segments:
@@ -636,37 +637,31 @@ def capacity(clips: list[PoolClip], decodes: dict[str, str]) -> dict:
                 shaddah[directions[site.change]] += 1
             counts = reference_counts(reference)
             shaddah["reference_geminates"] += counts["reference_geminates"]
-            sukun_mid_word += counts["sukun_mid_word_carriers"]
+            sukun += sukun_case_counts(reference, seg.raw_word_offsets)
             for pair in TARGET_PAIRS:
                 pairs[pair]["reference_carriers"] += counts[pair]
                 pairs[pair]["base_other_letter"] += len(contrast_sites(decode, reference, pair))
     return {
         "haraka": {name: dict(sorted(c.items())) for name, c in haraka.items()},
         "shaddah": dict(sorted(shaddah.items())),
-        "sukun_mid_word_carriers": sukun_mid_word,
+        "sukun_sites": dict(sorted(sukun.items())),
         "pairs": {pair: dict(sorted(c.items())) for pair, c in pairs.items()},
     }
 
 
 def reference_counts(reference: str) -> Counter:
     """The candidate sites one realized reference holds, whatever any model decodes: each
-    haraka's carriers (by haraka name), ``reference_geminates``, the mid-word consonants
-    with no haraka after them (``sukun_mid_word_carriers``, the prescribed-sukun stratum's
-    population, a geminate's first half excluded) and each target pair's carriers (by pair
-    label)."""
+    haraka's carriers (by haraka name), ``reference_geminates`` and each target pair's
+    carriers (by pair label). The prescribed-sukun sites need the reference's word offsets
+    and are counted by :func:`tadabur.sukun_reference.sukun_case_counts`."""
     from training.tashkeel_worklist import VOWEL_NAMES
 
     from .truth_sites import CONSONANTS
 
     counts: Counter = Counter(VOWEL_NAMES[c] for c in reference if c in VOWEL_NAMES)
-    for i, char in enumerate(reference[:-1]):
-        following = reference[i + 1]
-        if char not in CONSONANTS:
-            continue
-        if following == char:
+    for char, following in zip(reference, reference[1:]):
+        if char in CONSONANTS and following == char:
             counts["reference_geminates"] += 1
-        elif following in CONSONANTS and (i == 0 or reference[i - 1] != char):
-            counts["sukun_mid_word_carriers"] += 1
     for pair in TARGET_PAIRS:
         letters = set(pair.split("↔"))
         counts[pair] += sum(c in letters for c in reference)

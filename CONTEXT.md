@@ -50,6 +50,14 @@ commit, ADR, or script, use the term as defined here and avoid the listed synony
   being unsure, which is why Muraja cannot grade it reliably. Under ADR-0011 sukun gets its own
   output, so an empty slot means only **unsure**, and Muraja does not grade it.
 
+**Prescribed sukun**
+: A consonant of the realized reference with no haraka after it, so the reciter says it without
+  a vowel. Its one definition is `tadabur.sukun_reference.sukun_sites` (#335), which labels each
+  site by case: **mid-word**, **wasl-final** (its word ends but the recitation continues),
+  **sakt** (before ۜ), **waqf-final** (the pause at the reference's end), and the harmless first
+  half of a **geminate**. A qalqala letter's ڇ is that sukun made audible, not a mark of its own.
+: _Avoid_: unvowelled letter, bare consonant (a madd letter or ں/۾ has no haraka either)
+
 **Commit rate**
 : Of the tashkeel a reciter actually said, the share the model emitted a mark for (right or
   wrong) instead of leaving the slot empty. Reported with the **accuracy of committed marks**,
@@ -61,8 +69,9 @@ commit, ADR, or script, use the term as defined here and avoid the listed synony
 ## Phonemes & Model
 
 **Phoneme**
-: A model output token — a discrete Arabic character class from the CTC vocabulary (43 classes).
-  Represents a unit of pronunciation, not a linguistic phoneme.
+: A model output token — a discrete Arabic character class from the CTC vocabulary. The teacher
+  (and Muraja) has 43; the student adds sukun as class 43, for 44. Represents a unit of
+  pronunciation, not a linguistic phoneme.
 : _Avoid_: Character, letter, token (too generic)
 
 **Phoneme map**

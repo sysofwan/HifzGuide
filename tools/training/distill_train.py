@@ -820,25 +820,23 @@ def write_run_config(
     a manifest (a run that started before #334) those parents are written down; with one the
     manifest stays byte-identical. Hashing the restored checkpoint costs one read per resume.
 
-    A resume with a manifest refuses a ``--init-from`` it cannot record when there is no
-    checkpoint to restore: the warm start would replace the weights the record certifies while
-    the record kept naming the old parents, which is a new descent, not a continued run. With a
-    checkpoint present the restore overwrites the warm start, so the record stays true.
+    A resume with a manifest and no checkpoint to restore is refused, whatever ``--init-from``
+    says: it would train from scratch or from a warm start while the record still named the
+    interrupted run's parents, so a checkpoint-free restart belongs in a fresh ``--out-dir``.
     """
     out_dir = Path(out_dir)
     config_path = out_dir / CONFIG_FILENAME
     manifest_path = out_dir / lineage.FILENAME
     recorded = _recorded_initialisation(config_path) if resume else None
     if resume:
+        if manifest_path.is_file() and not (out_dir / CHECKPOINT_FILENAME).is_file():
+            raise SystemExit(
+                "refusing --resume without a checkpoint to continue: this launch would train "
+                "from scratch or from a warm start, while provenance.json still records the "
+                "interrupted run's parents. Start the new run in a fresh --out-dir."
+            )
         parents = _resume_parents(out_dir, config, init_from, recorded)
         if manifest_path.is_file():
-            if init_from is not None and not (out_dir / CHECKPOINT_FILENAME).is_file():
-                raise SystemExit(
-                    "refusing --resume with --init-from when there is no checkpoint to "
-                    "continue: the run would train from a warm start its provenance.json does "
-                    "not record. Start the new experiment in a fresh --out-dir, or drop "
-                    "--init-from."
-                )
             lineage.require_clean(json.loads(manifest_path.read_text(encoding="utf-8")))
         else:
             _write_run_provenance(out_dir, config, parents)

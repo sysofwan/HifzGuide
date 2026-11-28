@@ -153,6 +153,7 @@ def test_a_resume_rechecks_the_warm_start_its_config_records(tmp_path):
     dt.write_run_config(tmp_path, config, warm, True)
     config_path = tmp_path / dt.CONFIG_FILENAME
     manifest = (tmp_path / lineage.FILENAME).read_bytes()
+    _checkpoint(tmp_path, dt.CHECKPOINT_FILENAME)
     record = json.loads(config_path.read_text(encoding="utf-8"))
     record["initialisation"]["init_from"] = "/runs/consonant3_candidate/checkpoint.pt"
     config_path.write_text(json.dumps(record), encoding="utf-8")
@@ -181,19 +182,21 @@ def test_a_clean_manifest_does_not_disable_the_check_on_the_restored_checkpoint(
 
 
 def test_a_resume_with_a_manifest_refuses_a_forbidden_warm_start_it_is_given(tmp_path):
-    """A clean run interrupted before its checkpoint: a resume may still be handed --init-from."""
+    """A resume may still be handed --init-from: the warm start is lineage like any other."""
     out = tmp_path / "run"
     config = _train_config(out)
     dt.write_run_config(out, config, None, False)
     config_path = out / dt.CONFIG_FILENAME
     written = config_path.read_bytes()
     manifest = (out / lineage.FILENAME).read_bytes()
+    _checkpoint(tmp_path, "run", dt.CHECKPOINT_FILENAME)
     forbidden = _checkpoint(tmp_path, "issue-252", "runs", "consonant3_candidate",
                             "checkpoint.pt")
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as refusal:
         dt.write_run_config(out, config, forbidden, False, resume=True)
 
+    assert "consonant3_candidate" in str(refusal.value)
     assert config_path.read_bytes() == written
     assert (out / lineage.FILENAME).read_bytes() == manifest
 
@@ -213,20 +216,22 @@ def test_a_resume_with_a_clean_checkpoint_keeps_its_manifest_byte_identical(tmp_
     assert record["initialisation"] == {"init_from": str(warm), "init_weights": "ema"}
 
 
-def test_a_resume_refuses_a_warm_start_it_would_not_record(tmp_path):
-    """A clean run stopped before its first checkpoint: a warm start here is a new descent."""
+@pytest.mark.parametrize("warm_start", [None, True])
+def test_a_resume_without_a_checkpoint_is_refused(tmp_path, warm_start):
+    """An interrupted warm-started run has no weights to restore: its record would lie."""
     out = tmp_path / "run"
     config = _train_config(out)
-    dt.write_run_config(out, config, None, False)
+    parent = _checkpoint(tmp_path, "h448_stream", "checkpoint.pt")
+    dt.write_run_config(out, config, parent, True)
     config_path = out / dt.CONFIG_FILENAME
     written = config_path.read_bytes()
     manifest = (out / lineage.FILENAME).read_bytes()
-    warm = _checkpoint(tmp_path, "h448_stream", "checkpoint.pt")  # allowed, but unrecorded
+    given = parent if warm_start else None
 
     with pytest.raises(SystemExit) as refusal:
-        dt.write_run_config(out, config, warm, True, resume=True)
+        dt.write_run_config(out, config, given, True, resume=True)
 
-    assert "--init-from" in str(refusal.value)
+    assert "fresh --out-dir" in str(refusal.value)
     assert config_path.read_bytes() == written
     assert (out / lineage.FILENAME).read_bytes() == manifest
 

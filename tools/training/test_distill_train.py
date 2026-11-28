@@ -580,6 +580,7 @@ def test_a_resume_keeps_the_warm_start_the_run_recorded(tmp_path):
     dt.write_run_config(tmp_path, config, warm_start, True)
     manifest = (tmp_path / lineage.FILENAME).read_bytes()
     first = json.loads((tmp_path / dt.CONFIG_FILENAME).read_text(encoding="utf-8"))
+    (tmp_path / dt.CHECKPOINT_FILENAME).write_bytes(b"the run's own checkpoint")
 
     dt.write_run_config(tmp_path, config, None, False, resume=True)
 

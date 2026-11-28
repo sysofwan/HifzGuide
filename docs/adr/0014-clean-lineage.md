@@ -135,10 +135,9 @@ A resume that **does** have a manifest checks the same inputs — the checkpoint
 any `--init-from` this launch was given — before it writes or loads anything, then leaves the
 manifest byte-identical: an existing record certifies the run's start, not the weights a later
 resume loads, so its presence must not disable the guard. Hashing a 1.9 GB restored checkpoint
-costs one read per resume. A `--init-from` that resume could not record is refused: with no
-checkpoint to restore it would replace the weights the record certifies while the record kept
-naming the old parents, which is a new descent and belongs in a fresh `--out-dir`. With a
-checkpoint present the restore overwrites it, so the record stays true.
+costs one read per resume. A manifest-bearing resume with no checkpoint to restore is refused,
+whatever `--init-from` says: it would train from scratch or from a warm start while the record
+still named the interrupted run's parents, so such a restart belongs in a fresh `--out-dir`.
 
 Entry points that write it now:
 

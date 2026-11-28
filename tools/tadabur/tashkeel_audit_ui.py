@@ -99,7 +99,6 @@ from .edit_check import verify_audio as verify_edit_check_audio
 from .listening_session import (
     MADD,
     NATURALNESS,
-    QALQALA,
     SALT,
     SHADDAH_MODE,
     TASHKEEL_MODE,
@@ -117,6 +116,7 @@ from .listening_session import (
     write_verdicts,
 )
 from .staged_audio import StagedClip, load_staged_clips, verify_staged
+from .sukun_reference import QALQALA
 from .truth_sites import CONSONANTS, HARAKA_CHARS, HELD, NOT_HELD, SUKUN, UNCLEAR
 from .word_sample import WORD_MODE, WORD_VERDICTS, WordSite, load_words
 from .word_snips import ALIGNMENT, WHOLE_CLIP, Snip, read_snips

@@ -20,11 +20,20 @@ this constant and the model can no longer silently agree while drifting from Mur
 
 Index ``0`` (``[PAD]``) is the CTC blank (``config.pad_token_id == 0``); greedy
 decode collapses repeats and drops it.
+
+The teacher vocabulary above is 43 classes. The student (``h448`` and descendants)
+has 44: the same ids 0-42 plus ``SUKUN_CHAR`` as class 43. Its logits are scored by
+folding back into the teacher space (``fold_to_teacher``) and decoding in two steps
+(``two_step_decode``) — argmax on the fold, so letters and haraka are exactly what a
+43-class decode gives, with sukun emitted only on frames the fold calls blank and
+only above a gate threshold.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+
+import numpy as np
 
 # CTC blank == pad token. Collapsed away during greedy decode; never emitted.
 PHONEME_PAD_ID = 0
@@ -89,6 +98,34 @@ PHONEME_CHAR_TO_ID: dict[str, int] = {
     char: idx for idx, char in enumerate(PHONEME_ID_TO_CHAR)
 }
 
+# The student's one extra class: sukun, appended so ids 0-42 stay identical.
+SUKUN_CHAR = "\u0652"  # ْ
+SUKUN_ID = len(PHONEME_ID_TO_CHAR)
+STUDENT_ID_TO_CHAR: tuple[str, ...] = (*PHONEME_ID_TO_CHAR, SUKUN_CHAR)
+NUM_STUDENT_CLASSES = len(STUDENT_ID_TO_CHAR)
+STUDENT_CHAR_TO_ID: dict[str, int] = {
+    char: idx for idx, char in enumerate(STUDENT_ID_TO_CHAR)
+}
+
+# Pairs the scorer already treats as one letter (``tadabur.normalization``'s
+# ``{"۾": "م", "ں": "ن"}``), as (source, target) ids for the grading fold.
+_GRADING_EQUIVALENT_IDS: tuple[tuple[int, int], ...] = tuple(
+    (PHONEME_CHAR_TO_ID[source], PHONEME_CHAR_TO_ID[target])
+    for source, target in (("ں", "ن"), ("۾", "م"))
+)
+
+
+def _collapse_ctc(class_ids: Iterable[int], id_to_char: tuple[str, ...]) -> str:
+    """Collapse consecutive identical ids, drop the blank, map the rest to characters."""
+    decoded: list[str] = []
+    previous: int | None = None
+    for class_id in class_ids:
+        if class_id != previous:
+            previous = class_id
+            if class_id != PHONEME_PAD_ID:
+                decoded.append(id_to_char[class_id])
+    return "".join(decoded)
+
 
 def greedy_ctc_decode(class_ids: Sequence[int]) -> str:
     """Collapse a per-frame class-id sequence into a phoneme string.
@@ -97,11 +134,74 @@ def greedy_ctc_decode(class_ids: Sequence[int]) -> str:
     blank (``PHONEME_PAD_ID``), and map the survivors to their phoneme characters.
     Input is one frame-argmax id per timestep (already argmaxed over the 43 logits).
     """
-    decoded: list[str] = []
-    previous: int | None = None
-    for class_id in class_ids:
-        if class_id != previous:
-            previous = class_id
-            if class_id != PHONEME_PAD_ID:
-                decoded.append(PHONEME_ID_TO_CHAR[class_id])
-    return "".join(decoded)
+    return _collapse_ctc(class_ids, PHONEME_ID_TO_CHAR)
+
+
+def _log_softmax(logits: np.ndarray) -> np.ndarray:
+    shifted = logits - logits.max(axis=-1, keepdims=True)
+    with np.errstate(divide="ignore"):
+        return shifted - np.log(np.exp(shifted).sum(axis=-1, keepdims=True))
+
+
+def fold_to_teacher(logits: np.ndarray) -> np.ndarray:
+    """Fold student logits ``[T, 44]`` into the 43-class teacher space.
+
+    Applies ``log_softmax`` over the 44 student classes and adds sukun's mass to the
+    blank (log-sum-exp), so column 0 is "blank or sukun" and columns 1-42 are the
+    teacher's letters and haraka unchanged. Returns log-probabilities ``[T, 43]``;
+    the input is not modified.
+    """
+    log_probs = _log_softmax(logits)
+    blank = np.logaddexp(log_probs[:, PHONEME_PAD_ID], log_probs[:, SUKUN_ID])
+    return np.concatenate(
+        [blank[:, None], log_probs[:, 1:NUM_PHONEME_CLASSES]], axis=-1
+    )
+
+
+def fold_for_grading(logits: np.ndarray) -> np.ndarray:
+    """Like ``fold_to_teacher``, but also merges the ghunna variants the scorer folds.
+
+    ``ں`` mass joins ``ن`` and ``۾`` mass joins ``م``; the source columns stay in place
+    (so ids remain stable) but hold no mass (``-inf``). Shape stays ``[T, 43]``.
+    """
+    graded = fold_to_teacher(logits)
+    for source, target in _GRADING_EQUIVALENT_IDS:
+        graded[:, target] = np.logaddexp(graded[:, target], graded[:, source])
+        graded[:, source] = -np.inf
+    return graded
+
+
+def _sukun_gate(logits: np.ndarray) -> np.ndarray:
+    """Per-frame ``sigmoid(z_sukun - z_blank)``, computed without overflow.
+
+    Softmax-invariant, so raw logits, logits shifted by a constant, and log-probs all
+    give the same gate.
+    """
+    difference = logits[:, SUKUN_ID] - logits[:, PHONEME_PAD_ID]
+    shrink = np.exp(-np.abs(difference))
+    return np.where(difference >= 0.0, 1.0, shrink) / (1.0 + shrink)
+
+
+def student_frame_ids(logits: np.ndarray, *, tau_s: float) -> np.ndarray:
+    """Per-frame student class ids for ``[T, 44]`` logits.
+
+    The argmax is taken on ``fold_to_teacher``, so a frame's id is the teacher's
+    argmax everywhere. Where that argmax is blank and the sukun gate exceeds
+    ``tau_s``, the frame becomes ``SUKUN_ID`` instead.
+    """
+    teacher_ids = fold_to_teacher(logits).argmax(axis=-1)
+    frame_ids = teacher_ids.copy()
+    promote = (teacher_ids == PHONEME_PAD_ID) & (_sukun_gate(logits) > tau_s)
+    frame_ids[promote] = SUKUN_ID
+    return frame_ids
+
+
+def two_step_decode(logits: np.ndarray, *, tau_s: float) -> str:
+    """Decode ``[T, 44]`` student logits to a phoneme string.
+
+    Letters and haraka are exactly a 43-class greedy decode of the teacher fold;
+    sukun appears only where that fold calls the frame blank and the gate clears
+    ``tau_s``. ``tau_s`` is required: each arm's sukun rate is an explicit choice.
+    """
+    return _collapse_ctc(student_frame_ids(logits, tau_s=tau_s), STUDENT_ID_TO_CHAR)
+

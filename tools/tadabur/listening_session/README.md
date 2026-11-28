@@ -133,7 +133,7 @@ assign each eligible site to a stratum, and no candidate is involved:
 | question (UI mode) | eligible site | strata |
 |---|---|---|
 | tashkeel | a **mid-word haraka** on a consonant | per haraka, `base_<o>:h448_<o>` for each decode's outcome `o`: `empty` (the carrier aligned, no haraka after it), `matched` (that haraka), `other` (another haraka, or the carrier misheard or unaligned) |
-| tashkeel | a **mid-word prescribed sukun**: a single consonant followed in its word by another consonant or the qalqala mark | `base_<o>:h448_<o>`, `o` in `empty`, `haraka`, `other` |
+| tashkeel | a **prescribed sukun** (the one rule, `sukun_reference.sukun_sites`): mid-word, wasl-final (tanween-izhar's `ن` included), sakt, and a qalqala letter wherever its `ڇ` stands | `base_<o>:h448_<o>`, `o` in `empty`, `haraka`, `other` |
 | shaddah | every reference geminate (first of the doubled consonant) inside one word, `prescribed: held` | `held:base_single`, `held:base_rest` |
 | shaddah | every geminate whose halves fall in two words (idgham across a word boundary), `prescribed: held` | `held:cross_word` (default size 0) |
 | shaddah | every single consonant, `prescribed: not_held` (an added shaddah's site) | `not_held:base_double` (the base doubled it), `not_held:base_rest` |
@@ -142,7 +142,9 @@ assign each eligible site to a stratum, and no candidate is involved:
 *Mid-word*: a letter of the same word follows the mark, by the segment's `raw_word_offsets`.
 A word whose Uthmani text has tanween ends at its last haraka, because the `ن` / `ں` /
 assimilated letter after it realizes the tanween, so case endings are never mid-word.
-Word-final marks depend on waqf and wasl and stay out (acceptance rules §1, *Weak labels*).
+The sukun stratum draws only the sukun cases Muraja grades — mid-word, wasl-final and sakt
+— never the waqf-final sukun (Muraja exempts waqf-final tashkeel) or a geminate's first half
+(harmless).
 A haraka and a sukun share one question, so the page cannot tell them apart.
 
 *Cross-word geminates.* The #86 shaddah probe found that 182 of the base's 419 collapsed

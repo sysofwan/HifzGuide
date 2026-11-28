@@ -23,10 +23,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from pathlib import Path
 
 import pytest
 
 from training import lineage
+
+REPO = Path(__file__).resolve().parents[2]
 
 C95 = "8490b63d0664827d5a2e2e3121eb4af7b22069273db39268c7638cc7d8839cd6"
 R2_CANDIDATE = "893523710186cb16854dd62a258331644e2284abbee8b2cb54e8ab9d32dbea58"
@@ -71,10 +75,50 @@ def _refused(manifest: dict) -> str:
 # --- what is forbidden ------------------------------------------------------------------------
 
 
+def _recorded(pattern: str, path: str) -> str:
+    """The one digest ``pattern`` captures in a committed record."""
+    (found,) = re.findall(pattern, (REPO / path).read_text(encoding="utf-8"))
+    return found
+
+
+def _excluded_shas_the_repo_records() -> set[str]:
+    """The excluded lineage's digests, read from the repo's own committed records.
+
+    The round specs pin five; the v1.0.7 release note pins its archive and ``publish_hf`` pins
+    the mini-v2 weights it exported. Reading them here rather than repeating the literals is
+    what makes a typo or a stale digest fail instead of agreeing with itself.
+    """
+    from training import aug_readout_spec as spec
+
+    return {
+        spec.C95_SHA256,
+        spec.CANDIDATE_SHA256,
+        spec.R2_CANDIDATE_SHA256,
+        spec.R2_CONTROL_SHA256,
+        spec.R3_CANDIDATE_SHA256,
+        _recorded(r"\| models\.zip \| [\d,]+ \| `([0-9a-f]{64})` \|", "docs/release-v1.0.7.md"),
+        _recorded(r'RELEASE_STAGE_SAFETENSORS_SHA256 = \(\s*"([0-9a-f]{64})"',
+                  "tools/training/publish_hf.py"),
+    }
+
+
 def test_the_forbidden_list_names_every_sha_the_repo_records_for_the_excluded_lineage():
-    assert set(FORBIDDEN_SHAS) <= set(lineage.FORBIDDEN_SHA256)
+    recorded = _excluded_shas_the_repo_records()
+    assert recorded == set(FORBIDDEN_SHAS), (
+        "the records and this file's literals disagree; update both and the ADR together")
+    assert recorded <= set(lineage.FORBIDDEN_SHA256)
     assert all(lineage.FORBIDDEN_SHA256.values()), "every SHA carries the name it is refused as"
     assert H448 not in lineage.FORBIDDEN_SHA256
+
+
+def test_a_forbidden_fragment_is_matched_whatever_case_it_is_declared_in(monkeypatch):
+    monkeypatch.setattr(lineage, "FORBIDDEN_PATH_FRAGMENTS", ("Some_Excluded_Run",))
+    withheld = _train({"name": "x", "path": "/runs/some_excluded_run/checkpoint.pt"})
+    assert "Some_Excluded_Run" in _refused(withheld)
+
+
+def test_a_forbidden_digest_in_a_key_is_refused():
+    assert C95 in _refused({C95: "a value"})
 
 
 @pytest.mark.parametrize("sha", FORBIDDEN_SHAS)

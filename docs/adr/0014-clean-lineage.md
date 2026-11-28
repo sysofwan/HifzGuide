@@ -78,26 +78,44 @@ from its descendants.
 
 ### 3. Every training or labelling run writes a provenance manifest
 
-`training.lineage.write_provenance` writes `provenance.json` beside a run's outputs:
+`training.lineage.write_provenance` writes the run's record beside its outputs. A labelling
+run's record (phase B's, shown) names the weights that decoded and hashes every label file it
+pooled:
 
 ```json
 {
-  "kind": "train",
-  "source": "tlog",
-  "parents": [
-    {"name": "h448_stream", "path": ".../h448_stream/checkpoint.pt", "sha256": "eadc…"},
-    {"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2", "hub_revision": "01a1…"}
-  ],
-  "data_slices": [{"name": "audio_root", "path": "..."},
-                  {"name": "stream_shards", "value": "21-23"}],
-  "label_files": [{"path": ".../tlog.mined.h448.jsonl.gz", "sha256": "…"}]
+ "kind": "label",
+ "source": "tlog",
+ "parents": [
+  {"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2", "hub_revision": "01a1…"},
+  {"name": "/root/repos/HifzGuide/tools/runs/h448_stream/checkpoint.pt",
+   "path": "/root/repos/HifzGuide/tools/runs/h448_stream/checkpoint.pt",
+   "sha256": "eadc…"}
+ ],
+ "data_slices": [{"name": "tranche", "value": "confirm.1"},
+                 {"name": "tranche", "value": "confirm.2"}],
+ "label_files": [{"path": ".../tlog.mined.base.jsonl.gz", "sha256": "…"},
+                 {"path": ".../tlog.mined.h448.jsonl.gz", "sha256": "…"}]
 }
 ```
 
-It is data-in/data-out: the caller names the parents, the data slices and the label files, and
-the helper computes every file's SHA-256. Sorted keys, no timestamps, so a rerun writes
-identical bytes. It is never part of `RESUME_CRITICAL_FIELDS`: a checkpoint written before
-#334 has no manifest, and a resume must not be refused for that.
+A training run's record names its warm start (with the digest of its bytes) and the teacher,
+and its `label_files` is empty: it reads rows through the tlog schedule, not pooled label
+files, so its label input is the schedule's path and digest (with the consumed-keys log it
+starts after) in `data_slices`; the label files it trains on carry their own manifests, which
+are their provenance. It is data-in/data-out: the caller names the parents, the data slices
+and the label files, and the helper computes every file's SHA-256. Sorted keys, no timestamps,
+and written atomically (temp + rename, the tlog writers' `write_json`), so a rerun writes
+identical bytes and a kill mid-write leaves no truncated manifest.
+
+The manifest is keyed to its run, not to its directory: a directory holding two runs keeps
+two records, named as their metas are — phase B's `provenance.json` and phase C's
+`provenance.<model>.json`, the look decodes' `provenance.json` and the confirm merge's
+`provenance.confirm.json`, a teacher initialisation's `provenance.init.json`. It is never part
+of `RESUME_CRITICAL_FIELDS`: a checkpoint written before #334 has no manifest, and a resume
+must not be refused for that. A resume continues the run the manifest describes, so it
+re-checks the file and leaves it byte-identical (with the `initialisation` block in
+`run_config.json`) rather than rewriting it from an `--init-from` a resume does not pass.
 
 Entry points that write it now:
 
@@ -109,16 +127,18 @@ Entry points that write it now:
 - the label merges that write label files: `tlog_mining.merge.merge_mined_decodes`,
   `tlog_mining.merge.merge_phase_c_decodes`, `tlog_eval_decode.merge_decodes`,
   `tlog_eval_decode.merge_confirm_decodes`. The parents are the producers' identity records,
-  and the guard refuses an excluded decoder before any label file is written.
+  read by one strict reader: a parts directory missing a model's record refuses the merge
+  rather than writing a manifest without that parent. An excluded decoder refuses it before
+  any label file is written.
 
 A future trainer or labeller (#342) uses the same helper rather than a second manifest.
 
 ### 4. The guard: runtime refusal plus a static scan
 
-`training.lineage.require_clean(manifest)` walks every value of a manifest and raises
+`training.lineage.require_clean(manifest)` walks every value and key of a manifest and raises
 `SystemExit` naming each violation. `training.lineage.scan_text(label, text)` reports one
 `<label>:<line>: <reason>` per line, and `training/test_lineage_guard.py` runs it over every
-committed `provenance.json` and `run_config.json`, failing with file and line. It passes on
+committed `provenance*.json` and `run_config.json`, failing with file and line. It passes on
 h448 and on the Muaalem base.
 
 **Legacy records are out of scope, deliberately.** `models.json` and `meta*.json` are

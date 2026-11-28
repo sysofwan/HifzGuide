@@ -13,7 +13,7 @@ Two layers enforce it:
   missing, unreadable or 1.0.8 or later (fail closed).
 * :func:`scan_text` is the static guard's scanner
   (``training/test_lineage_guard.py``): it reports one ``<label>:<line>: <reason>`` per line
-  of a committed ``provenance.json`` or ``run_config.json`` that names excluded lineage.
+  of a committed ``provenance*.json`` or ``run_config.json`` that names excluded lineage.
 
 :func:`write_provenance` writes the run's record beside its outputs — ``provenance.json``, or a
 suffixed name when several runs share a directory: the parents it continues (with digests of

@@ -62,7 +62,6 @@ import pytest
 
 from tadabur import tlog_eval_decode as ted
 from tadabur.test_tlog_mining_phase_b import (AMENDMENT, MINED, SHARD_OF,
-                                              MERGE_MODELS as PHASE_B_MODELS,
                                               _batch_rows, _claimed, _decode_args,
                                               _driver_args, _listing, _merge_inputs,
                                               _no_stream, _phonetizable, _quiet_box,
@@ -382,10 +381,13 @@ def test_the_two_pooled_runs_keep_their_own_manifest_in_one_directory(tmp_path):
     """
     out = tmp_path / "out"
     b_rows, b_listed = _merge_inputs(tmp_path)
+    # One producer each, and different ones: two runs pooling the same model would write the
+    # same label file name, and the second would overwrite the file the first's manifest hashes.
+    b_models = ("base",)
     _write_b_parts(tmp_path / "b_parts", b_rows)
     merge.merge_mined_decodes(tmp_path / "b_parts", out, rows=b_rows, unphonetizable=b_listed,
-                              provenance={"code_sha": "b"}, models=PHASE_B_MODELS)
-    c_model = "candidate_ema"  # the committed runs' producers are disjoint; so are the fixtures'
+                              provenance={"code_sha": "b"}, models=b_models)
+    c_model = "h448"
     c_rows, c_listed = _inputs()
     _write_parts(tmp_path / "c_parts", c_rows, models=(c_model,))
     merge.merge_phase_c_decodes(tmp_path / "c_parts", out, rows=c_rows,
@@ -398,7 +400,7 @@ def test_the_two_pooled_runs_keep_their_own_manifest_in_one_directory(tmp_path):
         for item in manifest["label_files"]:
             assert hashlib.sha256(Path(item["path"]).read_bytes()).hexdigest() == item["sha256"]
     assert {Path(item["path"]).name for item in phase_b["label_files"]} == {
-        f"tlog.mined.{model}.jsonl.gz" for model in PHASE_B_MODELS}
+        f"tlog.mined.{model}.jsonl.gz" for model in b_models}
     assert {Path(item["path"]).name for item in phase_c["label_files"]} == {
         f"tlog.mined.{c_model}.jsonl.gz", f"tlog.gating.{c_model}.jsonl.gz"}
 

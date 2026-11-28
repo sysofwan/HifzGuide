@@ -82,6 +82,12 @@ CROSS_CHECK = "https://github.com/sysofwan/HifzGuide/issues/262#issuecomment-658
 MINED = ("confirm.1", "confirm.2")
 ROLES = ("look", "confirm.1", "confirm.2", "confirm.3", "confirm.4")
 MODELS = ("base", "c95", "r2_candidate_ema")
+
+#: The merge tests pool allowed decoders: the committed ``MINED_MODELS`` include C95 and round
+#: 2's EMA candidate, which the lineage guard (#334, ADR-0014) refuses as label producers. What
+#: the merge does is model-agnostic, so its fixture decodes with the base and h448.
+MERGE_MODELS = ("base", "h448")
+
 #: #248's phonetizer refusals.
 UNPHONETIZABLE_AYAT = {"55:17", "90:8", "90:9", "90:10", "106:1", "106:2", "106:3", "106:4"}
 
@@ -395,7 +401,7 @@ def _line(row: dict, model: str) -> dict:
             "checks": [{"hop": model}], "spans": f"{model}:spans"}
 
 
-def _write_parts(parts: Path, rows, *, models=MODELS, skip=(), extra=None) -> None:
+def _write_parts(parts: Path, rows, *, models=MERGE_MODELS, skip=(), extra=None) -> None:
     """``extra`` maps a tranche to additional rows written into its parts."""
     extra = extra or {}
     for tranche, tranche_rows in rows.items():
@@ -408,7 +414,10 @@ def _write_parts(parts: Path, rows, *, models=MODELS, skip=(), extra=None) -> No
                             encoding="utf-8")
     for model in models:
         (parts / f"{model}.identity.json").write_text(
-            json.dumps({"identity": {"model_ref": model}, "fingerprint": {"store": "checks"}}),
+            json.dumps({"identity": {"model_ref": model,
+                                     "checkpoint_sha256": hashlib.sha256(
+                                         model.encode()).hexdigest()},
+                        "fingerprint": {"store": "checks"}}),
             encoding="utf-8")
 
 
@@ -423,14 +432,14 @@ def _merge_inputs(tmp_path):
 def _merge(tmp_path, rows, listed, **kwargs):
     return merge_mined_decodes(tmp_path / "parts", tmp_path / "out", rows=rows,
                                unphonetizable=listed, provenance={"code_sha": "abc"},
-                               models=MODELS, **kwargs)
+                               models=MERGE_MODELS, **kwargs)
 
 
 def test_the_merge_pools_both_tranches_per_model_with_the_reference_source(tmp_path):
     rows, listed = _merge_inputs(tmp_path)
     _write_parts(tmp_path / "parts", rows)
-    assert _merge(tmp_path, rows, listed) == {model: 8 for model in MODELS}
-    for model in MODELS:
+    assert _merge(tmp_path, rows, listed) == {model: 8 for model in MERGE_MODELS}
+    for model in MERGE_MODELS:
         lines = read_jsonl_gz(tmp_path / "out" / f"tlog.mined.{model}.jsonl.gz")
         assert [line["key"] for line in lines] == sorted(line["key"] for line in lines)
         by_key = {item_key(row["audio_path"]): (tranche, row)
@@ -449,25 +458,26 @@ def test_the_meta_reports_counts_per_label_source_the_listed_rows_and_the_identi
     _write_parts(tmp_path / "parts", rows)
     _merge(tmp_path, rows, listed)
     meta = json.loads((tmp_path / "out" / "meta.json").read_text(encoding="utf-8"))
-    assert meta["code_sha"] == "abc" and meta["models"] == list(MODELS)
-    assert meta["rows"] == {model: 8 for model in MODELS}
+    assert meta["code_sha"] == "abc" and meta["models"] == list(MERGE_MODELS)
+    assert meta["rows"] == {model: 8 for model in MERGE_MODELS}
     assert meta["label_sources"] == dict(Counter(
         row["label_source"] for tranche in MINED for row in rows[tranche]))
     assert sorted((entry["tranche"], entry["key"], entry["assigned_label"])
                   for entry in meta["unphonetizable"]) == sorted(
         (tranche, item_key(row["audio_path"]), "55:17") for tranche in MINED
         for row in listed[tranche])
-    assert set(meta["identities"]) == {f"tlog.mined/{model}" for model in MODELS}
-    assert meta["identities"]["tlog.mined/c95"]["identity"] == {"model_ref": "c95"}
+    assert set(meta["identities"]) == {f"tlog.mined/{model}" for model in MERGE_MODELS}
+    assert meta["identities"]["tlog.mined/base"]["identity"] == {
+        "model_ref": "base", "checkpoint_sha256": hashlib.sha256(b"base").hexdigest()}
 
 
 @pytest.mark.parametrize("problem", ["missing", "repeated", "listed", "absent model"])
 def test_a_partial_or_foreign_part_is_refused_and_nothing_is_written(tmp_path, problem):
     rows, listed = _merge_inputs(tmp_path)
-    skip = {"missing": {("confirm.2", "c95", 5)}}.get(problem, ())
+    skip = {"missing": {("confirm.2", MERGE_MODELS[0], 5)}}.get(problem, ())
     extra = {"listed": {"confirm.1": listed["confirm.1"]},
              "repeated": {"confirm.1": rows["confirm.1"][:1]}}.get(problem)
-    models = MODELS[:2] if problem == "absent model" else MODELS
+    models = MERGE_MODELS[:1] if problem == "absent model" else MERGE_MODELS
     _write_parts(tmp_path / "parts", rows, models=models, skip=skip, extra=extra)
     with pytest.raises(ValueError):
         _merge(tmp_path, rows, listed)

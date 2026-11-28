@@ -33,7 +33,8 @@ from pathlib import Path
 import pytest
 
 from tadabur import tlog_eval_decode as ted
-from tadabur.test_tlog_eval_decode import _manifest_row, _sha256, _stream, _write_jsonl
+from tadabur.test_tlog_eval_decode import (_manifest, _manifest_row, _sha256, _stream,
+                                           _write_jsonl, _parts as _look_parts)
 from training import round2_fixtures as fx
 from training import round2_verdict_fixtures as rv
 
@@ -214,7 +215,9 @@ def test_the_clip_cache_holds_a_confirm_tranches_gating_clips_only(tmp_path, mon
 # --- the pooled merge -----------------------------------------------------------------------------
 
 
-MODELS = ("base", "c95")
+#: The merge refuses an excluded decoder before writing anything (#334, ADR-0014), so these
+#: fixtures pool the two allowed models: the committed round's set (which named C95) is history.
+MODELS = ("base", "h448")
 
 
 def _lines(rows, model: str, *, drop=(), repeat=False, extra=False) -> list[dict]:
@@ -238,7 +241,8 @@ def _parts(tmp_path: Path, manifests, faults=None) -> Path:
                          _lines(rows, model, **fault))
     for model in MODELS:
         (parts / f"{model}.identity.json").write_text(
-            json.dumps({"model": model, "identity": {"checkpoint_sha256": "a" * 64},
+            json.dumps({"model": model,
+                        "identity": {"model_ref": model, "checkpoint_sha256": "a" * 64},
                         "fingerprints": {}}), encoding="utf-8")
     return parts
 
@@ -257,7 +261,7 @@ def test_the_merge_pools_both_tranches_into_one_sorted_file_per_model(tmp_path):
     counts = ted.merge_confirm_decodes(_parts(tmp_path, manifests), out, manifests=manifests,
                                        provenance={"code_sha": "c" * 40}, models=MODELS,
                                        claims=claims)
-    assert counts == {"base": 4, "c95": 4}
+    assert counts == {"base": 4, "h448": 4}
     for model in MODELS:
         with gzip.open(out / f"tlog.confirm.{model}.jsonl.gz", "rt", encoding="utf-8") as handle:
             lines = [json.loads(line) for line in handle]
@@ -269,10 +273,14 @@ def test_the_merge_pools_both_tranches_into_one_sorted_file_per_model(tmp_path):
                               for role, rows in manifests.items()}
     meta = json.loads((out / "meta.confirm.json").read_text(encoding="utf-8"))
     assert meta["code_sha"] == "c" * 40 and meta["models"] == list(MODELS)
-    assert meta["rows"] == {"base": 4, "c95": 4}
+    assert meta["rows"] == {"base": 4, "h448": 4}
     assert meta["claims"] == claims
-    assert set(meta["identities"]) == {"tlog.confirm/base", "tlog.confirm/c95"}
+    assert set(meta["identities"]) == {"tlog.confirm/base", "tlog.confirm/h448"}
     assert not (out / "meta.json").exists()
+    manifest = json.loads((out / "provenance.confirm.json").read_text(encoding="utf-8"))
+    assert {parent["name"] for parent in manifest["parents"]} == set(MODELS)
+    assert {Path(item["path"]).name for item in manifest["label_files"]} == {
+        f"tlog.confirm.{model}.jsonl.gz" for model in MODELS}
 
 
 @pytest.mark.parametrize("role, fault", [
@@ -281,11 +289,31 @@ def test_the_merge_pools_both_tranches_into_one_sorted_file_per_model(tmp_path):
     ("confirm.2", {"extra": True})])
 def test_the_merge_refuses_a_model_that_misses_repeats_or_adds_a_row(tmp_path, role, fault):
     manifests = _manifest_rows()
-    parts = _parts(tmp_path, manifests, {(role, "c95"): fault})
-    with pytest.raises(ValueError, match="c95"):
+    parts = _parts(tmp_path, manifests, {(role, "h448"): fault})
+    with pytest.raises(ValueError, match="h448"):
         ted.merge_confirm_decodes(parts, tmp_path / "decodes", manifests=manifests,
                                   provenance={}, models=MODELS)
     assert not (tmp_path / "decodes").exists() or not list((tmp_path / "decodes").iterdir())
+
+
+def test_the_look_and_confirm_merges_keep_their_own_manifest_in_one_directory(tmp_path):
+    """Both merges write into the spec's ``decodes/``; each run keeps its own record."""
+    out = tmp_path / "decodes"
+    look_rows = [_manifest_row(1)]
+    ted.merge_decodes(_look_parts(tmp_path / "look", look_rows), out,
+                      manifest_path=_manifest(tmp_path / "look", look_rows),
+                      provenance={}, models=("base",))
+    manifests = _manifest_rows()
+    ted.merge_confirm_decodes(_parts(tmp_path / "confirm", manifests), out, manifests=manifests,
+                              provenance={}, models=MODELS)
+    look = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
+    confirm = json.loads((out / "provenance.confirm.json").read_text(encoding="utf-8"))
+    assert [parent["name"] for parent in look["parents"]] == ["base"]
+    assert {parent["name"] for parent in confirm["parents"]} == set(MODELS)
+    assert {Path(item["path"]).name for item in look["label_files"]} == {
+        "tlog.look.base.jsonl.gz"}
+    assert {Path(item["path"]).name for item in confirm["label_files"]} == {
+        f"tlog.confirm.{model}.jsonl.gz" for model in MODELS}
 
 
 def test_the_merge_needs_both_tranches_and_no_third(tmp_path):

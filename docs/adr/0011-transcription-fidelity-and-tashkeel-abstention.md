@@ -7,6 +7,8 @@
 **Amends** [ADR-0002](0002-waqf-aware-tadabur-reference-labels.md),
 [ADR-0003](0003-tashkeel-fine-tune-labels.md), [ADR-0008](0008-the-eval-measures-the-decode-not-the-gate.md)
 and [ADR-0010](0010-size-distillation-to-a-single-ane-chunk.md).
+**Amended by** [ADR-0014](0014-clean-lineage.md) (2026-11-28): memorise only when unsure, and
+only for **substitutions**; an **omission** gets no label. See the note under §3.
 
 ## Why this is written down again
 
@@ -150,6 +152,14 @@ one decode: it is graded by Muraja's own engine over the checks (`docs/truth-bas
 - The mushaf only where it **agrees** with the teacher. The sukun target, for example, is set
   where the mushaf has sukun *and* the teacher emits no haraka; where the mushaf has a haraka
   and the teacher is silent the target is "unsure", because the truth is unknown there.
+
+*Amended 2026-11-28 by [ADR-0014](0014-clean-lineage.md) (owner).* The "unsure" target above is
+for a **substitution**: a mark the reciter made that the teacher decoded as a different one.
+An **omission** — the reciter said nothing where the mushaf has a haraka — gets **no label**.
+The last clause of the bullet above ("where the mushaf has a haraka and the teacher is silent
+the target is 'unsure'") is withdrawn for that case: training a mark into a silent slot teaches
+the model to hear what was not said, which is the text prior this ADR exists to remove.
+Memorise only where it is unsure, and only for substitutions.
 
 ### 4. The shipped artifact
 

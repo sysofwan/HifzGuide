@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from training import screen_sources
 from training.external_decode import Recording
@@ -39,6 +40,20 @@ def test_a_recording_with_one_pending_key_loads_and_yields_only_that_key():
     pending = list(screen_sources.pending_items(iter(source), {"ayah#0"},
                                                 keep={"ayah#0", "ayah#1"}))
     assert [item["key"] for item, _ in pending] == ["ayah#1"]
+
+
+def test_an_edit_booked_at_another_checksum_is_refused_before_it_is_decoded(tmp_path):
+    from tadabur.synthetic_edits import read_items
+
+    item = read_items()[0]
+    (tmp_path / item["output"]["audio_filename"]).write_bytes(b"not the manifest's audio")
+    with pytest.raises(ValueError, match="not the manifest's"):
+        next(screen_sources.edit_recordings(tmp_path))
+
+
+def test_a_missing_edit_audio_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="is not there"):
+        next(screen_sources.edit_recordings(tmp_path))
 
 
 def test_qdat_is_read_from_the_dataset_source_shard_by_shard(monkeypatch):

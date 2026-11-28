@@ -1,5 +1,11 @@
 # v1.0.7: the round-3 candidate as the shipped model (draft release, staged)
 
+**Licence update (2026-11-28):** the published v1.0.7 model is now distributed under NPL-1.3,
+not CC BY-NC 4.0. The release carries the licence text as `models_LICENSE.txt`, and
+`models.zip` is unchanged. The CC BY-NC card and notice described below were for the
+Hugging Face repository, which stayed private and was deleted on 2026-11-28. The PyTorch weights are published under
+NPL-1.3 with the other compared models instead (see ADR-0013, `docs/adr/0013-*.md`).
+
 **Status (2026-11-18):** staged, not published. The GitHub release `v1.0.7` exists as a
 **draft** and the Hugging Face repository is staged in a local directory. Publishing both is
 the owner's call.

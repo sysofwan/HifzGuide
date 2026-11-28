@@ -163,6 +163,56 @@ def test_a_resume_rechecks_the_warm_start_its_config_records(tmp_path):
     assert (tmp_path / lineage.FILENAME).read_bytes() == manifest
 
 
+def test_a_clean_manifest_does_not_disable_the_check_on_the_restored_checkpoint(
+        tmp_path, monkeypatch):
+    """An existing manifest certifies the run's start, not the weights a later resume loads."""
+    out = tmp_path / "run"
+    config = _train_config(out)
+    dt.write_run_config(out, config, None, False)
+    manifest = (out / lineage.FILENAME).read_bytes()
+    checkpoint = _checkpoint(tmp_path, "run", dt.CHECKPOINT_FILENAME)
+    monkeypatch.setitem(lineage.FORBIDDEN_SHA256, _sha256(checkpoint), "stand-in")
+
+    with pytest.raises(SystemExit) as refusal:
+        dt.write_run_config(out, config, None, False, resume=True)
+
+    assert _sha256(checkpoint) in str(refusal.value)
+    assert (out / lineage.FILENAME).read_bytes() == manifest
+
+
+def test_a_resume_with_a_manifest_refuses_a_forbidden_warm_start_it_is_given(tmp_path):
+    """A clean run interrupted before its checkpoint: a resume may still be handed --init-from."""
+    out = tmp_path / "run"
+    config = _train_config(out)
+    dt.write_run_config(out, config, None, False)
+    config_path = out / dt.CONFIG_FILENAME
+    written = config_path.read_bytes()
+    manifest = (out / lineage.FILENAME).read_bytes()
+    forbidden = _checkpoint(tmp_path, "issue-252", "runs", "consonant3_candidate",
+                            "checkpoint.pt")
+
+    with pytest.raises(SystemExit):
+        dt.write_run_config(out, config, forbidden, False, resume=True)
+
+    assert config_path.read_bytes() == written
+    assert (out / lineage.FILENAME).read_bytes() == manifest
+
+
+def test_a_resume_with_a_clean_checkpoint_keeps_its_manifest_byte_identical(tmp_path):
+    out = tmp_path / "run"
+    config = _train_config(out)
+    warm = _checkpoint(tmp_path, "h448_stream", "checkpoint.pt")
+    dt.write_run_config(out, config, warm, True)
+    manifest = (out / lineage.FILENAME).read_bytes()
+    _checkpoint(tmp_path, "run", dt.CHECKPOINT_FILENAME)
+
+    dt.write_run_config(out, config, None, False, resume=True)
+
+    assert (out / lineage.FILENAME).read_bytes() == manifest
+    record = json.loads((out / dt.CONFIG_FILENAME).read_text(encoding="utf-8"))
+    assert record["initialisation"] == {"init_from": str(warm), "init_weights": "ema"}
+
+
 # --- labelling --------------------------------------------------------------------------------
 
 

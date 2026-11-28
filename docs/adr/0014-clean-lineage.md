@@ -131,14 +131,18 @@ checkpoint it restores (with the digest of its bytes) and the warm start `run_co
 recorded, both refused if they name excluded lineage. Recording the teacher alone would
 certify a checkpoint that may descend from anything; a recorded warm start that has been
 cleared from its scratch directory is recorded by path, and no digest is invented for it.
+A resume that **does** have a manifest checks the same inputs — the checkpoint it restores and
+any `--init-from` this launch was given — before it writes or loads anything, then leaves the
+manifest byte-identical: an existing record certifies the run's start, not the weights a later
+resume loads, so its presence must not disable the guard. Hashing a 1.9 GB restored checkpoint
+costs one read per resume.
 
 Entry points that write it now:
 
 - `training.distill_train.write_run_config` — beside `run_config.json`, before either is
   written, so an excluded warm start refuses the run with no config or checkpoint produced.
   It hashes the warm start's bytes; on a 1.9 GB checkpoint that costs about ten seconds once,
-  at startup. A resume reconstructs the parents from the restored checkpoint and the recorded
-  warm start (above).
+  at startup, and a resume hashes the checkpoint it restores (above).
 - `training.teacher_init.main` — it checks the assembled record before any GPU work and writes
   the manifest beside the checkpoint it initialises *before* saving that checkpoint, so an
   excluded calibration input leaves neither an initialised checkpoint nor a manifest.

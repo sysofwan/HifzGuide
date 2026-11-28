@@ -724,8 +724,28 @@ def _run_data_slices(config: TrainConfig) -> list[dict]:
     return slices
 
 
+def _recorded_initialisation(config_path: Path) -> dict | None:
+    """The warm start the run recorded when it first launched, if it recorded one."""
+    if not config_path.is_file():
+        return None
+    recorded = json.loads(config_path.read_text(encoding="utf-8")).get("initialisation")
+    return recorded if isinstance(recorded, dict) else None
+
+
+def _initialisation(init_from: Path | None, use_ema: bool,
+                    recorded: dict | None) -> dict:
+    """The run config's warm-start block: this launch's, else the one the run recorded."""
+    if init_from is None and recorded is not None:
+        return recorded
+    return {
+        "init_from": None if init_from is None else str(init_from),
+        "init_weights": None if init_from is None else ("ema" if use_ema else "live"),
+    }
+
+
 def write_run_config(
-    out_dir: Path, config: TrainConfig, init_from: Path | None, use_ema: bool
+    out_dir: Path, config: TrainConfig, init_from: Path | None, use_ema: bool,
+    resume: bool = False,
 ) -> None:
     """Write the run's provenance and config, plus the warm start it was given.
 
@@ -738,25 +758,33 @@ def write_run_config(
     ``lineage.FILENAME`` beside the config records the parents with their digests, what the
     run reads and where its data comes from, and it is written first: an excluded warm start
     or teacher refuses the run before either file (or a checkpoint) exists (#334, ADR-0014).
+
+    A resume passes no ``--init-from`` and continues the run the existing files describe, so
+    it must not rewrite them from this launch's empty arguments: the recorded ``initialisation``
+    is kept, and the manifest is re-checked by the guard and left byte-identical rather than
+    rewritten without the checkpoint the run grew from.
     """
-    lineage.write_provenance(
-        out_dir,
-        kind="train",
-        parents=_run_parents(config, init_from),
-        data_slices=_run_data_slices(config),
-        # a streamed run (or a mix with one) trains on tlog rows; otherwise on a clip directory
-        source="tlog" if config.stream_shards or config.mix else "audio-root",
-    )
-    (out_dir / CONFIG_FILENAME).write_text(
+    out_dir = Path(out_dir)
+    config_path = out_dir / CONFIG_FILENAME
+    manifest_path = out_dir / lineage.FILENAME
+    if resume and manifest_path.is_file():
+        lineage.require_clean(json.loads(manifest_path.read_text(encoding="utf-8")))
+    else:
+        lineage.write_provenance(
+            out_dir,
+            kind="train",
+            parents=_run_parents(config, init_from),
+            data_slices=_run_data_slices(config),
+            # a streamed run (or a mix with one) trains on tlog rows; a clip dir otherwise
+            source="tlog" if config.stream_shards or config.mix else "audio-root",
+        )
+    initialisation = _initialisation(
+        init_from, use_ema, _recorded_initialisation(config_path) if resume else None)
+    config_path.write_text(
         json.dumps(
             {
                 **asdict(config),
-                "initialisation": {
-                    "init_from": None if init_from is None else str(init_from),
-                    "init_weights": (
-                        None if init_from is None else ("ema" if use_ema else "live")
-                    ),
-                },
+                "initialisation": initialisation,
             },
             indent=2,
             ensure_ascii=False,
@@ -861,7 +889,7 @@ def train(
 
     out_dir = Path(config.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    write_run_config(out_dir, config, init_from, use_ema)
+    write_run_config(out_dir, config, init_from, use_ema, resume=resume)
 
     spec = PRESETS[config.preset]
     print(f"[setup] preset {config.preset}: {spec}")

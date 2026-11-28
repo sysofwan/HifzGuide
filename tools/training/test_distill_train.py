@@ -6,13 +6,16 @@ watching, so they are pinned here rather than discovered on a 12-hour job.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from training import distill_train as dt
+from training import distill_train as dt  # noqa: E402
+from training import lineage  # noqa: E402
 
 
 def _config(**overrides) -> dt.TrainConfig:
@@ -564,6 +567,29 @@ def test_a_run_with_no_warm_start_records_no_initialisation(tmp_path):
     dt.write_run_config(tmp_path, config, None, False)
     record = json.loads((tmp_path / dt.CONFIG_FILENAME).read_text(encoding="utf-8"))
     assert record["initialisation"] == {"init_from": None, "init_weights": None}
+
+
+def test_a_resume_keeps_the_warm_start_the_run_recorded(tmp_path):
+    """A resume passes no ``--init-from``: the parent the run grew from must survive it."""
+    import json
+
+    config = dt.TrainConfig(preset="h448", audio_root="clips", out_dir=str(tmp_path))
+    warm_start = tmp_path / "checkpoints" / "h448_stream" / "checkpoint.pt"
+    warm_start.parent.mkdir(parents=True)
+    warm_start.write_bytes(b"#334's provenance hashes the warm start")
+    dt.write_run_config(tmp_path, config, warm_start, True)
+    manifest = (tmp_path / lineage.FILENAME).read_bytes()
+    first = json.loads((tmp_path / dt.CONFIG_FILENAME).read_text(encoding="utf-8"))
+
+    dt.write_run_config(tmp_path, config, None, False, resume=True)
+
+    assert (tmp_path / lineage.FILENAME).read_bytes() == manifest, (
+        "a resume rewrote the manifest without the checkpoint the run grew from")
+    parents = json.loads(manifest)["parents"]
+    assert {"name": "h448_stream", "path": str(warm_start),
+            "sha256": hashlib.sha256(warm_start.read_bytes()).hexdigest()} in parents
+    again = json.loads((tmp_path / dt.CONFIG_FILENAME).read_text(encoding="utf-8"))
+    assert again["initialisation"] == first["initialisation"]
 
 
 #: #174's frozen teacher commit (`obadx/muaalem-model-v3_2` @ 01a1ef9).

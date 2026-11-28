@@ -98,6 +98,71 @@ def test_a_warm_start_whose_bytes_hash_to_a_forbidden_sha_is_refused(tmp_path, m
     assert not (out / lineage.FILENAME).exists()
 
 
+def test_a_legacy_resume_records_the_checkpoint_it_restores(tmp_path):
+    """A run started before #334 has no manifest: the checkpoint it restores is its parent."""
+    out = tmp_path / "runs" / "h448_stream"
+    checkpoint = _checkpoint(tmp_path, "runs", "h448_stream", "checkpoint.pt")
+    dt.write_run_config(out, _train_config(out), None, False, resume=True)
+    parents = _provenance(out)["parents"]
+    assert parents[0] == {"name": "h448_stream", "path": str(checkpoint),
+                          "sha256": _sha256(checkpoint)}
+    assert [parent["name"] for parent in parents[1:]] == ["muaalem-base"]
+
+
+def test_a_legacy_resume_keeps_a_cleared_warm_start_by_its_path(tmp_path):
+    """A warm start cleared from its scratch directory: its path, and no digest invented."""
+    out = tmp_path / "runs" / "h448_stream"
+    out.mkdir(parents=True)
+    gone = "/root/scratch/issue-000/runs/gone_stream/checkpoint.pt"
+    (out / dt.CONFIG_FILENAME).write_text(
+        json.dumps({"initialisation": {"init_from": gone, "init_weights": "live"}}),
+        encoding="utf-8")
+    dt.write_run_config(out, _train_config(out), None, False, resume=True)
+    assert {"name": "gone_stream", "path": gone} in _provenance(out)["parents"]
+
+
+def test_a_legacy_resume_whose_recorded_warm_start_is_excluded_is_refused(tmp_path):
+    out = tmp_path / "runs" / "h448_continued"
+    _checkpoint(tmp_path, "runs", "h448_continued", "checkpoint.pt")
+    config_path = out / dt.CONFIG_FILENAME
+    legacy = json.dumps({"initialisation": {
+        "init_from": "/root/scratch/issue-228/runs/consonant2_candidate/checkpoint.pt",
+        "init_weights": "ema"}}, indent=2)
+    config_path.write_text(legacy, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refusal:
+        dt.write_run_config(out, _train_config(out), None, False, resume=True)
+
+    assert "consonant2_candidate" in str(refusal.value)
+    assert not (out / lineage.FILENAME).exists()
+    assert config_path.read_text(encoding="utf-8") == legacy, "the refusal rewrote the config"
+
+
+def test_a_legacy_resume_of_a_forbidden_run_directory_is_refused(tmp_path):
+    out = tmp_path / "runs" / "consonant3_candidate"
+    _checkpoint(tmp_path, "runs", "consonant3_candidate", "checkpoint.pt")
+    with pytest.raises(SystemExit):
+        dt.write_run_config(out, _train_config(out), None, False, resume=True)
+    assert not (out / lineage.FILENAME).exists()
+
+
+def test_a_resume_rechecks_the_warm_start_its_config_records(tmp_path):
+    """The resume carries the recorded ``initialisation`` forward, so it is lineage too."""
+    config = _train_config(tmp_path)
+    warm = _checkpoint(tmp_path, "h448_stream", "checkpoint.pt")
+    dt.write_run_config(tmp_path, config, warm, True)
+    config_path = tmp_path / dt.CONFIG_FILENAME
+    manifest = (tmp_path / lineage.FILENAME).read_bytes()
+    record = json.loads(config_path.read_text(encoding="utf-8"))
+    record["initialisation"]["init_from"] = "/runs/consonant3_candidate/checkpoint.pt"
+    config_path.write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        dt.write_run_config(tmp_path, config, None, False, resume=True)
+
+    assert (tmp_path / lineage.FILENAME).read_bytes() == manifest
+
+
 # --- labelling --------------------------------------------------------------------------------
 
 

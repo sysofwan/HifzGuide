@@ -18,8 +18,7 @@ Modules:
     Which sets may be decoded (ship-a, edits, qdat and nothing else), the G6 removal, the
     teacher's letter-level bars, and the dated erratum the decode refuses without.
 ``gates``
-    Steps 1-2's refusals: the pinned model identity, the mapping gate, the ONNX parity gate and
-    the card's CTC-WER sanity line.
+    Steps 1-2's refusals: the pinned model identity and the mapping gate.
 ``verdict``
     The frozen GO / PRIOR / STOP rule and its four rates.
 ``decode``

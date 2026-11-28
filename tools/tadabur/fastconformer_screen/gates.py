@@ -7,8 +7,6 @@
   stops and reports the unlocated items.
 * **Parity** was required only if the CTC head went to ONNX. It did not: NeMo decoded on CPU
   in its own environment, so there is no second decoder to compare with and no parity gate.
-* **Card sanity:** the CTC WER on a 200-clip EveryAyah sample is reported, and the run stops
-  only above twice the card's 7.61, which would mean a wrong head, sample rate or normaliser.
 """
 
 from __future__ import annotations
@@ -22,9 +20,6 @@ NEMO_SHA256 = "d29d19d7c054a5fc010ac6815e9cbb0dd1b21a30e0a7f7f2982e1fecaf0c3e31"
 
 #: The mapping gate's bar (step 2).
 MAPPING_MINIMUM = 0.95
-#: The card's Arabic CTC WER and the sample the sanity line is read on.
-CARD_WER = 7.61
-CARD_CLIPS = 200
 
 
 class ScreenStop(RuntimeError):
@@ -84,15 +79,3 @@ def mapping_gate(located: int, total: int) -> None:
             f"mapping gate: {located}/{total} located ({100 * share:.1f}%) is below "
             f"{100 * MAPPING_MINIMUM:.0f}%; the unlocated items are listed and the run stops",
             gate="mapping gate")
-
-
-def card_gate(wer: float, clips: int) -> None:
-    """Report the card sanity line; stop only above twice the card's WER on its 200 clips."""
-    if clips != CARD_CLIPS:
-        raise ScreenStop(f"card sanity: the line is read on {CARD_CLIPS} clips, not {clips}",
-                         gate="card sanity")
-    if wer > 2 * CARD_WER:
-        raise ScreenStop(
-            f"card sanity: CTC WER {wer:.2f} is above twice the card's {CARD_WER} "
-            f"({2 * CARD_WER:.2f}); the head, sample rate or normaliser is wrong",
-            gate="card sanity")

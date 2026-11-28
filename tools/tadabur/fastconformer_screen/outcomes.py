@@ -73,10 +73,10 @@ def student_carried(model: str, sites: Sequence) -> dict[str, str | None]:
     """Each site's carried value under one student's committed whole-item decode."""
     from collections import defaultdict
 
+    from tadabur.fastconformer_screen.readout import WHOLE_ITEM_ARM
     from training.site_outcomes import item_outcomes
     from training.truth_baseline import DECODE_STORE, read_cache
     from training.truth_scorer import item_key
-    from training.zipformer_readout import WHOLE_ITEM
 
     items = read_cache(DECODE_STORE.path(model))["items"]
     by_item: dict[str, list] = defaultdict(list)
@@ -88,6 +88,6 @@ def student_carried(model: str, sites: Sequence) -> dict[str, str | None]:
             f"{model}: {len(missing)} items have no decode, e.g. {missing[:3]}")
     carried: dict[str, str | None] = {}
     for key, item_sites in by_item.items():
-        outcomes = item_outcomes(item_sites, items[key][WHOLE_ITEM[model]])
+        outcomes = item_outcomes(item_sites, items[key][WHOLE_ITEM_ARM])
         carried.update({site_id: value.committed for site_id, value in outcomes.items()})
     return carried

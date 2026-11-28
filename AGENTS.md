@@ -127,6 +127,16 @@ Publishing a new asset release is handled by the **`hifzguide-asset-release`** s
 - Any asset change must go through a new release with a freshly generated `manifest.json`
   (checksums must match the actual files).
 
+### Evaluation guard
+
+- **No Quran-Lab material.** No HifzGuide model is evaluated, benchmarked, ranked or compared
+  with a Quran-Lab model, benchmark or output, and none of it belongs in this repo: under
+  NPL-1.3 §1(d)/§15 such a model becomes a Quran-Lab Derivative that must be free to everyone,
+  and §10 requires deleting it if the licence is revoked. See
+  [`docs/adr/0013-no-quran-lab-comparisons.md`](docs/adr/0013-no-quran-lab-comparisons.md).
+  `tools/test_no_quran_lab_material.py` fails, naming file and line, when a tracked file mentions
+  a banned name; the ADR, this file and the test itself are the only exceptions.
+
 ### Git
 
 - Include the co-author trailer for the harness that made the commit:

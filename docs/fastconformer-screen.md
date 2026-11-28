@@ -25,9 +25,6 @@ above the three detectors, and it does not adopt it.
 - Decoder: greedy CTC head, whole item, 16 kHz mono, on CPU. NeMo ran in its own
   environment behind a 10 GB disk reserve; the environment and the weights were deleted
   after the decodes were committed. No GPU time and no round-3 input.
-- Card sanity line: CTC WER 1.50 on 200 benchmark EveryAyah clips, the card's
-  normalisation (`card_norm`); the card's CTC WER is 7.61 and the run stops only above twice it.
-  Measured on the benchmark's studio reciters, not NVIDIA's own test split.
 - Sets: Ship A's verified sites minus the 8 G6 held-out sites (located, 67 mistakes and 407 correct sites), the 300 synthetic edit/decoy items and qdat's 1,505 clips.
 
 ## Bars

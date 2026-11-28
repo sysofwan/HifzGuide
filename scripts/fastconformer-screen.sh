@@ -14,11 +14,9 @@
 # Both staging steps fill one directory, $ROOT/audio/clips: the decode reads that for Ship A
 # and the edit render reads it for its sources, so neither depends on a clip left there by an
 # earlier run.
-#   scripts/fastconformer-screen.sh card         # step 1's card sanity line: 200 EveryAyah
-#                                                # clips, the card's normalisation, WER
 #   scripts/fastconformer-screen.sh decode       # Ship A, the edits and qdat, CPU, gated
 #   scripts/fastconformer-screen.sh check LABEL  # a step's exit code, or its pid and log tail
-#   scripts/fastconformer-screen.sh fetchout DIR   # the run's own $ROOT/decodes and card line
+#   scripts/fastconformer-screen.sh fetchout DIR   # the run's own $ROOT/decodes
 #   scripts/fastconformer-screen.sh fetchout print # the same transfer, printed
 #
 # Every launching step checks the 10 GB disk reserve first and runs detached under setsid with
@@ -56,24 +54,20 @@ fetchout() {
   fi
   if [ "$destination" = print ]; then
     echo "rsync -a '$HOST:$ROOT/decodes/' DEST/"
-    echo "rsync -a '$HOST:$ROOT/card_line.json' DEST/"
     return 0
   fi
   # the run's own output, never the staged checkout's committed copy
   remote "test -d '$ROOT/decodes'" \
     || { echo "no run output at $ROOT/decodes: run decode first" >&2; return 1; }
-  remote "test -f '$ROOT/card_line.json'" \
-    || { echo "no card line at $ROOT/card_line.json: run card first" >&2; return 1; }
   mkdir -p "$destination"
   rsync -a "$HOST:$ROOT/decodes/" "$destination/"
-  rsync -a "$HOST:$ROOT/card_line.json" "$destination/"
-  echo "fetched the decodes, identities, timings and the card line into $destination"
+  echo "fetched the decodes, identities and timings into $destination"
 }
 
 check() {
   local label=${1:-}
   if [ -z "$label" ]; then
-    echo "check needs a step label: check {env|fetch|card|stage-ship-a|stage-edits|decode}" >&2
+    echo "check needs a step label: check {env|fetch|stage-ship-a|stage-edits|decode}" >&2
     return 2
   fi
   if remote "test -f '$LOGS/$label.exit'"; then
@@ -117,26 +111,6 @@ ENV
 cd '$REPO/tools' || exit 1
 '$VENV/bin/python' -c "from pathlib import Path; from tadabur.fastconformer_screen.decode import fetch_nemo; print(fetch_nemo(Path('$WORK')))"
 FETCH
-      ;;
-    card) cat <<CARD
-'$VENV/bin/python' - <<'PYBENCH'
-from pathlib import Path
-
-from huggingface_hub import HfApi, snapshot_download
-
-info = HfApi().dataset_info("Quran-Lab/quranic-asr-benchmark")
-snapshot_download("Quran-Lab/quranic-asr-benchmark", repo_type="dataset", revision=info.sha,
-                  local_dir='$ROOT/benchmark', allow_patterns=["benchmark.jsonl", "audio/**"])
-Path('$ROOT/benchmark/revision.txt').write_text(info.sha + "\n", encoding="utf-8")
-print(info.sha)
-PYBENCH
-cd '$REPO/tools' || exit 1
-'$VENV/bin/python' -u -m tadabur.fastconformer_screen.card_line \\
-    --manifest '$ROOT/benchmark/benchmark.jsonl' --out '$ROOT/card_line.json' \\
-    --nemo '$WORK/stt_ar_fastconformer_hybrid_large_pcd_v1.0.nemo' \\
-    --revision "\$(cat '$ROOT/benchmark/revision.txt')"
-test -s '$ROOT/card_line.json' || { echo "no card line was written" >&2; exit 1; }
-CARD
       ;;
     stage-ship-a|stage-edits) stage_set=${step#stage-}; cat <<STAGE
 source '$CONDA' && conda activate '$ENV_NAME'
@@ -242,12 +216,12 @@ launch() {
 case "$step" in
   fetchout) fetchout "$action"; exit $? ;;
   check) check "$action"; exit $? ;;
-  env|fetch|card|stage-ship-a|stage-edits|decode)
+  env|fetch|stage-ship-a|stage-edits|decode)
     LABEL=$step
     case "$action" in
       print) command_for ;;
       *) launch ;;
     esac
     ;;
-  *) echo "usage: $0 {env|fetch|card|stage-ship-a|stage-edits|decode|check|fetchout} [action]" >&2; exit 2 ;;
+  *) echo "usage: $0 {env|fetch|stage-ship-a|stage-edits|decode|check|fetchout} [action]" >&2; exit 2 ;;
 esac

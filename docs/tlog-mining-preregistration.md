@@ -69,8 +69,8 @@ Every detector decodes at the `checks` arm: `muraja-app-checks-v2`, policy
 `da5fb5bf…`) also decoded the tranches; it is **not** a detector here and its grades are
 unused.
 
-**No zipformer, in any role.** No zipformer decode of a confirm tranche exists, and no
-zipformer is a detector, a tie-break or a check here.
+**No external model, in any role.** No external benchmark model is decoded here, and none is a
+detector, a tie-break or a check; see ADR-0013.
 
 The **round-3 candidate** is a later detector and scored model (slice 2, phase C). No readout of
 it on the mined set comes before round 3's verdict is committed.

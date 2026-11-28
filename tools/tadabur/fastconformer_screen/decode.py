@@ -183,7 +183,7 @@ def decode_set(set_name: str, *, plan: Sequence[str], directory: Path, out_dir: 
     import time
 
     from training.external_decode import resume_keys
-    from training.zipformer_screen_decode import pending_items, recordings
+    from training.screen_sources import pending_items, recordings
 
     require_cpu(device)
     out_dir = Path(out_dir)

@@ -35,6 +35,8 @@ from collections.abc import Iterable, Sequence
 
 import numpy as np
 
+from tadabur.normalization import TAJWEED_EQUIVALENTS
+
 # CTC blank == pad token. Collapsed away during greedy decode; never emitted.
 PHONEME_PAD_ID = 0
 PAD_TOKEN = "[PAD]"
@@ -107,11 +109,11 @@ STUDENT_CHAR_TO_ID: dict[str, int] = {
     char: idx for idx, char in enumerate(STUDENT_ID_TO_CHAR)
 }
 
-# Pairs the scorer already treats as one letter (``tadabur.normalization``'s
-# ``{"۾": "م", "ں": "ن"}``), as (source, target) ids for the grading fold.
+# The grading fold's merges, as (source, target) ids, derived from the one table the
+# ``.balanced`` scorer folds with — so the fold cannot silently diverge from it.
 _GRADING_EQUIVALENT_IDS: tuple[tuple[int, int], ...] = tuple(
     (PHONEME_CHAR_TO_ID[source], PHONEME_CHAR_TO_ID[target])
-    for source, target in (("ں", "ن"), ("۾", "م"))
+    for source, target in sorted(TAJWEED_EQUIVALENTS.items())
 )
 
 
@@ -143,6 +145,14 @@ def _log_softmax(logits: np.ndarray) -> np.ndarray:
         return shifted - np.log(np.exp(shifted).sum(axis=-1, keepdims=True))
 
 
+def _check_student_logits(logits: np.ndarray) -> None:
+    """Reject anything but ``[T, 44]``; a batched layout would otherwise decode nonsense."""
+    if logits.ndim != 2 or logits.shape[-1] != NUM_STUDENT_CLASSES:
+        raise ValueError(
+            f"student logits must be [T, {NUM_STUDENT_CLASSES}], got {logits.shape}"
+        )
+
+
 def fold_to_teacher(logits: np.ndarray) -> np.ndarray:
     """Fold student logits ``[T, 44]`` into the 43-class teacher space.
 
@@ -151,6 +161,7 @@ def fold_to_teacher(logits: np.ndarray) -> np.ndarray:
     teacher's letters and haraka unchanged. Returns log-probabilities ``[T, 43]``;
     the input is not modified.
     """
+    _check_student_logits(logits)
     log_probs = _log_softmax(logits)
     blank = np.logaddexp(log_probs[:, PHONEME_PAD_ID], log_probs[:, SUKUN_ID])
     return np.concatenate(

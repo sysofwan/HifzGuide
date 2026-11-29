@@ -288,6 +288,25 @@ def test_a_fingerprint_round_trips_and_a_malformed_one_is_refused():
         dc.DecodeFingerprint.from_dict(None, "x")
 
 
+def test_a_gateless_fingerprint_serialises_as_the_pre_arm_record():
+    """A 43-class decode stores exactly the fields it stored before the arms (#346).
+
+    Frozen-protocol checks compare a stored fingerprint dict with a fresh one, so a new
+    ``"tau_s": null`` key would make every pre-arm artifact look decoded under another
+    protocol. A gated 44-class decode is the only one that records a gate.
+    """
+    from dataclasses import replace
+
+    fingerprint = _decoder("teacher").fingerprint(dc.SPANS)
+    assert fingerprint.tau_s is None
+    assert set(fingerprint.as_dict()) == {
+        "model", "mode", "weights_dtype", "batch_size", "device_type", "autocast", "policy",
+    }
+    gated = replace(fingerprint, tau_s=0.5)
+    assert gated.as_dict()["tau_s"] == 0.5
+    assert dc.DecodeFingerprint.from_dict({**gated.as_dict(), "tau_s": None}, "x").tau_s is None
+
+
 def test_importing_the_decoding_module_does_not_import_torch():
     """The protocol and the fingerprint are read by torch-free tools (the audit UI)."""
     code = (

@@ -91,6 +91,7 @@ from training.decoding import (
     SPANS,
     DecodeFingerprint,
     Decoder,
+    canonical_fingerprint,
     check_features,
     committed_text,
     stream_protocol,
@@ -331,8 +332,9 @@ def check_cache(path: Path, cache: dict, model_ref: str, protocols: Mapping[str,
             f"{path} holds decodes of {cache['identity']['model_ref']!r}, not {model_ref!r}"
         )
     for protocol, mode in protocols.items():
-        found, expected = cache["fingerprints"][protocol], expected_fingerprint(model_ref, mode)
-        if found != expected:
+        found = cache["fingerprints"][protocol]
+        expected = expected_fingerprint(model_ref, mode)
+        if canonical_fingerprint(found, f"{path}: {protocol}") != expected:
             raise ValueError(f"{path}: {protocol} was decoded as {found}, expected {expected}")
     # The file hash only: the cache's own identity records which selector it decoded, and both
     # selectors live in the same bytes.

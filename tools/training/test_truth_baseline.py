@@ -152,8 +152,34 @@ def test_a_cache_refuses_any_other_fingerprint_field(tmp_path: Path, protocol, f
         check_cache(tmp_path / "m.json", cache, "hub/model", PROTOCOLS)
 
 
-def test_the_frozen_fingerprint_names_every_field():
-    assert set(expected_fingerprint("m", SPANS)) == {f.name for f in fields(DecodeFingerprint)}
+def test_the_frozen_fingerprint_names_every_field_but_a_gateless_gate():
+    """Every field is stored, except ``tau_s`` when there is no gate (#346 decision).
+
+    Artifacts stored before the arms have no ``tau_s`` key, and the frozen-protocol checks
+    compare a stored record with a fresh one; a gateless record that emitted ``tau_s: null``
+    would refuse every one of them. A gated 44-class record still stores the gate.
+    """
+    fingerprint = expected_fingerprint("m", SPANS)
+    every_field = {f.name for f in fields(DecodeFingerprint)}
+    assert set(fingerprint) == every_field - {"tau_s"}
+    gated = DecodeFingerprint(**{**fingerprint, "tau_s": 0.5})
+    assert set(gated.as_dict()) == every_field
+
+
+def test_an_explicit_null_gate_is_the_same_record_and_a_real_one_is_not(tmp_path: Path):
+    """One build wrote a gateless 43-class fingerprint as ``"tau_s": null`` (#346 Decision 10).
+
+    The cache check compares a stored record with a freshly emitted one, so the stored null
+    must read as the absent gate -- while a real gate stays a different decode.
+    """
+    cache = _cache("hub/model", {"model_ref": "hub/model", "hub_revision": "abc"})
+    for fingerprint in cache["fingerprints"].values():
+        fingerprint["tau_s"] = None
+    check_cache(tmp_path / "m.json", cache, "hub/model", PROTOCOLS)
+
+    cache["fingerprints"][next(iter(PROTOCOLS))]["tau_s"] = 0.5
+    with pytest.raises(ValueError, match="was decoded as"):
+        check_cache(tmp_path / "m.json", cache, "hub/model", PROTOCOLS)
 
 
 def test_a_cache_without_an_identity_is_refused(tmp_path: Path):

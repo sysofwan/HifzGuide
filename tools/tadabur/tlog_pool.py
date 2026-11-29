@@ -651,7 +651,7 @@ def read_run_log(path: Path) -> list[dict]:
 def iter_training_rows(rows: Iterable[Mapping[str, Any]] | None = None, *,
                        cache_dir: Path, schedule: tlog_schedule.Schedule, stream=None,
                        load_audio=None, run_log: Path | None = None,
-                       after: tlog_schedule.ConsumedPrefix | None = None
+                       after: tlog_schedule.ConsumedPrefix | None = None, use=None
                        ) -> Iterator[tuple[tuple[str, str, int], Any]]:
     """Stream the training rows' audio in the frozen shard schedule (#224).
 
@@ -671,7 +671,8 @@ def iter_training_rows(rows: Iterable[Mapping[str, Any]] | None = None, *,
     verified use's, its count and ``rows_sha256`` must be the rows', and its shards must be
     exactly theirs (a missing, duplicated or extra shard refuses). Injected ``rows`` are the
     synthetic seam -- they are checked against the count, hash and coverage, not against the
-    registry.
+    registry; pass ``use``, the verified row set they came from, and the schedule's overlay is
+    bound to it too, as the default path binds the ``tlog.training`` use.
 
     ``after`` starts the walk past a prefix a run already consumed, so a later round trains on
     the frozen schedule's next rows rather than round 2's again (#250). Its keys must be this
@@ -708,10 +709,9 @@ def iter_training_rows(rows: Iterable[Mapping[str, Any]] | None = None, *,
     if schedule is None:
         raise ValueError("a training run needs the frozen shard schedule "
                          "(tadabur.tlog_schedule); the sorted walk is gone (#224)")
-    use = None
     if rows is None:
         rows = load_training_rows()
-        use = training_use()
+        use = training_use() if use is None else use
     rows = list(rows)
     if outside := next((row for row in rows
                         if row["role"] != "train" or not row["usable"]), None):

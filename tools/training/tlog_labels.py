@@ -149,9 +149,19 @@ def _validate_inputs(inputs: Mapping, parent: Mapping) -> None:
         raise ValueError("inputs.posteriors must carry the producer's decode fingerprint")
     expected = {"model", "mode", "weights_dtype", "batch_size", "device_type", "autocast",
                 "policy"}
-    if set(fingerprint) != expected:
-        raise ValueError(f"the posteriors fingerprint needs exactly {sorted(expected)}, "
-                         f"got {sorted(fingerprint)}")
+    # `tau_s` arrived with the 44-class arms (#346); the labeller is the 43-class base
+    # teacher, so a legacy record without it and one with it null are both the same download.
+    if set(fingerprint) - expected - {"tau_s"} or expected - set(fingerprint):
+        raise ValueError(f"the posteriors fingerprint needs {sorted(expected)} and may add "
+                         f"tau_s, got {sorted(fingerprint)}")
+    tau_s = fingerprint.get("tau_s")
+    if tau_s is not None and (isinstance(tau_s, bool) or not isinstance(tau_s, (int, float))):
+        raise ValueError("the posteriors fingerprint's tau_s must be a number or null")
+    if tau_s is not None:
+        raise ValueError(
+            "the labeller is the 43-class base teacher, which has no sukun gate: the "
+            "fingerprint's tau_s must be absent or null"
+        )
     model, mode, policy = fingerprint["model"], fingerprint["mode"], fingerprint["policy"]
     if not isinstance(model, str) or not model.strip():
         raise ValueError("the posteriors fingerprint must name its model")
@@ -542,7 +552,7 @@ def write_label_set(
 def load_label_shard(manifest_path: Path, split: str, shard_file: str) -> dict[int, dict]:
     """One tlog shard's labels keyed by row; the digest must match the manifest's."""
     manifest_path = Path(manifest_path)
-    manifest = _read_manifest(manifest_path)
+    manifest = read_label_manifest(manifest_path)
     relative = label_shard_path(split, shard_file)
     entry = next((shard for shard in manifest["shards"] if shard["path"] == relative), None)
     if entry is None:
@@ -553,7 +563,7 @@ def load_label_shard(manifest_path: Path, split: str, shard_file: str) -> dict[i
     return {record["key"]["row"]: record for record in read_label_shard(path)}
 
 
-def _read_manifest(manifest_path: Path) -> dict:
+def read_label_manifest(manifest_path: Path) -> dict:
     """A parsed manifest, refused unless its format and term channels are the ones we know."""
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     if manifest.get("format") != FORMAT:
@@ -571,7 +581,7 @@ def read_label_set(manifest_path: Path) -> Iterator[dict]:
     version the reader does not know must be refused, not streamed into the trainer.
     """
     manifest_path = Path(manifest_path)
-    manifest = _read_manifest(manifest_path)
+    manifest = read_label_manifest(manifest_path)
     for shard in manifest["shards"]:
         path = manifest_path.parent / shard["path"]
         if sha256_file(path) != shard["sha256"]:

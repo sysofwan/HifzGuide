@@ -40,6 +40,7 @@ from training.aug_readout_metrics import BASE, CANDIDATE, CONTROL, H448
 from training.aug_readout_spec import (AUG95, AUG95_ROOT, ModelIdentity, RoundSpec,
                                        TLOG_CONFIRM, TLOG_LOOK, check_pins)
 from training.aug_readout_spec import model_spec as pinned_model_spec
+from training.decoding import canonical_fingerprint
 from training.external_decode import DEFAULT_SPECS, NO_AUGMENTATION, ModelSpec
 from training.truth_baseline import (
     ARM_PROTOCOLS, CHECKS, DEFAULT_MODELS, EMA, LIVE, expected_fingerprint,
@@ -282,7 +283,8 @@ def baseline_identities() -> dict[str, dict]:
         for name, record in json.loads(path.read_text(encoding="utf-8"))["models"].items():
             model = name.rsplit("/", 1)[1]
             for arm, fingerprint in record["fingerprints"].items():
-                if fingerprint != expected_fingerprint(DEFAULT_MODELS[model], ARM_PROTOCOLS[arm]):
+                stored = canonical_fingerprint(fingerprint, f"{path.name} {name} {arm}")
+                if stored != expected_fingerprint(DEFAULT_MODELS[model], ARM_PROTOCOLS[arm]):
                     raise ValueError(f"{path.name} {name}: {arm} is not the frozen protocol")
             if found.setdefault(model, record["identity"]) != record["identity"]:
                 raise ValueError(f"{path.name} {name}: another {model} than the other corpora's")
@@ -305,8 +307,9 @@ def validate_identity(set_name: str, model: str, record: Mapping,
     decoded = model_spec(model, spec=specification)
     pinned = specification.models.get(model)
     name = f"{set_name}/{model}"
-    if record.get("model") != model or record.get("fingerprints") != expected_fingerprints(
-            decoded.ref):
+    stored = {arm: canonical_fingerprint(fingerprint, f"{name} {arm}")
+              for arm, fingerprint in (record.get("fingerprints") or {}).items()}
+    if record.get("model") != model or stored != expected_fingerprints(decoded.ref):
         raise ValueError(f"{name}: not {model} under the frozen protocol's fingerprints")
     identity = record.get("identity")
     if pinned is not None:  # a round's pinned baseline, e.g. C95 for the consonant round

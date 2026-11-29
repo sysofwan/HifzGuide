@@ -90,13 +90,18 @@ def test_a_run_refuses_a_binary_whose_build_record_names_another_commit(tmp_path
         harness.run([])
 
 
-def test_the_build_script_compiles_the_replay_session_where_muraja_has_one_and_edits_nothing_new():
+def test_the_build_script_compiles_the_replay_session_and_edits_only_the_known_sources():
     script = Path(mp.BUILD_SCRIPT).read_text(encoding="utf-8")
     # replay_log.swift at 028bc51 calls makeReplaySession (tools/replay_session.swift); a checkout
     # at 99c326f has no such file, and its build must not change
     assert re.search(r'(-f|-e)\s+"?\$CHECKOUT/tools/replay_session\.swift"?', script)
-    # the scratch copy's edits stay the four it has: forMode, isSoftMismatch, @main, the logger
-    assert len(re.findall(r"^\s+edit_once \"", script, re.M)) == 4
+    # The scratch copy's edits are exactly these: the two scoring hooks, the FT folds' four text
+    # entry points (#338), and the log replay's @main and logger. A new edit must be reviewed here.
+    assert sorted(re.findall(r'edit_once "\$src/([^"]+)"', script)) == sorted([
+        "FollowAlongTypes.swift", "PhonemeSifat.swift", "PhonemeNormalization.swift",
+        "QuranDatabase.swift", "TranscriptionCleaning.swift", "TranscriptionCleaning.swift",
+        "replay_log.swift", "QuranFollowAlong+WordScoring.swift",
+    ])
 
 
 # --- strict is a scoring of its own ----------------------------------------------------------------

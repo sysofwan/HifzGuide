@@ -378,3 +378,25 @@ def test_two_clips_of_one_ayah_with_different_windows_show_their_own_letters(tmp
         text = shown[page_key(row.site.site_id)]
         assert "◌" not in text
         assert reference[0] in text
+
+
+def test_a_word_item_does_not_show_a_same_clip_site_s_marks(tmp_path):
+    """The word item keeps its own word's vocalization but blanks the surrounding reference,
+    so the fatha/kasra a site on the same clip asks about never reach the page."""
+    from tadabur.truth_panel_worklist import PanelClip, PanelRow
+
+    reference, offsets = fx.REFERENCE, tuple(fx.OFFSETS)
+    site = PanelRow(PanelClip("clip-site", "1:1", reference, "0" * 64, 3), TASHKEEL_MODE,
+                    "site", offsets, None)
+    word = PanelRow(PanelClip("clip-word", "1:1", reference, "0" * 64, None), WORD_MODE,
+                    "word", offsets, 0)
+    state = SessionState(rows=[site, word], verdicts_path=tmp_path / "verdicts.jsonl",
+                         audio_dir=tmp_path)
+    views = {view["mode"]: view for view in state.payload()["sites"]}
+
+    word_view = views[WORD_MODE]
+    context = word_view["before"] + word_view["after"]
+    assert "\u064e" not in context and "\u0650" not in context  # no site's mark in context
+    assert "\u064e" in word_view["carrier"]  # the queried word keeps its own mark
+    site_view = views[TASHKEEL_MODE]
+    assert "\u064e" not in site_view["before"] + site_view["after"]

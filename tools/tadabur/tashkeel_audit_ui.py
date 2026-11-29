@@ -276,12 +276,17 @@ def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
     every target in any of its words hidden, whichever realization of the word the target
     was found in (:func:`mapped_offset`). A target that cannot be placed in this row's
     realization hides the whole word. A panel site shows no mark at all: its whole reference is
-    blanked of every mark, so neither its carrier's mark nor the rest of the ayah's vocalization
-    reaches the page (a word item still shows the word it asks about)."""
+    blanked of every mark. A panel word item keeps its queried word's marks and blanks the rest
+    of the reference, so same-clip site questions cannot be read off its context."""
     reference = row.site.reference
-    if isinstance(row, PanelRow) and not judges_word(row):
+    if isinstance(row, PanelRow):
         shown = list(reference)
         _blank_marks(shown, reference, 0)
+        if judges_word(row):
+            # The word item keeps the vocalization it asks about; the rest of the clip's
+            # reference stays unmarked, so a site on the same clip cannot be answered from it.
+            start, end = row.word_span
+            shown[start:end] = reference[start:end]
         return shown
     shown = list(reference)
     for word, text, start in _words(row):

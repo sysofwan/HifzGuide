@@ -36,26 +36,36 @@ python -m tadabur.truth_panel draw \
     --out-dir tadabur/truth_panel \
     --decodes-dir /root/scratch/tlog/fresh-decodes \
     --ident-dir /root/scratch/tlog/fresh-ident \
+    --flag-rule tadabur.panel_rules:owner_flag \
     --seed "$PANEL_SEED" \
     --random 40 --teacher-flagged 40 --teacher-passed 40
 ```
 
 `--decodes-dir` is `tlog_fresh.decode`'s out-dir (the tree whose rows carry the teacher's
-`spans`) and `--ident-dir` is `tlog_fresh.identify`'s; the draw joins them on the row key. Rows
+`spans`) and `--ident-dir` is `tlog_fresh.identify`'s (both required); the draw joins them on the
+row key and refuses a tree whose producer record does not name the pinned base teacher.
+`--flag-rule module:function` is required: the rule is called with each frame item and its name is
+recorded in `draw.json`. `teacher-decode-mismatch` is available only with `--allow-synthetic`,
+because whole-clip inequality flags every item of a clip for one difference; a real draw needs
+#338's thresholded rule. Rows
 the panel cannot phrase from one ayah — straddling spans, unlabelled rows, rows above D_max —
 are skipped and counted in `draw.json`'s `skipped`, never silently dropped from the strata.
 Sizes larger than a stratum's population are clamped.
 
 The sizes and the seed are the owner's; a re-draw with the same seed and sizes reproduces the
 same bytes. The gate runs before anything else: the slice's `meta.json` must be bound to the
-committed, owner-approved `docs/tlog-fresh-slices-amendment.md`, which lands with the real carve.
+committed, owner-approved `docs/tlog-fresh-slices-amendment.md` (which lands with the real carve)
+**and** its `provenance.json` must be the base teacher's label run for this look manifest, with a
+carve record whose amendment, salt and bounds match the meta. A copied amendment hash, a
+test-salt slice or a missing producer record refuses.
 A synthetic or test-salt slice draws only behind `--allow-synthetic`, and its manifest then says
 `"synthetic": true`:
 
 ```bash
 python -m tadabur.truth_panel draw --fresh-dir /tmp/fresh --out-dir /tmp/panel \
     --decodes-dir /tmp/decodes --ident-dir /tmp/ident \
-    --allow-synthetic --seed test-seed --random 8 --teacher-flagged 8 --teacher-passed 8
+    --allow-synthetic --flag-rule teacher-decode-mismatch \
+    --seed test-seed --random 8 --teacher-flagged 8 --teacher-passed 8
 ```
 
 `--teacher-flagged`/`--teacher-passed` are the dial's strata; the CLI's flag rule is exact

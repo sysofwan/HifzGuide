@@ -410,7 +410,8 @@ def _false_cell(false_flags: Mapping[str, Mapping], weighted: Mapping[str, Mappi
         return "—"
     return "; ".join(
         f"{source} {entry['flagged']}/{entry['correct']} "
-        f"(est. {weighted[source]['false_flags_per_page']:.3f}/page)"
+        f"(est. {weighted[source]['false_flags_per_page']:.3f}/page "
+        f"over {weighted[source]['exposure_pages']} pages)"
         for source, entry in false_flags.items()
     )
 

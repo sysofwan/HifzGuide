@@ -77,24 +77,45 @@ func applyRareMarks(_ text: String) -> String {
   return String(String.UnicodeScalarView(text.unicodeScalars.map { ftRareMarks[$0] ?? $0 }))
 }
 
-/// `text` with each run of one madd letter written once, marks on its members dropped.
-func collapseMaddRuns(_ text: String) -> String {
-  let characters = Array(text)
+/// The heard text after both folds, each surviving scalar paired with its index in `raw`.
+///
+/// `transcription(ofQuery:)` reports offsets into the raw query, so the fold's deletions must be
+/// composed into them: a collapsed run keeps its first member's index, and every later member's
+/// scalars are gone. Rare marks are one scalar for one, so they keep theirs.
+func ftHeardTextWithOffsets(_ raw: String) -> (text: String, offsets: [Int]) {
+  let marked = applyRareMarks(raw)
+  let scalarCount = marked.unicodeScalars.count
+  guard ftFoldGroups.contains("madd_collapse") else {
+    return (marked, Array(0..<scalarCount))
+  }
+  let characters = Array(marked)
+  var starts: [Int] = []
+  starts.reserveCapacity(characters.count)
+  var cursor = 0
+  for character in characters {
+    starts.append(cursor)
+    cursor += character.unicodeScalars.count
+  }
   var folded = String.UnicodeScalarView()
+  var offsets: [Int] = []
   var i = 0
   while i < characters.count {
-    let character = characters[i]
-    let scalar = character.unicodeScalars.first!
-    guard ftMaddLetters.contains(scalar) else {
-      folded.append(contentsOf: character.unicodeScalars)
-      i += 1
+    let scalar = characters[i].unicodeScalars.first!
+    if ftMaddLetters.contains(scalar) {
+      // one madd letter, its marks dropped, at the run's first member's raw index
+      let first = i
+      i = characters[i...].firstIndex(where: { $0.unicodeScalars.first! != scalar })
+        ?? characters.count
+      folded.append(scalar)
+      offsets.append(starts[first])
       continue
     }
+    let width = characters[i].unicodeScalars.count
+    folded.append(contentsOf: characters[i].unicodeScalars)
+    offsets.append(contentsOf: starts[i]..<(starts[i] + width))
     i += 1
-    while i < characters.count, characters[i].unicodeScalars.first! == scalar { i += 1 }
-    folded.append(scalar)
   }
-  return String(folded)
+  return (String(folded), offsets)
 }
 
 /// The reference's text after the folds the reference side takes: the rare marks only.
@@ -104,8 +125,7 @@ func ftReferenceText(_ text: String) -> String {
 
 /// The heard text after its folds: the rare marks, then a madd run written once.
 func ftHeardText(_ text: String) -> String {
-  let folded = applyRareMarks(text)
-  return ftFoldGroups.contains("madd_collapse") ? collapseMaddRuns(folded) : folded
+  ftHeardTextWithOffsets(text).text
 }
 
 extension QuranDatabase {
@@ -122,8 +142,13 @@ extension QuranFollowAlong {
     shippedCleanTranscription(ftHeardText(text))
   }
 
+  /// The raw query's transcription after the heard-side folds, with every offset still a raw
+  /// query scalar index (Muraja's `HeardText` contract): the fold's map is composed with the
+  /// offsets the shipped transcription reports.
   static func transcription(ofQuery raw: String) -> HeardText {
-    shippedTranscription(ofQuery: ftHeardText(raw))
+    let folded = ftHeardTextWithOffsets(raw)
+    let heard = shippedTranscription(ofQuery: folded.text)
+    return HeardText(text: heard.text, offsets: heard.offsets.map { folded.offsets[$0] })
   }
 }
 

@@ -48,7 +48,9 @@ commit, ADR, or script, use the term as defined here and avoid the listed synony
 **Empty tashkeel slot**
 : A letter on which the model emits no tashkeel. Today it means *either* sukun *or* the model
   being unsure, which is why Muraja cannot grade it reliably. Under ADR-0011 sukun gets its own
-  output, so an empty slot means only **unsure**, and Muraja does not grade it.
+  output, so an empty slot means only **unsure**, and Muraja does not grade it. The labeller's
+  `unsure` **label rule** is a different thing: a word whose decode deviates but whose dial
+  margin is small (or that flipped), so it trains toward the reference.
 
 **Prescribed sukun**
 : A consonant of the realized reference with no haraka after it, so the reciter says it without
@@ -437,6 +439,30 @@ The vocabulary of `tarteel-ai/tlog` (#185, `tadabur.tlog_index`), whose clips ar
   text class** at a non-overlapping location. The competitor is pinned by
   `docs/tlog-ident-margin-amendment.md` (word spans, edlib's first optimal alignment per span);
   the pin's known gap is one-directional — `m` can be overstated, never understated.
+
+**Dial margin**
+: A word's #338 confidence in nats: the best free CTC path through its frames minus the CTC
+  likelihood of its reference labels (`training.confidence_dial.word_margins`). The labeller
+  stores it per word as `words[].margin` and compares it with `unsure_margin`. It is not the
+  identification **Margin** above.
+: _Avoid_: score (the dial's `m` is a likelihood ratio, not a classifier score)
+
+**Label set**
+: The `tlog-labels/1` directory the S3 labeller writes (`training.tlog_labels`): one gzipped
+  label shard per tlog audio shard at `labels/<split>/<shard_file>.jsonl.gz`, plus
+  `labels.manifest.json` and `provenance.json`. A record is one clip on the 640-sample lattice,
+  with per-word rules and `sub`/`sukun`/`blank` runs; a skipped record keeps the set total over
+  its input rows.
+: _Avoid_: fixture labels, labels[T] (that is only the in-memory window view)
+
+**Label rule**
+: The one rule a word earns from the labeller: `agree` (the teacher spells the reference; KL
+  only), `unsure` (a haraka or soft-pair substitution with a small dial margin or a flipped
+  decode; frame CE toward the reference), `confident` (an eligible deviation the teacher is sure
+  of; masked), `ineligible` (any other deviation; masked), or `omitted` (only haraka omissions;
+  never labelled, ADR 0014 §5). The **sukun** and **blank** terms come from a site of an
+  `agree` word; `max_sukun_frames` caps the sukun run.
+: _Avoid_: verdict, grade (a label rule is training supervision, not a recitation judgement)
 
 **Label source**
 : `filename` (below the bar, kept under the filename label), `both` (the best class equals the

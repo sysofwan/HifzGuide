@@ -481,6 +481,7 @@ def write_label_set(
     shard_entries = []
     written: list[Path] = []
     manifest_path = root / MANIFEST_NAME
+    complete = False
     try:
         for relative in sorted(shards):
             records = list(_validated(shards[relative]))
@@ -528,12 +529,13 @@ def write_label_set(
             "shards": shard_entries,
             "statistics": counts.as_dict(),
         }, manifest_path)
-    except BaseException:
+        complete = True
+    finally:
         # Nothing here existed before this call (the guard above refused a published set), so
-        # a refused call removes only what it wrote -- no orphan shards, no half-written set.
-        for path in [*written, root / lineage.FILENAME, manifest_path]:
-            path.unlink(missing_ok=True)
-        raise
+        # a failed call removes only what it wrote -- no orphan shards, no half-written set.
+        if not complete:
+            for path in [*written, root / lineage.FILENAME, manifest_path]:
+                path.unlink(missing_ok=True)
     return manifest_path
 
 

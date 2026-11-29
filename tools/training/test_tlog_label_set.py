@@ -341,3 +341,39 @@ def test_a_refused_flip_rule_leaves_no_shards_behind(tmp_path):
 
     assert not (tmp_path / CLEAN_SHARD).exists()
     assert _writes_nothing(tmp_path)
+
+
+# --- regressions: declared inputs and destructive reruns (reviewer r1 R1.2, R1.3) -----------
+
+
+def test_excluded_input_metadata_is_refused_before_anything_is_written(tmp_path):
+    inputs = {"row_set": "tlog.mined.c95", "rows_sha256": "12" * 32}
+
+    with pytest.raises((ValueError, SystemExit)):
+        _write(tmp_path, inputs=inputs)
+
+    assert _writes_nothing(tmp_path)
+    assert not (tmp_path / CLEAN_SHARD).exists()
+
+
+def test_a_row_set_outside_the_training_slice_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        _write(tmp_path, inputs={"row_set": "tlog.look", "rows_sha256": "12" * 32})
+
+    assert _writes_nothing(tmp_path)
+    assert not (tmp_path / CLEAN_SHARD).exists()
+
+
+def test_a_failed_rerun_leaves_the_published_set_byte_identical(tmp_path):
+    manifest_path = _write(tmp_path)
+    published = {
+        name: (tmp_path / name).read_bytes()
+        for name in ("labels.manifest.json", lineage.FILENAME, CLEAN_SHARD, NOISY_SHARD)
+    }
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, parameters={**PARAMETERS, "flip_recipe": "none"})
+
+    for name, data in published.items():
+        assert (tmp_path / name).read_bytes() == data
+    assert list(tl.read_label_set(manifest_path)) == _first_shard() + _second_shard()

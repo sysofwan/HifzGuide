@@ -342,7 +342,10 @@ def write_label_set(
     ``shards`` maps each shard's path relative to ``out_dir`` to its records; each iterable is
     consumed once, in sorted path order, so the set streams shard by shard. The run's parents
     must be the base teacher alone, ``source`` must be ``tlog``, and the three run parameters
-    are required: a persisted label set must say how it was made.
+    are required: a persisted label set must say how it was made. The declared inputs and
+    parameters are checked by :func:`training.lineage.require_clean` before anything is
+    written, and an output directory that already holds a published set is refused rather than
+    overwritten.
     """
     if source != LABEL_SOURCE:
         raise ValueError(f"only {LABEL_SOURCE!r} audio may be labelled, got {source!r}")
@@ -355,12 +358,28 @@ def write_label_set(
     if missing:
         raise ValueError(f"the manifest must record every run parameter; missing {missing}")
     flip_recipe = parameters["flip_recipe"]
+    if inputs.get("row_set") != PROVENANCE_SLICE:
+        raise ValueError(f"a label set labels {PROVENANCE_SLICE}, "
+                         f"not {inputs.get('row_set')!r}")
+    lineage.require_clean({
+        "kind": "label",
+        "source": source,
+        "parents": parents,
+        "data_slices": [PROVENANCE_SLICE],
+        "parameters": dict(parameters),
+        "inputs": dict(inputs),
+        "code_commit": code_commit,
+    })
 
     root = Path(out_dir)
+    if (root / MANIFEST_NAME).exists() or (root / lineage.FILENAME).exists():
+        raise ValueError(f"{root} already holds a published label set; write a new generation "
+                         "rather than overwriting one")
     counts = _RuleCounts()
     any_flipped = False
     shard_entries = []
     written: list[Path] = []
+    manifest_path = root / MANIFEST_NAME
     try:
         for relative in sorted(shards):
             records = list(_validated(shards[relative]))
@@ -381,40 +400,38 @@ def write_label_set(
             raise ValueError("a run that recorded flip_recipe 'none' cannot have flipped words")
         if flip_recipe != "none" and not any_flipped:
             raise ValueError("a flip recipe that flipped nothing in the whole set cannot have run")
+
+        shard_paths = [root / entry["path"] for entry in shard_entries]
+        lineage.write_provenance(
+            root,
+            kind="label",
+            parents=parents,
+            data_slices=[inputs["row_set"]],
+            label_files=shard_paths,
+            source=source,
+            repo=root.resolve(),
+        )
+        write_json({
+            "format": FORMAT,
+            "lattice": {"sample_rate": SAMPLE_RATE, "samples_per_frame": SAMPLES_PER_FRAME},
+            "ignore_index": IGNORE_INDEX,
+            "vocabulary": list(STUDENT_ID_TO_CHAR),
+            "terms": list(TERMS),
+            "arm_terms": {arm: list(terms) for arm, terms in ARM_TERMS.items()},
+            "parameters": dict(parameters),
+            "inputs": dict(inputs),
+            "code_commit": code_commit,
+            "parents": parents,
+            "shards": shard_entries,
+            "statistics": counts.as_dict(),
+        }, manifest_path)
     except BaseException:
-        # The whole-set flip rule can only be judged after the last shard; a refused set must
-        # not leave shards behind for the trainer's walk to find.
-        for path in written:
+        # Nothing here existed before this call (the guard above refused a published set), so
+        # a refused call removes only what it wrote -- no orphan shards, no half-written set.
+        for path in [*written, root / lineage.FILENAME, manifest_path]:
             path.unlink(missing_ok=True)
         raise
-
-    shard_paths = [root / entry["path"] for entry in shard_entries]
-    lineage.write_provenance(
-        root,
-        kind="label",
-        parents=parents,
-        data_slices=[PROVENANCE_SLICE],
-        label_files=shard_paths,
-        source=source,
-        repo=root.resolve(),
-    )
-    manifest = {
-        "format": FORMAT,
-        "lattice": {"sample_rate": SAMPLE_RATE, "samples_per_frame": SAMPLES_PER_FRAME},
-        "ignore_index": IGNORE_INDEX,
-        "vocabulary": list(STUDENT_ID_TO_CHAR),
-        "terms": list(TERMS),
-        "arm_terms": {arm: list(terms) for arm, terms in ARM_TERMS.items()},
-        "parameters": dict(parameters),
-        "inputs": dict(inputs),
-        "code_commit": code_commit,
-        "parents": parents,
-        "shards": shard_entries,
-        "statistics": counts.as_dict(),
-    }
-    path = root / MANIFEST_NAME
-    write_json(manifest, path)
-    return path
+    return manifest_path
 
 
 def read_label_set(manifest_path: Path) -> Iterator[dict]:

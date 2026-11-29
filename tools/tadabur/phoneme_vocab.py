@@ -116,6 +116,13 @@ _GRADING_EQUIVALENT_IDS: tuple[tuple[int, int], ...] = tuple(
     for source, target in sorted(TAJWEED_EQUIVALENTS.items())
 )
 
+#: The same merges in text space (``ں→ن``, ``۾→م``), derived from the id pairs: a reference is
+#: folded with this map and its posteriors with the pairs above, so the two cannot disagree.
+GRADING_EQUIVALENTS: dict[str, str] = {
+    PHONEME_ID_TO_CHAR[source]: PHONEME_ID_TO_CHAR[target]
+    for source, target in _GRADING_EQUIVALENT_IDS
+}
+
 
 def _collapse_ctc(class_ids: Iterable[int], id_to_char: tuple[str, ...]) -> str:
     """Collapse consecutive identical ids, drop the blank, map the rest to characters."""

@@ -3,7 +3,10 @@
 A word's margin comes from :mod:`training.confidence_dial`; this module turns margins and the
 Muraja harness's own flags into the table the readout reports. A word is flagged by the dial
 only when the harness flags it **and** its margin exceeds τ, so the dial can only remove flags
-the app would show; at ``τ = -∞`` the table is exactly the harness's own.
+the app would show. Margins can be negative -- the reference likelihood sums over alignments,
+which can exceed the single best free path -- so τ = 0 is a real cut, not the harness baseline.
+An unbounded τ (`-inf` in memory, written as JSON ``null``: "no floor") is exactly the harness's
+own flag count.
 
 The report has one row per model, scoring, FT fold set and τ:
 
@@ -11,6 +14,8 @@ The report has one row per model, scoring, FT fold set and τ:
 * ``catches`` -- per **label source**, never pooled: the labelled mistakes the gated flags
   reach, and their weights. A label source is a panel verdict (weighted by its HT weight), a
   planted mistake, a hard case, or ``none``; #345 chooses the headline source.
+* ``false_flags`` -- per **label source**, the words a verdict calls correct that a gated flag
+  shows anyway. Exact for the labelled words; unlabelled words are not counted as anything.
 
 ``strict`` is the headline scoring and ``shipped_default`` the secondary; the FT fold test runs
 each of :data:`training.muraja_policy.FT_FOLD_GROUPS` alone and all together beside no fold.
@@ -162,22 +167,38 @@ def dial_words(items: Sequence[DialItem], harness: mp.Harness | None, *, model: 
     return words
 
 
+def _gated(word: DialWord, tau: float) -> bool:
+    return word.flagged and word.margin > tau
+
+
 def _catches(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
     """Per label source, the mistakes and the gated flags that reach them."""
     by_source: dict[str, list[DialWord]] = defaultdict(list)
     for word in group:
         if word.label == MISTAKE:
             by_source[word.label_source].append(word)
-
-    def reach(word: DialWord) -> bool:
-        return word.flagged and word.margin > tau
-
     return {
         source: {
             "mistakes": len(words),
-            "caught": sum(1 for word in words if reach(word)),
+            "caught": sum(1 for word in words if _gated(word, tau)),
             "mistake_weight": math.fsum(word.weight for word in words),
-            "caught_weight": math.fsum(word.weight for word in words if reach(word)),
+            "caught_weight": math.fsum(word.weight for word in words if _gated(word, tau)),
+        }
+        for source, words in sorted(by_source.items())
+    }
+
+
+def _false_flags(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
+    """Per label source, the verdict-correct words a gated flag still shows."""
+    by_source: dict[str, list[DialWord]] = defaultdict(list)
+    for word in group:
+        if word.label == CORRECT:
+            by_source[word.label_source].append(word)
+    return {
+        source: {
+            "correct": len(words),
+            "flagged": sum(1 for word in words if _gated(word, tau)),
+            "rate": sum(1 for word in words if _gated(word, tau)) / len(words),
         }
         for source, words in sorted(by_source.items())
     }
@@ -192,7 +213,7 @@ def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
     for (model, scoring, fold), group in sorted(groups.items()):
         pages = len({word.page for word in group})
         for tau in taus:
-            flags = sum(1 for word in group if word.flagged and word.margin > tau)
+            flags = sum(1 for word in group if _gated(word, tau))
             rows.append({
                 "model": model,
                 "scoring": scoring,
@@ -202,6 +223,7 @@ def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
                 "pages": pages,
                 "flags_per_page": flags / pages if pages else 0.0,
                 "catches": _catches(group, tau),
+                "false_flags": _false_flags(group, tau),
             })
     rows.sort(key=lambda row: (row["model"], row["scoring"], row["fold"], row["tau"]))
     return rows
@@ -210,18 +232,31 @@ def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
 def sweep_report(
     words: Iterable[DialWord], taus: Sequence[float], *, model: str, commit: str
 ) -> dict:
-    """The report of one model at one Muraja commit, guarded by :func:`training.lineage.require_clean`."""
+    """The report of one model at one Muraja commit, guarded by :func:`training.lineage.require_clean`.
+
+    ``-inf`` is the harness baseline and is written as JSON ``null`` (no floor); a NaN or
+    ``+inf`` τ is refused, because no gate means either.
+    """
     require_baseline_model(model)
+    taus = list(taus)
+    if any(math.isnan(tau) or tau == math.inf for tau in taus):
+        raise ValueError(
+            f"τ must be a number or -inf (the harness baseline), got {taus}"
+        )
     if commit == mp.MURAJA_COMMIT:
         raise ValueError(
             f"the sweep grades new work at {mp.CURRENT_COMMIT}, not the frozen pin "
             f"{mp.MURAJA_COMMIT[:7]}"
         )
+    rows = sweep_rows(words, taus)
+    for row in rows:
+        if row["tau"] == -math.inf:
+            row["tau"] = None
     report = {
         "muraja_commit": commit,
         "model": model,
-        "taus": list(taus),
-        "rows": sweep_rows(words, taus),
+        "taus": [None if tau == -math.inf else tau for tau in taus],
+        "rows": rows,
     }
     lineage.require_clean(report)
     return report
@@ -248,6 +283,20 @@ def _catches_cell(catches: Mapping[str, Mapping]) -> str:
     )
 
 
+def _false_cell(false_flags: Mapping[str, Mapping]) -> str:
+    if not false_flags:
+        return "—"
+    return "; ".join(
+        f"{source} {entry['flagged']}/{entry['correct']}"
+        for source, entry in false_flags.items()
+    )
+
+
+def _tau_cell(tau: float | None) -> str:
+    """None is the harness baseline (JSON null): no floor, so the table is the harness's own."""
+    return "−∞" if tau is None else f"{tau:g}"
+
+
 def render_markdown(report: Mapping) -> str:
     """The τ tables as the readout page, strict first, with the madd-length note."""
     model, commit = report["model"], report["muraja_commit"]
@@ -255,8 +304,9 @@ def render_markdown(report: Mapping) -> str:
         f"# Confidence dial τ sweep — {model}",
         "",
         f"Graded through the Muraja harness at `{commit}`. A flag is a harness flag the dial "
-        "keeps (`m > τ`), so the dial only removes flags; at τ = −∞ it is exactly the harness.",
-        "Catches are reported per label source, never pooled.",
+        "keeps (`m > τ`), so the dial only removes flags; τ = −∞ (the first row) is exactly "
+        "the harness.",
+        "Catches and false flags are reported per label source, never pooled.",
         "",
         "FYI for the owner: v1.0.28 already grades madd length the same way, so the madd "
         "collapse group's expected change is about zero; it is measured, not assumed.",
@@ -269,14 +319,16 @@ def render_markdown(report: Mapping) -> str:
     for index, scoring in enumerate(scorings):
         heading = "headline" if scoring == HEADLINE_SCORING else "secondary"
         lines += [f"## {scoring} ({heading})", ""]
-        lines += ["| τ | fold | flags | pages | flags/page | catches |", "|---|---|---|---|---|---|"]
+        lines += ["| τ | fold | flags | pages | flags/page | catches | false flags |",
+                  "|---|---|---|---|---|---|---|"]
         rows = [row for row in report["rows"] if row["scoring"] == scoring]
         rows.sort(key=lambda row: (FOLD_LABELS.index(row["fold"])
                                    if row["fold"] in FOLD_LABELS else len(FOLD_LABELS),
-                                   row["tau"]))
+                                   -math.inf if row["tau"] is None else row["tau"]))
         lines += [
-            f"| {row['tau']:g} | {row['fold']} | {row['flags']} | {row['pages']} "
-            f"| {row['flags_per_page']:.3f} | {_catches_cell(row['catches'])} |"
+            f"| {_tau_cell(row['tau'])} | {row['fold']} | {row['flags']} | {row['pages']} "
+            f"| {row['flags_per_page']:.3f} | {_catches_cell(row['catches'])} "
+            f"| {_false_cell(row['false_flags'])} |"
             for row in rows
         ]
         if index < len(scorings) - 1:
@@ -289,16 +341,28 @@ def _margins(raw: Mapping) -> dict[int, float]:
 
 
 def manifest_items(manifest: Mapping) -> list[DialItem]:
-    """The dial items a slice manifest describes (the format ``confidence_dial_run`` documents)."""
-    return [
-        DialItem(
+    """The dial items a slice manifest describes (the format ``confidence_dial_run`` documents).
+
+    Raises ``ValueError`` for a label on a word with no margin: such a label would never be
+    counted, and a manifest typo would then read as a clean result.
+    """
+    items = []
+    for entry in manifest["items"]:
+        margins = _margins(entry["margins"])
+        labels = tuple(WordLabel(**label) for label in entry.get("labels", ()))
+        unmeasured = sorted({label.word for label in labels} - set(margins))
+        if unmeasured:
+            raise ValueError(
+                f"{entry.get('key')!r} labels words {unmeasured} that have no margin; "
+                "every labelled word needs an entry in margins"
+            )
+        items.append(DialItem(
             key=str(entry["key"]),
             surah=int(entry["surah"]),
             ayah=int(entry["ayah"]),
             start_word=int(entry["start_word"]),
             checks=tuple(entry["checks"]),
-            margins=_margins(entry["margins"]),
-            labels=tuple(WordLabel(**label) for label in entry.get("labels", ())),
-        )
-        for entry in manifest["items"]
-    ]
+            margins=margins,
+            labels=labels,
+        ))
+    return items

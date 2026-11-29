@@ -9,9 +9,10 @@ The first term is the best **free** path through the word's frames -- every fram
 probable class, whatever sequence that spells. The second is the CTC likelihood of the word's
 **reference** labels over the same frames, summed over every alignment (:func:`ctc_log_likelihood`).
 A word the model agrees with has both terms equal and ``m = 0``; a word it contradicts pays for
-the frames the reference cannot use and ``m`` grows. Only words above a threshold ``tau`` are
-flagged, so a flag says the model heard a different word there, not merely a different class on
-one frame.
+the frames the reference cannot use and ``m`` grows. ``m`` can also be negative: the reference
+term sums over every alignment, so it can exceed the single best free path. Only words above a
+threshold ``tau`` are flagged, so a flag says the model heard a different word there, not merely
+a different class on one frame.
 
 Both terms are computed on the **grading fold** of the posteriors
 (:func:`tadabur.phoneme_vocab.fold_to_grading`): the student's sukun counts as the blank, and the
@@ -35,8 +36,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from tadabur.normalization import TAJWEED_EQUIVALENTS
 from tadabur.phoneme_vocab import (
+    GRADING_EQUIVALENTS,
     PHONEME_CHAR_TO_ID,
     SUKUN_CHAR,
     fold_to_grading,
@@ -50,7 +51,7 @@ def reference_ids(reference: str) -> list[int]:
     for char in reference:
         if char == SUKUN_CHAR:
             continue
-        folded = TAJWEED_EQUIVALENTS.get(char, char)
+        folded = GRADING_EQUIVALENTS.get(char, char)
         if folded not in PHONEME_CHAR_TO_ID:
             raise ValueError(f"{char!r} is not a phoneme class")
         ids.append(PHONEME_CHAR_TO_ID[folded])

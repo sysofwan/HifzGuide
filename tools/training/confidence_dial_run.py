@@ -7,6 +7,12 @@ plus the words whose verdict is known. It grades them through the harness at
 (:mod:`training.confidence_dial_sweep`) and the readout page. The fresh-look carve (#337) that
 produces the real manifest does not exist yet, so no readout is committed here.
 
+The manifest is checked by :func:`training.lineage.require_clean` before the harness opens: item
+keys and label sources are text this run reads from disk, so excluded lineage is refused there
+rather than only in the report. A word's margin can be negative, so the first default τ is
+``-inf`` (written as JSON ``null``: the harness's own baseline); any other τ may be a finite
+number or ``-inf``, never NaN or ``+inf``.
+
 Manifest (JSON)::
 
     {
@@ -32,8 +38,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
+from training import lineage
 from training import muraja_policy as mp
 from training.confidence_dial_sweep import (
     dial_words,
@@ -44,16 +52,18 @@ from training.confidence_dial_sweep import (
     write_report,
 )
 
-#: The τ grid the readout reports, in nats. Finite on purpose: a report is plain JSON.
-DEFAULT_TAUS = (0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0)
+#: The τ grid the readout reports, in nats. ``-inf`` is the harness's own baseline (written as
+#: JSON null); the rest are finite gates.
+DEFAULT_TAUS = (-math.inf, 0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0)
 
 
 def run(manifest: Path, *, model: str, out: Path, taus: tuple[float, ...] = DEFAULT_TAUS) -> dict:
     """Grade ``manifest``'s items at ``model``, and write the report and the readout page."""
     require_baseline_model(model)
+    raw = json.loads(Path(manifest).read_text(encoding="utf-8"))
+    lineage.require_clean(raw)
     harness = mp.require_harness(mp.CURRENT_COMMIT)
-    items = manifest_items(json.loads(Path(manifest).read_text(encoding="utf-8")))
-    report = sweep_report(dial_words(items, harness, model=model), taus,
+    report = sweep_report(dial_words(manifest_items(raw), harness, model=model), taus,
                           model=model, commit=mp.CURRENT_COMMIT)
     write_report(report, out)
     Path(out).with_suffix(".md").write_text(render_markdown(report), encoding="utf-8")
@@ -66,7 +76,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--model", required=True, choices=("base", "h448"))
     parser.add_argument("--out", type=Path, required=True, help="the report path (JSON)")
     parser.add_argument("--taus", default=",".join(str(tau) for tau in DEFAULT_TAUS),
-                        help="comma-separated τ values")
+                        help="comma-separated τ values; -inf is the harness baseline and needs "
+                             "the equals form, e.g. --taus=-inf,0,2")
     args = parser.parse_args(argv)
     run(args.manifest, model=args.model, out=args.out,
         taus=tuple(float(tau) for tau in args.taus.split(",")))

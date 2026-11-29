@@ -1,0 +1,444 @@
+"""The owner truth panel (#339): the blind draw from a #337 fresh look slice.
+
+The panel asks the owner what was recited at drawn sites and words of ``fresh.look``, so the
+clean-tlog readout gains a human reference the base teacher can be scored against. The draw has
+three strata:
+
+* ``teacher_flagged`` and ``teacher_passed`` partition the frame by a flag rule the caller
+  supplies (:func:`draw_panel` has none: #338's dial threshold decides it);
+* ``random`` is drawn from the whole frame, at most one item per leakage group, so it is a
+  probability sample of every item.
+
+A stratum's sampling weight is its Horvitz-Thompson weight, ``population / drawn``: the random
+stratum's population is its groups (a drawn item stands for its whole group), the other two
+strata's is their items. An item drawn in more than one stratum is heard once and lists every
+membership.
+
+Items and questions
+-------------------
+One item per mid-word sukun site (:func:`tadabur.sukun_reference.sukun_sites`, the
+:data:`~tadabur.sukun_reference.MID_WORD` case), per mid-word haraka
+(:func:`tadabur.listening_session.word_limits` decides whether a letter of the word follows), and
+per word holding no such site. A site asks which mark was heard
+(:data:`tadabur.listening_session.TASHKEEL_MODE`); a word asks whether it was recited correctly
+(:data:`tadabur.word_sample.WORD_MODE`).
+
+The gate, and why a real run refuses today
+------------------------------------------
+``run_draw`` writes nothing unless the look slice's ``meta.json`` records the SHA-256 of the
+**committed, owner-approved** amendment (:func:`tadabur.tlog_fresh.require_approved_amendment`) —
+``docs/tlog-fresh-slices-amendment.md``, which lands with the real carve. A synthetic or test-salt
+slice passes only behind ``allow_synthetic=True``, and the manifest then says ``"synthetic": true``.
+A run reads only ``fresh_dir/look.jsonl``, ``meta.json`` and ``provenance.json``; the sealed
+``fresh.confirm.*`` manifests are never opened.
+
+The draw takes the teacher's decode per row and the reference provider as arguments, so this
+module never loads a model and never phonetizes: the caller owns both (the CLI reads the look
+identification tree, :func:`tadabur.tlog_pool.read_ident_tree`).
+
+Usage (from ``tools/``; the last line, on a real slice, writes the committed panel)::
+
+  python -m tadabur.truth_panel draw --fresh-dir /scratch/fresh --out-dir /scratch/panel \\
+      --seed S --random 40 --teacher-flagged 40 --teacher-passed 40 \\
+      --ident-dir tadabur/tlog/ident
+
+  python -m tadabur.tashkeel_audit_ui --panel tadabur/truth_panel/worklist.jsonl \\
+      --clip-cache /root/scratch/tlog/fresh-clips --host 0.0.0.0
+
+``tadabur/truth_panel/README.md`` carries the cuda-dev sitting.
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import hashlib
+import json
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+
+from training import lineage
+from training.tashkeel_eval import SHORT_VOWELS
+
+from . import tlog_fresh, tlog_ident, tlog_pool
+from .listening_session import TASHKEEL_MODE, word_limits
+from .sukun_reference import MID_WORD, sukun_sites
+from .tlog_index import read_jsonl, sha256_file, write_json, write_jsonl
+from .truth_panel_worklist import SITE, WORD, blind_row
+from .truth_sites import CONSONANTS, HARAKA_CHARS, SUKUN
+from .word_sample import WORD_MODE
+
+ROOT = Path(__file__).resolve().parents[2]
+#: The committed panel: its draw, blind worklist, verdicts and review list.
+PANEL_DIR = Path(__file__).parent / "truth_panel"
+#: The #337 amendment the look slice must be bound to; it lands with the real carve.
+AMENDMENT_PATH = ROOT / "docs" / "tlog-fresh-slices-amendment.md"
+#: The three strata, in manifest order.
+STRATA = ("random", "teacher_flagged", "teacher_passed")
+
+_HARAKA_NAMES = {char: name for name, char in HARAKA_CHARS.items()}
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+# --- the items ----------------------------------------------------------------------------------
+
+
+def _item_id(row: Mapping, kind: str, index: int) -> str:
+    """An item's stable id: a pure function of the row and the place questioned."""
+    split, shard, number = tlog_pool.row_key(row)
+    return hashlib.sha256(
+        f"truth-panel:{split}:{shard}:{number}:{kind}:{index}".encode("utf-8")
+    ).hexdigest()[:16]
+
+
+def _sites(reference: str, offsets: list[int], tanween: list[bool]) -> list[tuple[int, str]]:
+    """The clip's mid-word sites as ``(carrier index, prescribed mark)``, in reference order."""
+    sites = [(site.index, SUKUN) for site in sukun_sites(reference, offsets)
+             if site.case == MID_WORD]
+    limits = word_limits(reference, offsets, tanween)
+    for i, char in enumerate(reference):
+        if char not in SHORT_VOWELS or not i or reference[i - 1] not in CONSONANTS:
+            continue
+        # A haraka on a word's last letter is the word's end, not a mid-word site.
+        if any(reference[j] in CONSONANTS for j in range(i + 1, limits[i])):
+            sites.append((i - 1, _HARAKA_NAMES[char]))
+    return sorted(sites)
+
+
+def _word_of(offsets: Sequence[int], index: int) -> int:
+    """The word holding reference ``index``."""
+    return bisect.bisect_right(offsets, index) - 1
+
+
+def _frame_item(row: Mapping, reference: str, offsets: Sequence[int], teacher: str, *,
+                kind: str, index: int, prescribed: str | None = None) -> dict:
+    item = {
+        "item_id": _item_id(row, kind, index),
+        "kind": kind,
+        "question": TASHKEEL_MODE if kind == SITE else WORD_MODE,
+        "split": row["split"],
+        "shard_file": row["shard_file"],
+        "row": row["row"],
+        "group_key": row["group_key"],
+        "assigned_label": row["assigned_label"],
+        "reference": reference,
+        "teacher": teacher,
+        "audio_sha256": row["audio_sha256"],
+        "word_offsets": tuple(offsets),
+    }
+    if kind == SITE:
+        item["reference_index"] = index
+        item["prescribed"] = prescribed
+    else:
+        item["word_index"] = index
+    return item
+
+
+def build_frame(look_rows: Iterable[Mapping], decodes: Mapping[tuple, str], *,
+                reference_of: Callable[[Mapping], tuple]) -> list[dict]:
+    """Every item of every look row, in row-key then reference order.
+
+    ``decodes`` maps a row key to the teacher's whole-clip decode; ``reference_of(row)`` returns
+    ``(reference, word_offsets, tanween)`` for the row's clip, the caller owning the phonetizer.
+    A row with no decode is refused rather than drawn without its teacher output."""
+    frame: list[dict] = []
+    for row in sorted(look_rows, key=tlog_pool.row_key):
+        key = tlog_pool.row_key(row)
+        if key not in decodes:
+            raise ValueError(f"{key} has no teacher decode; the draw cannot flag it")
+        reference, offsets, tanween = reference_of(row)
+        offsets = list(offsets)
+        teacher = decodes[key]
+        sites = _sites(reference, offsets, list(tanween))
+        sites_words = {_word_of(offsets, index) for index, _ in sites}
+        placed = [
+            (index, 0, _frame_item(row, reference, offsets, teacher, kind=SITE, index=index,
+                                   prescribed=prescribed))
+            for index, prescribed in sites
+        ]
+        placed += [
+            (offsets[word_index], 1, _frame_item(
+                row, reference, offsets, teacher, kind=WORD, index=word_index))
+            for word_index in range(len(offsets) - 1) if word_index not in sites_words
+        ]
+        frame += [item for _, _, item in sorted(placed, key=lambda entry: entry[:2])]
+    return frame
+
+
+# --- the draw -----------------------------------------------------------------------------------
+
+
+def _checked_sizes(sizes: Mapping[str, int]) -> dict[str, int]:
+    """The three stratum sizes, each a non-negative int."""
+    if not isinstance(sizes, Mapping) or set(sizes) != set(STRATA):
+        raise ValueError(f"sizes are exactly {STRATA}, not {sizes!r}")
+    checked = {}
+    for name in STRATA:
+        value = sizes[name]
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{name}'s size is a non-negative int, not {value!r}")
+        checked[name] = value
+    return checked
+
+
+def _ranked(units: Sequence[str], seed: str, *parts: object) -> list[str]:
+    """``units`` (ids or group keys) in salted draw order, ties broken by the id itself."""
+    return sorted(units, key=lambda unit: (tlog_pool.rank(seed, *parts, unit), unit))
+
+
+def _random_picks(groups: Mapping[str, list[dict]], seed: str, size: int) -> list[str]:
+    """One item from each sampled group: the group's first in the group's own salted order.
+
+    The group's population is the sampling unit, so at most one item per group is heard; the
+    item's id is the tie-break so the pick never depends on the frame's order."""
+    picks = []
+    for group in _ranked(list(groups), seed, "random")[:size]:
+        pick = min(groups[group], key=lambda item: (
+            tlog_pool.rank(seed, "random", group, item["item_id"]), item["item_id"]))
+        picks.append(pick["item_id"])
+    return picks
+
+
+def _place_of(item: dict) -> dict:
+    """The item's place in its clip: the site's carrier and prescribed mark, or the word index."""
+    if item["kind"] == SITE:
+        return {"reference_index": item["reference_index"], "prescribed": item["prescribed"]}
+    return {"word_index": item["word_index"]}
+
+
+def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
+               is_flagged: Callable[[dict], bool]) -> dict:
+    """The draw manifest: the strata with their populations and weights, and the drawn items.
+
+    ``sizes`` and ``is_flagged`` are the caller's: the dial's threshold (#338) decides the flag
+    rule, so this module has no default one. An item drawn by more than one stratum is listed
+    once, with every membership, and each stratum keeps its own weight."""
+    sizes = _checked_sizes(sizes)
+    items = sorted(frame, key=lambda item: item["item_id"])
+    if len({item["item_id"] for item in items}) != len(items):
+        raise ValueError("two frame items share an id")
+    flagged = {item["item_id"]: bool(is_flagged(item)) for item in items}
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        groups.setdefault(item["group_key"], []).append(item)
+    by_id = {item["item_id"]: item for item in items}
+    members = {
+        "teacher_flagged": [item_id for item_id in by_id if flagged[item_id]],
+        "teacher_passed": [item_id for item_id in by_id if not flagged[item_id]],
+    }
+
+    chosen = {
+        "random": _random_picks(groups, seed, sizes["random"]),
+        "teacher_flagged": _ranked(members["teacher_flagged"], seed, "teacher_flagged")
+                           [:sizes["teacher_flagged"]],
+        "teacher_passed": _ranked(members["teacher_passed"], seed, "teacher_passed")
+                          [:sizes["teacher_passed"]],
+    }
+    populations = {"random": len(groups), "teacher_flagged": len(members["teacher_flagged"]),
+                   "teacher_passed": len(members["teacher_passed"])}
+    strata = {}
+    for name in STRATA:
+        drawn = len(chosen[name])
+        strata[name] = {"population": populations[name], "drawn": drawn,
+                        "weight": populations[name] / drawn if drawn else None}
+
+    memberships: dict[str, list[str]] = {}
+    for name in STRATA:
+        for item_id in chosen[name]:
+            memberships.setdefault(item_id, []).append(name)
+    return {
+        "seed": seed,
+        "sizes": sizes,
+        "strata": strata,
+        "items": [{
+            "item_id": item_id,
+            "strata": [name for name in STRATA if name in memberships[item_id]],
+            "kind": by_id[item_id]["kind"],
+            "question": by_id[item_id]["question"],
+            "split": by_id[item_id]["split"],
+            "shard_file": by_id[item_id]["shard_file"],
+            "row": by_id[item_id]["row"],
+            "group_key": by_id[item_id]["group_key"],
+            "group_items": len(groups[by_id[item_id]["group_key"]]),
+            **_place_of(by_id[item_id]),
+        } for item_id in sorted(memberships)],
+    }
+
+
+# --- the gate -----------------------------------------------------------------------------------
+
+
+def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
+                     allow_synthetic: bool) -> str:
+    """The amendment SHA-256 the slice records, once a real run's gate has passed.
+
+    A real run needs the committed, approved amendment and a slice bound to it; the sealed
+    confirm manifests are not read. ``allow_synthetic`` skips the gate for a test-salt slice."""
+    meta_path = Path(fresh_dir) / "meta.json"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise ValueError(f"{meta_path} is not a fresh look slice's meta.json") from error
+    recorded = meta.get("amendment_sha256") if isinstance(meta, dict) else None
+    if not isinstance(recorded, str) or not _SHA256.fullmatch(recorded):
+        raise ValueError(f"{meta_path} records no amendment_sha256")
+    if allow_synthetic:
+        return recorded
+    approved = tlog_fresh.require_approved_amendment(amendment, repo=repo)
+    if recorded != approved:
+        raise ValueError(
+            f"{meta_path} is bound to amendment {recorded}, not the approved {approved}: a "
+            "synthetic or test-salt slice draws only behind allow_synthetic")
+    provenance = Path(fresh_dir) / lineage.FILENAME
+    if provenance.is_file():
+        hits = lineage.forbidden_hits(json.loads(provenance.read_text(encoding="utf-8")))
+        if hits:
+            raise ValueError(f"{provenance} names excluded lineage: {'; '.join(hits)}")
+    return recorded
+
+
+# --- the run ------------------------------------------------------------------------------------
+
+
+def _draw_slice(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
+                reference_of: Callable[[Mapping], tuple], seed: str, sizes: Mapping[str, int],
+                is_flagged: Callable[[dict], bool], amendment_sha256: str, synthetic: bool,
+                repo: Path) -> dict:
+    """Draw and write the manifest, the blind worklist and the run's provenance."""
+    look_path = Path(fresh_dir) / "look.jsonl"
+    look_rows = read_jsonl(look_path)
+    frame = build_frame(look_rows, decodes, reference_of=reference_of)
+    manifest = {
+        **draw_panel(frame, seed=seed, sizes=sizes, is_flagged=is_flagged),
+        "synthetic": synthetic,
+        "look_manifest_sha256": sha256_file(look_path),
+        "amendment_sha256": amendment_sha256,
+    }
+    out_dir = Path(out_dir)
+    lineage.write_provenance(
+        out_dir, kind="label", source="tlog",
+        parents=[lineage.base_parent(tlog_ident.BASE_REVISION)],
+        data_slices=[{"role": "fresh.look", "rows": len(look_rows)}],
+        label_files=[look_path], repo=repo)
+    write_json(manifest, out_dir / "draw.json")
+    by_id = {item["item_id"]: item for item in frame}
+    write_jsonl([blind_row(by_id[item["item_id"]]) for item in manifest["items"]],
+                out_dir / "worklist.jsonl", sort_keys=True)
+    print(f"truth panel: {len(manifest['items'])} items "
+          f"{json.dumps({name: manifest['strata'][name]['drawn'] for name in STRATA})}",
+          flush=True)
+    return manifest
+
+
+def run_draw(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
+             reference_of: Callable[[Mapping], tuple], seed: str, sizes: Mapping[str, int],
+             is_flagged: Callable[[dict], bool], allow_synthetic: bool = False,
+             amendment: Path = AMENDMENT_PATH, repo: Path = ROOT) -> dict:
+    """Draw the panel from ``fresh_dir``'s look slice and write it under ``out_dir``.
+
+    The gate runs first: a slice not bound to the approved amendment refuses before any look
+    row is read and writes nothing. ``allow_synthetic`` marks a test-salt slice's manifest
+    ``"synthetic": true``. Returns the manifest written to ``draw.json``."""
+    amendment_sha256 = _slice_amendment(fresh_dir, amendment, repo, allow_synthetic)
+    return _draw_slice(out_dir, fresh_dir=fresh_dir, decodes=decodes, reference_of=reference_of,
+                       seed=seed, sizes=sizes, is_flagged=is_flagged,
+                       amendment_sha256=amendment_sha256, synthetic=allow_synthetic, repo=repo)
+
+
+# --- the CLI ------------------------------------------------------------------------------------
+
+
+def _flagged_by_disagreement(item: dict) -> bool:
+    """Phase 1's flag rule: the teacher's whole-clip decode differs from the reference.
+
+    #338's dial threshold replaces it; the draw takes the rule as a parameter, and this is only
+    what the CLI chooses until the dial lands."""
+    return item["teacher"] != item["reference"]
+
+
+def _look_inputs(ident_dir: Path) -> tuple[dict[tuple, str], Callable[[Mapping], tuple]]:
+    """The look identification tree as the teacher decodes and the clip reference provider."""
+    from .listening_session import uthmani_tanween  # lazy: quran-transcript
+    from .waqf_segments import hafs_segment_reference, uthmani_words
+
+    ident_rows = tlog_pool.read_ident_tree("look", ident_dir=Path(ident_dir))
+    by_key: dict[tuple, dict] = {}
+    for row in ident_rows:
+        key = tlog_pool.row_key(row)
+        if key in by_key:
+            raise ValueError(f"{key} appears twice in the look identification tree")
+        by_key[key] = row
+    decodes = {key: row["spans"] for key, row in by_key.items() if row.get("spans") is not None}
+    realized = hafs_segment_reference()
+    tanween_of = uthmani_tanween()
+
+    def reference_of(row: Mapping) -> tuple:
+        key = tlog_pool.row_key(row)
+        ident = by_key.get(key)
+        if ident is None:
+            raise ValueError(f"{key} is not in the look identification tree")
+        label, word_from, word_to = ident["assigned_label"], ident["word_from"], ident["word_to"]
+        if label is None or word_from is None or ident["straddles"]:
+            raise ValueError(f"{key} has no single-ayah reference: label {label!r}, words "
+                             f"{word_from}..{word_to}, straddles {ident['straddles']}")
+        window = uthmani_words(label)[word_from:word_to + 1]
+        if not window:
+            raise ValueError(f"{key}'s word window {word_from}..{word_to} is empty")
+        reference, offsets = realized(window)
+        return reference, offsets, tanween_of(label)[word_from:word_to + 1]
+
+    return decodes, reference_of
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="truth_panel", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    draw = commands.add_parser("draw", help="draw the blind panel from a #337 look slice")
+    draw.add_argument("--fresh-dir", type=Path, required=True,
+                      help="the tlog/fresh directory holding look.jsonl and meta.json")
+    draw.add_argument("--out-dir", type=Path, required=True,
+                      help="where draw.json, worklist.jsonl and provenance.json are written")
+    draw.add_argument("--ident-dir", type=Path, default=tlog_pool.IDENT_DIR,
+                      help="the identification tree of the look slice (default: "
+                           f"{tlog_pool.IDENT_DIR})")
+    draw.add_argument("--seed", default=None, help="the draw's salt; a re-draw needs it")
+    draw.add_argument("--random", dest="random_size", type=int, default=None,
+                      help="the random stratum's size")
+    draw.add_argument("--teacher-flagged", dest="teacher_flagged_size", type=int, default=None,
+                      help="the teacher-flagged stratum's size")
+    draw.add_argument("--teacher-passed", dest="teacher_passed_size", type=int, default=None,
+                      help="the teacher-passed stratum's size")
+    draw.add_argument("--allow-synthetic", action="store_true",
+                      help="draw a synthetic or test-salt slice (manifest synthetic: true)")
+    draw.add_argument("--amendment", type=Path, default=AMENDMENT_PATH,
+                      help=f"the approved fresh-slices amendment (default: {AMENDMENT_PATH})")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one command. ``draw`` gates the slice before it validates or reads anything else."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    amendment_sha256 = _slice_amendment(args.fresh_dir, args.amendment, ROOT,
+                                        args.allow_synthetic)
+    sizes = {"random": args.random_size, "teacher_flagged": args.teacher_flagged_size,
+             "teacher_passed": args.teacher_passed_size}
+    missing = [flag for flag, value in (("--seed", args.seed), ("--random", args.random_size),
+                                        ("--teacher-flagged", args.teacher_flagged_size),
+                                        ("--teacher-passed", args.teacher_passed_size))
+               if value is None]
+    if missing:
+        parser.error(f"draw needs {', '.join(missing)}")
+    decodes, reference_of = _look_inputs(args.ident_dir)
+    _draw_slice(args.out_dir, fresh_dir=args.fresh_dir, decodes=decodes,
+                reference_of=reference_of, seed=args.seed, sizes=sizes,
+                is_flagged=_flagged_by_disagreement, amendment_sha256=amendment_sha256,
+                synthetic=args.allow_synthetic, repo=ROOT)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

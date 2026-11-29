@@ -13,7 +13,7 @@ live in the audit's ``key.jsonl`` and never reach here.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,17 +103,22 @@ def read_catch_loss_worklist(
     return rows
 
 
-def verify_clips(rows: Sequence[CatchLossRow], cache: Path) -> None:
-    """Fail unless every row's clip is in ``cache`` under the SHA-256 the worklist records.
+def verify_clip_digests(digests: Iterable[str], cache: Path) -> None:
+    """Fail unless every digest's clip is in ``cache`` under that SHA-256.
 
     The clips are the box's look cache (:func:`tadabur.tlog_eval_decode.clip_path`), held as
     their source bytes; the check runs before the server starts, so a damaged or substituted
     clip never reaches the owner's ear.
     """
-    for digest in sorted({row.site.audio_sha256 for row in rows}):
+    for digest in sorted(set(digests)):
         path = cache / f"{digest}.audio"
         if not path.is_file():
             raise ValueError(f"the look clip cache has no {path.name} for the worklist's "
                              f"{digest}")
         if audio_sha256(path) != digest:
             raise ValueError(f"{path}: its sha256 does not match the worklist's audio_sha256")
+
+
+def verify_clips(rows: Sequence[CatchLossRow], cache: Path) -> None:
+    """Fail unless every row's clip passes :func:`verify_clip_digests`."""
+    verify_clip_digests((row.site.audio_sha256 for row in rows), cache)

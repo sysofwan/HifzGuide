@@ -169,12 +169,16 @@ from pathlib import Path
 
 import numpy as np
 
-from tadabur.phoneme_vocab import PHONEME_ID_TO_CHAR
+from tadabur.phoneme_vocab import (
+    NUM_PHONEME_CLASSES,
+    NUM_STUDENT_CLASSES,
+    STUDENT_ID_TO_CHAR,
+    student_frame_ids,
+)
 from tadabur.phoneme_vocab import PHONEME_PAD_ID as BLANK_ID
 from training.distill_data import SAMPLE_RATE, WINDOW_SAMPLES
 from training.distill_student import (
     DEPLOYED_LOGIT_FRAMES,
-    NUM_PHONEME_CLASSES,
     PHONEME_LEVEL,
     PRESETS,
     TEACHER_MODEL_ID,
@@ -406,16 +410,20 @@ def window_audio(samples: np.ndarray) -> list[np.ndarray]:
 def tokens_to_phonemes(token_ids: Iterable[int]) -> str:
     """Map already-collapsed CTC token ids to their phoneme characters.
 
-    ``PHONEME_ID_TO_CHAR`` is a **tuple indexed by class id**, not a mapping. Testing
-    ``id in PHONEME_ID_TO_CHAR`` therefore asks whether the *integer* is one of the
+    The vocabulary is the **student's** (``STUDENT_ID_TO_CHAR``): ids 0-42 are the teacher's
+    phonemes and id 43 is sukun, which only the clean-tlog student emits. A 43-class model
+    never produces 43, so its decode is unchanged.
+
+    ``STUDENT_ID_TO_CHAR`` is a **tuple indexed by class id**, not a mapping. Testing
+    ``id in STUDENT_ID_TO_CHAR`` therefore asks whether the *integer* is one of the
     characters, which is never true -- it silently yields an empty string, every gate
     scores 0.0, and the result reads as "the model produces nothing" rather than "the
     lookup is wrong". Guard the range explicitly instead.
     """
     return "".join(
-        PHONEME_ID_TO_CHAR[t]
+        STUDENT_ID_TO_CHAR[t]
         for t in token_ids
-        if t != BLANK_ID and 0 <= t < len(PHONEME_ID_TO_CHAR)
+        if t != BLANK_ID and 0 <= t < len(STUDENT_ID_TO_CHAR)
     )
 
 
@@ -782,6 +790,10 @@ def load_student_from_checkpoint(checkpoint_path: Path, device, use_ema: bool = 
     Returns the run's persisted config alongside the model: the eval tools need it to
     refuse a split the checkpoint was not trained under.
 
+    The head's width is read from the checkpoint's own state dict, not from its config: a
+    44-class arm's checkpoint decodes with #336's two-step decode, and 43-class checkpoints
+    are what every earlier tool wrote. Any other width is refused.
+
     ``use_ema`` selects the averaged weights a run with ``--ema-decay`` stored beside the
     live ones (:func:`averaged_state`). It raises rather than falling back when they are
     absent: silently scoring the live weights under an ``--ema`` flag would report the
@@ -789,9 +801,17 @@ def load_student_from_checkpoint(checkpoint_path: Path, device, use_ema: bool = 
     """
     import torch
 
+    from training.sukun_head import HEAD_WEIGHT
+
     state = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     config = state["config"]
-    student = build_student(PRESETS[config["preset"]])
+    classes = state["student"][HEAD_WEIGHT].shape[0]
+    if classes not in (NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES):
+        raise ValueError(
+            f"{checkpoint_path} has a {classes}-class phoneme head; the student vocabulary "
+            f"is {NUM_PHONEME_CLASSES} (the teacher's) or {NUM_STUDENT_CLASSES} (+ sukun)"
+        )
+    student = build_student(PRESETS[config["preset"]], num_classes=classes)
     student.load_state_dict(state["student"])
     if use_ema:
         student.load_state_dict(averaged_state(state))
@@ -833,9 +853,15 @@ class Decoder:
     ``model_ref`` names the weights in the decoder's :meth:`fingerprint`. ``batch_size`` is
     fixed per decoder because, under bf16, it moves ~0.2% of characters: two decodes are
     comparable only at the same batch size.
+
+    ``tau_s`` is the sukun gate's threshold, for a model whose phoneme head is 44-class: the
+    frame is sukun where the fold calls it blank and the gate clears ``tau_s`` (#336's
+    two-step decode). It is required for such a model -- each arm's sukun rate is an explicit
+    choice -- and ignored by a 43-class one, whose decode is unchanged.
     """
 
-    def __init__(self, model_ref, model, extractor, device, batch_size: int = 16) -> None:
+    def __init__(self, model_ref, model, extractor, device, batch_size: int = 16,
+                 tau_s: float | None = None) -> None:
         import torch
 
         if batch_size < 1:
@@ -845,6 +871,7 @@ class Decoder:
         self.extractor = extractor
         self.device = torch.device(device)
         self.batch_size = batch_size
+        self.tau_s = tau_s
 
     @property
     def autocast(self) -> bool:
@@ -879,6 +906,7 @@ class Decoder:
         batch_size: int = 16,
         use_ema: bool = False,
         revision: str | None = None,
+        tau_s: float | None = None,
     ) -> "Decoder":
         """Load a hub id, a saved model directory, or a distillation checkpoint file.
 
@@ -888,6 +916,10 @@ class Decoder:
         its feature extractor for a hub id, the (teacher's) feature extractor for a checkpoint
         -- and is recorded in the fingerprint's ``model`` as ``<ref>@<revision>``. Without it
         the load is unchanged: the hub's default branch, and the bare reference.
+
+        ``tau_s`` is the sukun gate for a 44-class checkpoint (:class:`Decoder`). It is not
+        checked here -- the head's width is a property of the weights, and the decode raises
+        for a 44-class model without it -- so a 43-class load needs no argument.
         """
         import torch
         from transformers import SeamlessM4TFeatureExtractor
@@ -917,7 +949,7 @@ class Decoder:
             extractor_source, **_revision_kwargs(revision)
         )
         name = model_ref if revision is None else f"{model_ref}@{revision}"
-        return cls(name, model, extractor, device, batch_size)
+        return cls(name, model, extractor, device, batch_size, tau_s)
 
     def _phoneme_logits(self, features, attention_mask=None):
         """The phoneme head's float32 logits, ``(batch, timesteps, classes)``, on the device."""
@@ -931,9 +963,37 @@ class Decoder:
             )["logits"][PHONEME_LEVEL]
         return logits.float()
 
+    def _frame_ids(self, logits: torch.Tensor) -> np.ndarray:
+        """Per-timestep class ids in the student's space, from one batch's logits.
+
+        A 44-class head decodes with #336's two-step decode -- letters are the fold's argmax,
+        and a frame the fold calls blank is sukun where the gate clears ``tau_s`` -- so the
+        sukun rate is each decoder's explicit choice and a 44-class decode without one is
+        refused. A 43-class head is the plain argmax, unchanged.
+        """
+        classes = logits.shape[-1]
+        if classes == NUM_PHONEME_CLASSES:
+            return logits.argmax(dim=-1).cpu().numpy()
+        if classes == NUM_STUDENT_CLASSES:
+            if self.tau_s is None:
+                raise ValueError(
+                    "a 44-class student decodes with the two-step decode, which needs tau_s "
+                    "(the sukun gate the arm chose); pass tau_s to Decoder"
+                )
+            rows = logits.float().cpu().numpy()
+            return np.stack([student_frame_ids(row, tau_s=self.tau_s) for row in rows])
+        raise ValueError(
+            f"the model emits {classes} phoneme classes; expected {NUM_PHONEME_CLASSES} "
+            f"(the teacher's) or {NUM_STUDENT_CLASSES} (+ sukun)"
+        )
+
     def _class_ids(self, features, attention_mask=None) -> np.ndarray:
-        """Per-timestep argmax over the phoneme head, ``(batch, timesteps)``."""
-        return self._phoneme_logits(features, attention_mask).argmax(dim=-1).cpu().numpy()
+        """Per-timestep ids over the phoneme head, ``(batch, timesteps)``.
+
+        For a 44-class head these are :meth:`_frame_ids`'s two-step ids, not the raw argmax:
+        a customer of these rows always wants the decode's own frame labels.
+        """
+        return self._frame_ids(self._phoneme_logits(features, attention_mask))
 
     def window_rows(self, windows: list[np.ndarray]) -> list[np.ndarray]:
         """Each full 5 s window's argmax row on the deployed 125-timestep lattice.
@@ -1022,16 +1082,17 @@ class Decoder:
         return {block: app_checks(features.spans, rows, block) for block in blocks}
 
     def span_class_ids(self, spans: Iterable[np.ndarray]) -> list[np.ndarray]:
-        """Each 16 kHz span's per-timestep argmax from one whole variable-length pass.
+        """Each 16 kHz span's per-timestep ids from one whole variable-length pass.
 
         Spans are batched with padding under a real attention mask, and each row is cut to
         its own valid length (the model's own length mapping, the one the CTC loss uses), so
         padding never reaches a row. ``spans`` is consumed lazily, one batch at a time, so a
         caller can stream them from disk. This is the frame-level view a tool needs to place
         pauses on words (:func:`tadabur.waqf_detect.segment_clip`); :meth:`decode_spans`
-        collapses the same rows.
+        collapses the same rows. A 44-class model's rows are the two-step decode's
+        (:meth:`_frame_ids`), so sukun placement matches the strings decoded from them.
         """
-        return self._span_rows(spans, lambda logits: logits.argmax(dim=-1).cpu().numpy())
+        return self._span_rows(spans, self._frame_ids)
 
     def span_log_posteriors(self, spans: Iterable[np.ndarray]) -> list[np.ndarray]:
         """Each span's per-timestep log-posteriors, ``(timesteps, classes)`` float32.

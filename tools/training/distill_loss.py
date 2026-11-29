@@ -236,7 +236,27 @@ def folded_weighted_kl(
     return _weighted_frame_kl(student_log_probs, teacher_log_probs, weights, temperature)
 
 
-def _kl_to_teacher(
+def teacher_space_logits(student_logits: torch.Tensor) -> torch.Tensor:
+    """The student's logits in the teacher's space: 44-way folds, 43-way is itself.
+
+    Every diagnostic and every optional term reads the student through this, so a 44-class
+    head is measured on the posterior it shares with the teacher (sukun into blank) and a
+    43-class head is unchanged. The fold returns log-probabilities, which downstream ops
+    treat exactly as they treat logits -- taking a softmax or a log-softmax of them is
+    idempotent to within rounding, and a 43-way call passes the tensor through untouched so
+    its results stay byte-identical.
+    """
+    if student_logits.shape[-1] == NUM_STUDENT_CLASSES:
+        return fold_to_teacher_log_probs(student_logits)
+    if student_logits.shape[-1] == NUM_PHONEME_CLASSES:
+        return student_logits.float()
+    raise ValueError(
+        f"student logits must be {NUM_PHONEME_CLASSES} classes (teacher vocabulary) or "
+        f"{NUM_STUDENT_CLASSES} (that plus sukun), got {tuple(student_logits.shape)}"
+    )
+
+
+def kl_to_teacher(
     student_logits: torch.Tensor,
     teacher_logits: torch.Tensor,
     weights: torch.Tensor,
@@ -354,9 +374,7 @@ def _teacher_space_ids(logits: torch.Tensor) -> torch.Tensor:
     read as blank: fold before taking it, or a frame the student calls "blank or sukun"
     correctly still counts as a disagreement.
     """
-    if logits.shape[-1] == NUM_PHONEME_CLASSES:
-        return logits.argmax(dim=-1)
-    return fold_to_teacher_log_probs(logits).argmax(dim=-1)
+    return teacher_space_logits(logits).argmax(dim=-1)
 
 
 @torch.no_grad()
@@ -471,7 +489,7 @@ def ctc_anchor_loss(
     In this work that descent never completed, and pushing on it was the wrong response:
     the term was removed instead. See :class:`DistillLossConfig`.
     """
-    log_probs = F.log_softmax(student_logits.float(), dim=-1).transpose(0, 1)
+    log_probs = F.log_softmax(teacher_space_logits(student_logits), dim=-1).transpose(0, 1)
     targets, target_lengths = teacher_target_sequences(teacher_logits)
 
     batch, frames, _ = student_logits.shape
@@ -514,15 +532,16 @@ def hard_label_ce(
     Takes the same frame weighting as :func:`weighted_kl` so the non-blank and
     confirmed-region emphasis carries over unchanged.
     """
-    if student_logits.shape != teacher_logits.shape:
+    student = teacher_space_logits(student_logits)
+    if student.shape != teacher_logits.shape:
         raise ValueError(
-            f"shape mismatch: student {tuple(student_logits.shape)} vs "
+            f"shape mismatch: student {tuple(student.shape)} vs "
             f"teacher {tuple(teacher_logits.shape)}"
         )
 
     targets = teacher_logits.argmax(dim=-1)
     per_frame = F.cross_entropy(
-        student_logits.float().flatten(0, 1),
+        student.flatten(0, 1),
         targets.flatten(0, 1),
         reduction="none",
     ).view(targets.shape)
@@ -538,12 +557,17 @@ def sukun_frame_ce(
     labels: torch.Tensor,
     label_mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Cross-entropy over all 44 classes, on the labeller's labelled frames only.
+    """Cross-entropy over the student's classes, on the labeller's labelled frames only.
 
     :func:`folded_weighted_kl` deliberately cannot see the blank/sukun split, so this is
     the only term that can teach it. Both sides come from the labeller (#342): ``labels``
     is an integer ``[B, T]`` of student class ids with ``IGNORE_INDEX`` at unlabelled
     frames, and ``label_mask`` is a bool ``[B, T]``, True where the frame is labelled.
+
+    The head may be **44-way** (the labels + sukun arm, ids 0-43) or **43-way** (the labels
+    arm, which trains only the ``sub`` frames and has no sukun class); any other width is
+    refused. A label under a True bit that the head cannot emit -- class 43 on a 43-way
+    head -- raises rather than becoming a device-side index error.
 
     A word the labeller could not call is masked over its whole span of frames, which
     therefore contribute neither loss nor gradient -- the labels under a False bit are never
@@ -555,10 +579,11 @@ def sukun_frame_ce(
     :func:`training.tlog_labels.window_labels` cuts from a ``tlog-labels/1`` record; the
     persisted format is that module's shard set, not this pair.
     """
-    if student_logits.shape[-1] != NUM_STUDENT_CLASSES:
+    classes = student_logits.shape[-1]
+    if classes not in (NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES):
         raise ValueError(
-            f"student logits must be {NUM_STUDENT_CLASSES}-way, "
-            f"got {tuple(student_logits.shape)}"
+            f"student logits must be {NUM_PHONEME_CLASSES}-way (the labels arm's head) or "
+            f"{NUM_STUDENT_CLASSES}-way (that plus sukun), got {tuple(student_logits.shape)}"
         )
     expected = student_logits.shape[:2]
     if labels.shape != expected or label_mask.shape != expected:
@@ -576,9 +601,9 @@ def sukun_frame_ce(
         # Sum, not mean: an empty selection has no mean, and a zero that still reaches
         # backward() keeps an all-masked batch from breaking the step.
         return student_logits.float().sum() * 0.0
-    if bool((labelled < 0).any() | (labelled >= NUM_STUDENT_CLASSES).any()):
+    if bool((labelled < 0).any() | (labelled >= classes).any()):
         raise ValueError(
-            f"labels under the mask must be class ids in [0, {NUM_STUDENT_CLASSES}), "
+            f"labels under the mask must be class ids in [0, {classes}), "
             f"got {int(labelled.min())}..{int(labelled.max())} -- {IGNORE_INDEX} belongs "
             "only under a False mask bit"
         )
@@ -626,13 +651,17 @@ class BreakoutStats:
 def breakout_stats(
     student_logits: torch.Tensor, teacher_logits: torch.Tensor
 ) -> BreakoutStats:
-    """Continuous distance-from-breakout, over teacher-non-blank frames only."""
+    """Continuous distance-from-breakout, over teacher-non-blank frames only.
+
+    A 44-way student is measured on its folded posterior, so ``blank_prob`` counts sukun's
+    mass too and ``target_rank`` is a rank among the teacher's 43 classes.
+    """
     teacher_ids = teacher_logits.argmax(dim=-1)
     nonblank = teacher_ids != BLANK_ID
     if not bool(nonblank.any()):
         return BreakoutStats(0.0, 0.0, 0.0, 0.0)
 
-    probs = F.softmax(student_logits.float(), dim=-1)[nonblank]
+    probs = F.softmax(teacher_space_logits(student_logits), dim=-1)[nonblank]
     targets = teacher_ids[nonblank]
 
     target_prob = probs.gather(1, targets.unsqueeze(1)).squeeze(1)
@@ -781,7 +810,7 @@ def distillation_loss(
     # hard-label objective is informative: it shows the student trading distributional
     # fidelity for the argmax the release gate actually reads.
     if config.logit_weight:
-        logit_loss = _kl_to_teacher(
+        logit_loss = kl_to_teacher(
             student_logits, teacher_logits, weights, config.temperature
         )
         logit_value = float(logit_loss.detach())

@@ -542,7 +542,7 @@ def write_label_set(
 def load_label_shard(manifest_path: Path, split: str, shard_file: str) -> dict[int, dict]:
     """One tlog shard's labels keyed by row; the digest must match the manifest's."""
     manifest_path = Path(manifest_path)
-    manifest = _read_manifest(manifest_path)
+    manifest = read_label_manifest(manifest_path)
     relative = label_shard_path(split, shard_file)
     entry = next((shard for shard in manifest["shards"] if shard["path"] == relative), None)
     if entry is None:
@@ -553,7 +553,7 @@ def load_label_shard(manifest_path: Path, split: str, shard_file: str) -> dict[i
     return {record["key"]["row"]: record for record in read_label_shard(path)}
 
 
-def _read_manifest(manifest_path: Path) -> dict:
+def read_label_manifest(manifest_path: Path) -> dict:
     """A parsed manifest, refused unless its format and term channels are the ones we know."""
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     if manifest.get("format") != FORMAT:
@@ -571,7 +571,7 @@ def read_label_set(manifest_path: Path) -> Iterator[dict]:
     version the reader does not know must be refused, not streamed into the trainer.
     """
     manifest_path = Path(manifest_path)
-    manifest = _read_manifest(manifest_path)
+    manifest = read_label_manifest(manifest_path)
     for shard in manifest["shards"]:
         path = manifest_path.parent / shard["path"]
         if sha256_file(path) != shard["sha256"]:

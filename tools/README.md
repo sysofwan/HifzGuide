@@ -374,6 +374,18 @@ number this work is accountable for. See ADR-0010.
   first 73,990 rows), verified against the run's schedule and pool and recorded with its
   SHA-256 in `run_config.json`.
 
+- **The S4 arms (#346)** — `distill_train --arm control|labels|labels_sukun` warm-starts h448
+  with the full-weight folded KL and, on the label arms, the labeller's frame CE over the tlog
+  windows' `tlog-labels/1` records (`--label-set`, `--label-ce-weight`; no default — #345
+  pre-registers it). What each arm trains is one table, `tlog_labels.ARM_TERMS`: control none,
+  labels `sub` on a 43-class head, labels_sukun `sub`+`sukun`+`blank` on a 44-class one. A
+  label arm needs `--mix` (labels exist only on tlog rows) and a hop that is a whole number of
+  40 ms frames (`--hop-seconds 2.56` = 64 frames), so a label frame maps onto exactly one
+  window frame; a scheduled tlog row with no label record refuses the run. Run
+  `--time-steps 200` first: it writes `timing.json` (steps/s and the projected wall time) and
+  no checkpoint. A 44-class checkpoint decodes through `Decoder.load(..., tau_s=...)`, the
+  sukun gate the arm chose.
+
 - **`distill_train`** — frozen bf16 teacher online, the `whole_clip_phoneme` VRAM preflight,
   and a resume guard that refuses a config differing from the checkpoint's. Defaults are
   lr **1e-4** (3e-4 destabilises once warmup ends) and the KL-only objective. Watch

@@ -61,8 +61,10 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES
 from tadabur.tlog_index import sha256_file
 from training import lineage
+from training import tlog_labels as tl
 from training.decoding import averaged_state
 from training.distill_data import (
     DistillWindowDataset,
@@ -81,12 +83,14 @@ from training.distill_loss import (
 )
 from training.distill_stream import DEFAULT_SHUFFLE_BUFFER
 from training.distill_student import (
+    DEPLOYED_LOGIT_FRAMES,
     PRESETS,
     TEACHER_HIDDEN_SIZE,
     TEACHER_MODEL_ID,
     build_student,
     count_parameters,
 )
+from training.sukun_head import HEAD_WEIGHT, expand_phoneme_head
 
 # Matches ``training.whole_clip_phoneme``'s budget: the box is a 16 GB card and a run must
 # leave headroom for allocator fragmentation rather than sitting exactly at the ceiling.
@@ -96,6 +100,8 @@ DEFAULT_SEED = 1234
 METRICS_FILENAME = "metrics.jsonl"
 CHECKPOINT_FILENAME = "checkpoint.pt"
 CONFIG_FILENAME = "run_config.json"
+# A `--time-steps` run's report: measured rate and the wall time it projects for the run.
+TIMING_FILENAME = "timing.json"
 
 
 @dataclass
@@ -177,6 +183,43 @@ class TrainConfig:
     # operational and names the file the run reads.
     tlog_after: str = ""
     tlog_after_sha256: str = ""
+    # The S4 arm (#346): "" for a run with no arm, else a key of
+    # ``tlog_labels.ARM_TERMS``. The terms themselves are read from that table at call time
+    # (:attr:`label_terms`), so there is one source of truth for what each arm trains.
+    arm: str = ""
+    # The label set's manifest and the digest that defines it. The path is operational, the
+    # digest is not: it is what a resume and the provenance certify.
+    label_manifest: str = ""
+    label_manifest_sha256: str = ""
+    # The weight on the labeller's frame CE. No default for an arm that trains labels -- #345
+    # pre-registers it -- so a missing one is refused rather than guessed.
+    label_ce_weight: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.arm and self.arm not in tl.ARM_TERMS:
+            raise ValueError(
+                f"arm must be one of {sorted(tl.ARM_TERMS)} or '' for no arm, "
+                f"got {self.arm!r}"
+            )
+        if self.label_terms and self.label_ce_weight is None:
+            raise ValueError(
+                f"the {self.arm!r} arm trains the labeller's frame labels, so "
+                "label_ce_weight is required: #345 pre-registers it"
+            )
+        if self.label_terms:
+            hop_samples = int(tl.SAMPLE_RATE * self.hop_seconds)
+            if hop_samples % tl.SAMPLES_PER_FRAME:
+                raise ValueError(
+                    f"hop_seconds {self.hop_seconds} is {hop_samples} samples, not a whole "
+                    f"number of {1000 * tl.SAMPLES_PER_FRAME // tl.SAMPLE_RATE} ms frames: "
+                    "the label frames could not be mapped onto the window exactly "
+                    f"(2.56 s = {64 * tl.SAMPLES_PER_FRAME} samples)"
+                )
+
+    @property
+    def label_terms(self) -> tuple[str, ...]:
+        """The label terms the arm trains, read from ``ARM_TERMS`` now (none without an arm)."""
+        return tl.ARM_TERMS.get(self.arm, ())
 
     def loss_config(self) -> DistillLossConfig:
         return DistillLossConfig(
@@ -184,11 +227,22 @@ class TrainConfig:
             feature_weight=self.feature_weight,
             ctc_weight=self.ctc_weight,
             hard_weight=self.hard_weight,
+            sukun_ce_weight=self.label_ce_weight if self.label_terms else 0.0,
             temperature=self.temperature,
             nonblank_weight=self.nonblank_weight,
             confirm_weight=self.confirm_weight,
             tap_layers=DEFAULT_TAP_LAYERS,
         )
+
+
+def arm_classes(arm: str) -> int:
+    """The student's head width for an arm: 44 when it trains sukun, 43 otherwise.
+
+    Read from :data:`training.tlog_labels.ARM_TERMS` -- the one table that says what each arm
+    trains -- so a new arm needs no class count of its own.
+    """
+    return (NUM_STUDENT_CLASSES if "sukun" in tl.ARM_TERMS.get(arm, ())
+            else NUM_PHONEME_CLASSES)
 
 
 # Fields a resume must reproduce exactly. Changing any of them mid-run makes the metrics
@@ -233,6 +287,11 @@ RESUME_CRITICAL_FIELDS = (
     # Where the tlog walk starts: a resume that read the rows round 2 already saw, or started
     # from row one, would splice a second pass onto one optimiser.
     "tlog_after_sha256",
+    # The arm and the labels it reads: a resume that changed either would splice a second
+    # objective, or a second label set's targets, onto one optimiser state.
+    "arm",
+    "label_manifest_sha256",
+    "label_ce_weight",
 )
 
 
@@ -253,6 +312,10 @@ LEGACY_FIELD_VALUES = {
     "frame_manifest_sha256": "",
     # Every run before #250 started the tlog walk at row one.
     "tlog_after_sha256": "",
+    # Every run before #346 had no arm, read no label set and trained no frame CE.
+    "arm": "",
+    "label_manifest_sha256": "",
+    "label_ce_weight": None,
 }
 
 
@@ -425,6 +488,22 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
     clips = discover_clips(audio_root)
     if not clips:
         raise SystemExit(f"no .wav files under {audio_root}")
+    labels = None
+    if config.label_terms:
+        if mix is None:
+            raise SystemExit(
+                f"the {config.arm!r} arm trains on the labeller's labels, which exist only "
+                "on tlog rows: it needs --mix"
+            )
+        from training.distill_labels import LabelJoin
+
+        digest = label_set_digest(Path(config.label_manifest))
+        if config.label_manifest_sha256 and digest != config.label_manifest_sha256:
+            raise SystemExit(
+                f"the label set {config.label_manifest} is {digest}, not the run config's "
+                f"{config.label_manifest_sha256}: a different label set is a different arm."
+            )
+        labels = LabelJoin(Path(config.label_manifest), config.label_terms)
     train_clips, val_clips = split_clips(clips, config.val_fraction)
     # Under --stream-shards, train_clips is unused: training windows come from shards
     # 20-384 and the whole of --audio-root is held out (StreamingWindowDataset refuses the
@@ -459,6 +538,7 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
                 cache_dir=Path(config.out_dir) / distill_mixed.TLOG_CACHE_DIRNAME,
                 run_log=Path(config.out_dir) / distill_mixed.TLOG_RUN_LOG_NAME,
                 after=after,
+                labels=labels,
             )
         train_loader = DataLoader(
             dataset,
@@ -555,12 +635,18 @@ def forward_step(
     student,
     projector: FeatureProjector,
     loss_config: DistillLossConfig,
+    labels: torch.Tensor | None = None,
+    label_mask: torch.Tensor | None = None,
 ):
     """One teacher+student forward and the loss over them.
 
     The teacher reads ``teacher_features`` (always clean audio) and the student
     ``student_features`` (the same windows, augmented under a recipe, else the same tensor),
     so the student learns to give the clean audio's distribution from perturbed input.
+
+    ``labels`` and ``label_mask`` are the labeller's frame labels for the batch's windows
+    (:func:`training.tlog_labels.window_labels`), required exactly when the arm trains the
+    frame CE and ``None`` otherwise.
 
     Hidden states are requested only when the feature term is on. They are 25 layers x
     B x 250 x d per model -- ~410 MB for the teacher at batch 32 in bf16, plus the
@@ -587,6 +673,8 @@ def forward_step(
         teacher_hidden=teacher_out["hidden_states"] if want_hidden else (),
         projector=projector,
         config=loss_config,
+        labels=labels,
+        label_mask=label_mask,
     )
 
 
@@ -660,7 +748,7 @@ def preflight(
     torch.cuda.reset_peak_memory_stats(device)
 
     teacher = load_run_teacher(device, config)
-    student = build_student(spec).to(device)
+    student = build_student(spec, arm_classes(config.arm)).to(device)
     student.train()
     projector = FeatureProjector(
         spec.hidden_size, TEACHER_HIDDEN_SIZE, len(DEFAULT_TAP_LAYERS)
@@ -671,9 +759,20 @@ def preflight(
     )
 
     features = torch.randn(config.batch_size, 250, 160, device=device)
+    # A label arm's step includes the frame CE, so the probe must include it too; an
+    # all-False mask is the cheapest batch that still builds the term's graph.
+    labels = label_mask = None
+    if config.label_terms:
+        labels = torch.zeros(
+            config.batch_size, DEPLOYED_LOGIT_FRAMES, dtype=torch.long, device=device
+        )
+        label_mask = torch.zeros(
+            config.batch_size, DEPLOYED_LOGIT_FRAMES, dtype=torch.bool, device=device
+        )
     try:
         output = forward_step(
-            features, features, teacher, student, projector, config.loss_config()
+            features, features, teacher, student, projector, config.loss_config(),
+            labels=labels, label_mask=label_mask,
         )
         output.total.backward()
         optimizer.step()
@@ -711,6 +810,27 @@ def _checkpoint_parent(source: Path) -> dict:
     parent["sha256"] = sha256_file(source)
     lineage.require_clean({"parents": [parent]})
     return parent
+
+
+def label_set_digest(manifest_path: Path) -> str:
+    """A label set's manifest digest, after refusing a set that names excluded lineage.
+
+    Read before a run writes anything (#334, ADR-0014): the set's own provenance is a parent
+    record like any other, so an excluded labeller must stop the arm rather than be certified
+    by it. The digest returned is what the run records -- the label set's identity, not its
+    path, which is operational.
+    """
+    manifest_path = Path(manifest_path)
+    provenance = manifest_path.parent / lineage.FILENAME
+    if not provenance.is_file():
+        raise SystemExit(
+            f"the label set {manifest_path} has no {lineage.FILENAME}: a set that cannot say "
+            "which labeller and which rows produced it cannot be trained on"
+        )
+    lineage.require_clean(json.loads(provenance.read_text(encoding="utf-8")))
+    if not manifest_path.is_file():
+        raise SystemExit(f"the label set manifest is not a file: {manifest_path}")
+    return sha256_file(manifest_path)
 
 
 def _run_parents(config: TrainConfig, init_from: Path | None) -> list[dict]:
@@ -761,6 +881,9 @@ def _run_data_slices(config: TrainConfig) -> list[dict]:
         if path := getattr(config, name):
             slices.append({"name": name, "path": path,
                            "sha256": getattr(config, f"{name}_sha256")})
+    if config.label_manifest:
+        slices.append({"name": "label_set", "path": config.label_manifest,
+                       "sha256": config.label_manifest_sha256})
     return slices
 
 
@@ -827,6 +950,15 @@ def write_run_config(
     out_dir = Path(out_dir)
     config_path = out_dir / CONFIG_FILENAME
     manifest_path = out_dir / lineage.FILENAME
+    if config.label_manifest:
+        # Before either file is written: an excluded label set must not half-start a run.
+        digest = label_set_digest(Path(config.label_manifest))
+        if config.label_manifest_sha256 and digest != config.label_manifest_sha256:
+            raise SystemExit(
+                f"the label set at {config.label_manifest} is {digest}, not the run "
+                f"config's {config.label_manifest_sha256}: a different label set is a "
+                "different arm."
+            )
     recorded = _recorded_initialisation(config_path) if resume else None
     if resume:
         if manifest_path.is_file() and not (out_dir / CHECKPOINT_FILENAME).is_file():
@@ -904,6 +1036,11 @@ def load_student_weights(
     run's learned weights. Using resume for that would either be refused by the guard or,
     without it, silently splice two objectives onto one optimiser state.
 
+    A 44-class student warm-starts from a 43-class checkpoint such as h448: its head is
+    widened by :func:`training.sukun_head.expand_phoneme_head`, which gives the sukun class
+    blank's weight row and a shut gate, so the student starts where the 43-class model left
+    off. The width is the one the student being loaded into has -- never the checkpoint's.
+
     ``use_ema`` reads the averaged shadow the checkpoint stores beside its live weights
     (:func:`training.decoding.averaged_state`), which #174's candidate warm start names.
     It raises rather than falling back when the checkpoint kept no average.
@@ -911,18 +1048,60 @@ def load_student_weights(
     Returns the step the source checkpoint reached, for the log only.
     """
     state = torch.load(checkpoint_path, map_location=device, weights_only=False)
-    student.load_state_dict(state["student"])
-    if use_ema:
-        student.load_state_dict(averaged_state(state))
+    weights = averaged_state(state) if use_ema else state["student"]
+    weights = _widen_head_to(weights, student)
+    student.load_state_dict(weights)
     if "projector" in state:
         projector.load_state_dict(state["projector"])
     return state.get("step", 0)
 
 
+def _widen_head_to(weights: dict, student) -> dict:
+    """``weights`` with its phoneme head widened to the student's width, when it must be."""
+    state = student.state_dict()
+    if HEAD_WEIGHT not in state or HEAD_WEIGHT not in weights:
+        # Nothing here has a phoneme head to widen (the trainer's test doubles), so there is
+        # no width to reconcile and the weights load as they are.
+        return weights
+    target = state[HEAD_WEIGHT].shape[0]
+    source = weights[HEAD_WEIGHT].shape[0]
+    if source == target:
+        return weights
+    if source == NUM_PHONEME_CLASSES and target == NUM_STUDENT_CLASSES:
+        return expand_phoneme_head(weights)
+    raise ValueError(
+        f"the checkpoint's phoneme head is {source}-class but the student's is {target}: "
+        f"only a {NUM_PHONEME_CLASSES}-class checkpoint can warm-start a "
+        f"{NUM_STUDENT_CLASSES}-class student"
+    )
+
+
+def timing_report(steps: int, elapsed_s: float, total_steps: int) -> dict:
+    """The timing gate's report: measured steps/s and the wall time it projects.
+
+    ``steps`` are the steps the timed prefix actually ran; ``total_steps`` is the run the
+    projection is for. Elapsed time includes the first step's CUDA warmup, so the rate reads
+    slightly low -- the conservative direction for a gate that decides whether to commit.
+    """
+    rate = steps / max(elapsed_s, 1e-9)
+    return {
+        "steps": steps,
+        "elapsed_s": float(elapsed_s),
+        "steps_per_s": rate,
+        "projected_wall_s": total_steps / rate,
+    }
+
+
 def train(
     config: TrainConfig, resume: bool = False, init_from: Path | None = None,
-    use_ema: bool = False,
+    use_ema: bool = False, time_steps: int = 0,
 ) -> None:
+    """Train ``config``; ``time_steps > 0`` is the timing gate, not a run.
+
+    A timed prefix of ``time_steps`` steps writes no checkpoint and no eval, only
+    ``timing.json`` (:func:`timing_report`) beside the run's provenance, so the 200-step
+    gate (#346) costs nothing but the steps themselves.
+    """
     device = torch.device("cuda")
     seed_everything(config.seed)
 
@@ -949,6 +1128,13 @@ def train(
                 "refusing to resume a mixed run: its tlog consumed-keys log cannot be "
                 "replayed without duplicating rows. Start a fresh --out-dir."
             )
+    if config.label_terms and mix is None:
+        # Labels exist only on tlog rows: a label arm without the mixed stream would either
+        # train no CE or crash at the first step. Refuse before anything is written.
+        raise SystemExit(
+            f"the {config.arm!r} arm trains on the labeller's labels, which exist only on "
+            "tlog rows: it needs --mix"
+        )
 
     out_dir = Path(config.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -956,9 +1142,13 @@ def train(
 
     spec = PRESETS[config.preset]
     print(f"[setup] preset {config.preset}: {spec}")
+    if config.arm:
+        print(f"[setup] arm {config.arm}: terms {list(config.label_terms) or 'none'}, "
+              f"{arm_classes(config.arm)}-class head, label CE "
+              f"{fmt_term(config.label_ce_weight if config.label_terms else None, 4)}")
 
     teacher = load_run_teacher(device, config)
-    student = build_student(spec).to(device)
+    student = build_student(spec, arm_classes(config.arm)).to(device)
     student.train()
     projector = FeatureProjector(
         spec.hidden_size, TEACHER_HIDDEN_SIZE, len(DEFAULT_TAP_LAYERS)
@@ -1062,6 +1252,7 @@ def train(
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     while step < config.steps:
+        timed_out = False
         for batch in train_loader:
             if to_skip:
                 to_skip -= 1
@@ -1076,8 +1267,16 @@ def train(
                 # Every batch, not the smoke's average: the composition is the round's
                 # defining input, and a silent drift to 23 + 9 would still train.
                 distill_mixed.check_batch_composition(sources, mix)
+            # A labelled mixed item is (teacher, student, source, labels, mask); a Tadabur
+            # window in it carries IGNORE_INDEX under an all-False mask, so its CE is zero.
+            labels = label_mask = None
+            if not isinstance(batch, torch.Tensor) and len(batch) == 5:
+                labels, label_mask = (
+                    t.to(device, non_blocking=True) for t in (batch[3], batch[4])
+                )
 
-            output = forward_step(teacher_in, student_in, teacher, student, projector, loss_config)
+            output = forward_step(teacher_in, student_in, teacher, student, projector,
+                                  loss_config, labels=labels, label_mask=label_mask)
             (output.total / config.grad_accum).backward()
 
             if (step + 1) % config.grad_accum == 0:
@@ -1126,6 +1325,8 @@ def train(
                     f"|g| {record['grad_norm_preclip']:.1f}"
                     f"{'*' if record['clipped'] else ''}"
                 )
+                if config.label_terms:
+                    line += f" sukun {fmt_term(record['sukun_ce_loss'], 4)}"
                 if mix is not None:
                     line += (
                         f" | tlog-kl {fmt_term(record['kl_tlog'], 4)}"
@@ -1142,16 +1343,35 @@ def train(
                         flush=True,
                     )
 
-            if step % config.eval_every == 0:
+            if time_steps and step - start_step >= time_steps:
+                timed_out = True
+                break
+
+            # A timed prefix is the gate, not a run: it saves no checkpoint and spends no
+            # time on an eval it would have to throw away.
+            if not time_steps and step % config.eval_every == 0:
                 val = evaluate(val_loader, teacher, student, device, config.eval_batches)
                 log({"step": step, "split": "val", **val})
                 print(f"[eval {step}] {val}", flush=True)
 
-            if step % config.save_every == 0:
+            if not time_steps and step % config.save_every == 0:
                 save_checkpoint(
                     checkpoint_path, step, student, projector, optimizer, scheduler,
                     config, averager,
                 )
+        if timed_out:
+            break
+
+    if time_steps:
+        report = timing_report(step - start_step, time.time() - started, config.steps)
+        (out_dir / TIMING_FILENAME).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(
+            f"[timing] {report['steps']} steps in {report['elapsed_s']:.1f}s = "
+            f"{report['steps_per_s']:.3f} steps/s -> "
+            f"{report['projected_wall_s'] / 3600:.2f}h for {config.steps} steps",
+            flush=True,
+        )
+        return
 
     save_checkpoint(
         checkpoint_path, step, student, projector, optimizer, scheduler, config, averager
@@ -1318,6 +1538,35 @@ def build_parser() -> argparse.ArgumentParser:
         "metric directly; intended as a finishing objective once the student is past the "
         "blank basin.",
     )
+    parser.add_argument(
+        "--arm",
+        choices=sorted(tl.ARM_TERMS),
+        default="",
+        help="the S4 arm (#346): control (folded KL only), labels (43-class head, the "
+        "labeller's sub frames) or labels_sukun (44-class head, sub + sukun + blank). The "
+        "arm's terms come from training.tlog_labels.ARM_TERMS; the default is no arm.",
+    )
+    parser.add_argument(
+        "--label-set",
+        default="",
+        help="the tlog-labels/1 set's manifest (training.tlog_labels) whose frame labels "
+        "the label arms train on. Needs a label-training --arm; its SHA-256 is recorded.",
+    )
+    parser.add_argument(
+        "--label-ce-weight",
+        type=float,
+        default=None,
+        help="weight on the labeller's frame CE (#346). No default: #345 pre-registers it, "
+        "and a label arm without one is refused.",
+    )
+    parser.add_argument(
+        "--time-steps",
+        type=int,
+        default=0,
+        help="run this many steps and report steps/s plus the projected wall time in "
+        "timing.json, then stop: the 200-step timing gate (#346). No checkpoint, no eval. "
+        "0 (the default) runs the whole way.",
+    )
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--budget-gib", type=float, default=DEFAULT_VRAM_BUDGET_GIB)
     return parser
@@ -1370,6 +1619,29 @@ def main() -> None:
 
         augment = recipe_record()
 
+    label_terms = tl.ARM_TERMS.get(args.arm, ())
+    if label_terms:
+        missing = []
+        if not args.label_set:
+            missing.append("--label-set")
+        if args.init_from is None:
+            missing.append("--init-from")
+        if args.label_ce_weight is None:
+            missing.append("--label-ce-weight")
+        if not args.mix:
+            missing.append("--mix")
+        if missing:
+            raise SystemExit(
+                f"--arm {args.arm} trains the labeller's frame labels and needs "
+                f"{', '.join(missing)}"
+            )
+    elif args.label_set:
+        label_arms = ", ".join(arm for arm, terms in tl.ARM_TERMS.items() if terms)
+        raise SystemExit(
+            f"--label-set needs a label-training --arm ({label_arms}); "
+            f"--arm {args.arm or 'none'} trains no label CE"
+        )
+
     tlog_schedule = frame_manifest = ""
     tlog_schedule_sha256 = frame_manifest_sha256 = ""
     tlog_after = tlog_after_sha256 = ""
@@ -1410,45 +1682,58 @@ def main() -> None:
             "one would certify an input it never streamed"
         )
 
-    config = TrainConfig(
-        preset=args.preset,
-        audio_root=str(args.audio_root),
-        out_dir=str(args.out_dir),
-        steps=args.steps,
-        batch_size=args.batch_size,
-        grad_accum=args.grad_accum,
-        learning_rate=args.learning_rate,
-        warmup_steps=args.warmup_steps,
-        cooldown_steps=args.cooldown_steps,
-        hop_seconds=args.hop_seconds,
-        stream_shards=args.stream_shards,
-        shuffle_buffer=args.shuffle_buffer,
-        exposure_use=args.exposure_use,
-        augment=augment,
-        noise_pool=str(args.noise_pool or ""),
-        num_workers=args.num_workers,
-        log_every=args.log_every,
-        eval_batches=args.eval_batches,
-        eval_every=args.eval_every,
-        save_every=args.save_every,
-        seed=args.seed,
-        logit_weight=args.logit_weight,
-        feature_weight=args.feature_weight,
-        ctc_weight=args.ctc_weight,
-        hard_weight=args.hard_weight,
-        temperature=args.temperature,
-        nonblank_weight=args.nonblank_weight,
-        confirm_weight=args.confirm_weight,
-        ema_decay=args.ema_decay,
-        teacher_revision=args.teacher_revision,
-        mix=args.mix,
-        tlog_schedule=tlog_schedule,
-        tlog_schedule_sha256=tlog_schedule_sha256,
-        frame_manifest=frame_manifest,
-        frame_manifest_sha256=frame_manifest_sha256,
-        tlog_after=tlog_after,
-        tlog_after_sha256=tlog_after_sha256,
-    )
+    label_manifest = ""
+    label_manifest_sha256 = ""
+    if args.label_set:
+        label_manifest = str(args.label_set)
+        label_manifest_sha256 = label_set_digest(Path(label_manifest))
+
+    try:
+        config = TrainConfig(
+            preset=args.preset,
+            audio_root=str(args.audio_root),
+            out_dir=str(args.out_dir),
+            steps=args.steps,
+            batch_size=args.batch_size,
+            grad_accum=args.grad_accum,
+            learning_rate=args.learning_rate,
+            warmup_steps=args.warmup_steps,
+            cooldown_steps=args.cooldown_steps,
+            hop_seconds=args.hop_seconds,
+            stream_shards=args.stream_shards,
+            shuffle_buffer=args.shuffle_buffer,
+            exposure_use=args.exposure_use,
+            augment=augment,
+            noise_pool=str(args.noise_pool or ""),
+            num_workers=args.num_workers,
+            log_every=args.log_every,
+            eval_batches=args.eval_batches,
+            eval_every=args.eval_every,
+            save_every=args.save_every,
+            seed=args.seed,
+            logit_weight=args.logit_weight,
+            feature_weight=args.feature_weight,
+            ctc_weight=args.ctc_weight,
+            hard_weight=args.hard_weight,
+            temperature=args.temperature,
+            nonblank_weight=args.nonblank_weight,
+            confirm_weight=args.confirm_weight,
+            ema_decay=args.ema_decay,
+            teacher_revision=args.teacher_revision,
+            mix=args.mix,
+            tlog_schedule=tlog_schedule,
+            tlog_schedule_sha256=tlog_schedule_sha256,
+            frame_manifest=frame_manifest,
+            frame_manifest_sha256=frame_manifest_sha256,
+            tlog_after=tlog_after,
+            tlog_after_sha256=tlog_after_sha256,
+            arm=args.arm,
+            label_manifest=label_manifest,
+            label_manifest_sha256=label_manifest_sha256,
+            label_ce_weight=args.label_ce_weight,
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
 
     device = torch.device("cuda")
     peak, fits = preflight(config, device, args.budget_gib)
@@ -1470,7 +1755,7 @@ def main() -> None:
         return
 
     train(config, resume=args.resume, init_from=args.init_from,
-          use_ema=args.init_weights == "ema")
+          use_ema=args.init_weights == "ema", time_steps=args.time_steps)
 
 
 if __name__ == "__main__":

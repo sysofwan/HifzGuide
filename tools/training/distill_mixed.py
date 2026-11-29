@@ -36,7 +36,7 @@ import torch
 
 from tadabur import tlog_schedule
 from tadabur.tlog_pool import iter_training_rows
-from training.distill_loss import agreement_stats, frame_weights, weighted_kl
+from training.distill_loss import agreement_stats, frame_weights, kl_to_teacher
 from training.distill_stream import (
     Augment,
     StreamingWindowDataset,
@@ -166,6 +166,12 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
     dataset's ``extract_pair``. Both streams are closed when iteration ends, so a run that
     stops because one side ran out still flushes the tlog consumed-keys log and releases its
     open shards.
+
+    With ``labels`` (a :class:`training.distill_labels.LabelJoin`) every item also carries the
+    labeller's ``(labels, mask)`` for its window, joined by row key: ``(teacher, student,
+    source, labels, mask)``. Tadabur windows have no labels, so they carry ``IGNORE_INDEX``
+    under an all-False mask and train the KL alone. The stream itself -- order, shuffle and
+    composition -- is exactly the labelless stream's, item for item.
     """
 
     def __init__(
@@ -180,6 +186,7 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
         stream=None,
         load_audio=None,
         after: tlog_schedule.ConsumedPrefix | None = None,
+        labels=None,
     ) -> None:
         self.tadabur = tadabur
         self.mix = mix
@@ -190,9 +197,10 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
         self.stream = stream
         self.load_audio = load_audio
         self.after = after
+        self.labels = labels
 
     def _tlog_pairs(self):
-        """``(clean, augmented)`` waveform pairs for every tlog window, in schedule order.
+        """``(key, start, clean, augmented)`` for every tlog window, in schedule order.
 
         Each clip is perturbed whole -- once, before windowing -- under
         ``(f"{split}:{shard_file}", row)``, and the two clips are cut at the same starts, so a
@@ -221,23 +229,33 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
             )
             for start in row_window_starts(len(samples), self.tadabur.hop_seconds):
                 clean = cut_window(samples, start)
-                yield clean, (clean if augmented is samples else cut_window(augmented, start))
+                yield ((split, shard_file, row), start, clean,
+                       clean if augmented is samples else cut_window(augmented, start))
 
     def _tlog_windows(self):
         """``_tlog_pairs`` through the Tadabur stream's shuffle buffer and extraction."""
         rng = random.Random(window_shuffle_seed(self.tadabur.seed))
         buffer: list = []
 
-        for pair in self._tlog_pairs():
-            buffer.append(pair)
+        def extracted(item):
+            key, start, clean, student = item
+            teacher, student = self.tadabur.extract_pair((clean, student))
+            return key, start, teacher, student
+
+        for item in self._tlog_pairs():
+            buffer.append(item)
             if len(buffer) >= self.tadabur.shuffle_buffer:
                 index = rng.randrange(len(buffer))
                 buffer[index], buffer[-1] = buffer[-1], buffer[index]
-                yield self.tadabur.extract_pair(buffer.pop())
+                yield extracted(buffer.pop())
 
         rng.shuffle(buffer)
-        for pair in buffer:
-            yield self.tadabur.extract_pair(pair)
+        for item in buffer:
+            yield extracted(item)
+
+    def _labels_of(self, key, start):
+        """A tlog window's ``(labels, mask)``, or the unlabelled pair for a Tadabur window."""
+        return self.labels.none() if key is None else self.labels.window(key, start)
 
     def __iter__(self):
         pattern = ((SOURCE_TLOG,) * self.mix.tlog
@@ -249,15 +267,21 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
                 batch = []
                 for source in pattern:
                     if source == SOURCE_TLOG:
-                        pair = next(tlog, None)
-                        if pair is None:
+                        item = next(tlog, None)
+                        if item is None:
                             return
-                        batch.append((*pair, SOURCE_TLOG))
+                        key, start, teacher, student = item
                     else:
                         item = next(tadabur, None)
                         if item is None:
                             return
-                        batch.append((*item, SOURCE_TADABUR))
+                        teacher, student = item
+                        key = start = None
+                    if self.labels is None:
+                        batch.append((teacher, student, source))
+                    else:
+                        batch.append((teacher, student, source,
+                                      *self._labels_of(key, start)))
                 yield from batch
         finally:
             # Both `__iter__`s and the reader are generators: closing them flushes the
@@ -283,11 +307,11 @@ def per_source_stats(
     """KL, blank ratios and blank-collapse margin per source, for one batch.
 
     ``sources`` must be on the logits' device. The KL is the run's own weighted KL over each
-    source's rows (:func:`training.distill_loss.weighted_kl` with the teacher-derived frame
+    source's rows (:func:`training.distill_loss.kl_to_teacher` with the teacher-derived frame
     weights), so the per-source numbers add up to the loss the step optimised rather than
-    measuring something else. A batch with no window from one source is a composition bug
-    the caller asserts against; it raises here rather than reporting a missing source as
-    zero.
+    measuring something else -- folded into the teacher's space when the student is 44-way. A
+    batch with no window from one source is a composition bug the caller asserts against; it
+    raises here rather than reporting a missing source as zero.
     """
     stats: dict[str, float] = {}
     for source, name in SOURCE_NAMES.items():
@@ -295,7 +319,7 @@ def per_source_stats(
         if not bool(mask.any()):
             raise ValueError(f"the batch holds no {name} window: {batch_counts(sources)}")
         student, teacher = student_logits[mask], teacher_logits[mask]
-        stats[f"kl_{name}"] = float(weighted_kl(
+        stats[f"kl_{name}"] = float(kl_to_teacher(
             student,
             teacher,
             frame_weights(

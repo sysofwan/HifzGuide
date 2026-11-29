@@ -299,14 +299,15 @@ def test_ce_is_over_all_44_classes_so_it_can_split_blank_from_sukun():
     assert grad[0, 0, SUKUN_ID] < 0 < grad[0, 0, PHONEME_PAD_ID]
 
 
-def test_ce_rejects_a_mask_or_labels_of_the_wrong_shape_and_a_43_way_student():
+def test_ce_rejects_a_mask_or_labels_of_the_wrong_shape_and_a_head_of_another_width():
     student, labels = _student(), _labels()
     with pytest.raises(ValueError):
         dl.sukun_frame_ce(student, labels[:, :-1], _mask())
     with pytest.raises(ValueError):
         dl.sukun_frame_ce(student, labels, _mask()[:, :-1])
+    # 43-way is legal now (#346's labels arm) and 44-way always was; neither of these is.
     with pytest.raises(ValueError):
-        dl.sukun_frame_ce(_teacher(), labels, _mask())
+        dl.sukun_frame_ce(_logits(NUM_STUDENT_CLASSES + 1, seed=101), labels, _mask())
 
 
 def test_a_label_sentinel_under_the_mask_is_refused():

@@ -52,7 +52,7 @@ import argparse
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -284,45 +284,53 @@ def _stage(args) -> None:
 # --- the base teacher's frame times ----------------------------------------------------
 
 
-def _decode(args) -> None:
-    """Decode every staged frame clip whole with the base teacher and commit its CTC
-    segments and realized reference (``base_frames.json``), so edits can be planned and
-    re-rendered anywhere without a GPU."""
-    from .audio import read_audio
-
+def timed_frames(
+    clips: Mapping[str, StagedClip], audio_dir: Path, device: str
+) -> dict:
+    """The base teacher's whole-clip CTC segments of ``clips`` and their realized
+    references: the frame record :func:`timed_clips` reads, from any clip set. Needs the
+    GPU (``Decoder.load``); every clip's staged WAV is verified against its registry row."""
     import hafs_phonetizer
     from training.decoding import SPANS, Decoder, scan_ctc
 
+    from .audio import read_audio
     from .mining_pool import whole_ayah_references
     from .resegment import BASE_TEACHER, DECODE_BATCH_SIZE, WEIGHTS_DTYPE
     from .staged_audio import verify_staged
 
-    clips = edit_clips()
-    if sorted(clips) != sorted(read_frame()["clips"]):
-        raise SystemExit("the registry's synthetic-edit clips are not the frame's clips")
     decoder = Decoder.load(
-        BASE_TEACHER, args.device, weights_dtype=WEIGHTS_DTYPE, batch_size=DECODE_BATCH_SIZE
+        BASE_TEACHER, device, weights_dtype=WEIGHTS_DTYPE, batch_size=DECODE_BATCH_SIZE
     )
     references = whole_ayah_references(c.surah_ayah for c in clips.values())
     frames = {}
     for name, clip in sorted(clips.items()):
-        verify_staged(clip, args.audio_dir)
-        samples, _ = read_audio(args.audio_dir / name, dtype="float32")
+        verify_staged(clip, audio_dir)
+        samples, _ = read_audio(audio_dir / name, dtype="float32")
         (row,) = decoder.span_class_ids([samples])
         frames[name] = {
             "reference": references[clip.surah_ayah],
             "steps": [[s.token_id, s.start_step, s.end_step] for s in scan_ctc(row)],
         }
-    record = {
+    return {
         "decode_fingerprint": decoder.fingerprint(SPANS).as_dict(),
         "phonetizer_revision": hafs_phonetizer.REVISION,
         "clips": frames,
     }
+
+
+def _decode(args) -> None:
+    """Decode every staged frame clip whole with the base teacher and commit its CTC
+    segments and realized reference (``base_frames.json``), so edits can be planned and
+    re-rendered anywhere without a GPU."""
+    clips = edit_clips()
+    if sorted(clips) != sorted(read_frame()["clips"]):
+        raise SystemExit("the registry's synthetic-edit clips are not the frame's clips")
+    record = timed_frames(clips, args.audio_dir, args.device)
     BASE_FRAMES_PATH.write_text(
         json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
-    print(f"Decoded {len(frames)} clips into {BASE_FRAMES_PATH}")
+    print(f"Decoded {len(record['clips'])} clips into {BASE_FRAMES_PATH}")
 
 
 def edit_clips() -> dict[str, StagedClip]:

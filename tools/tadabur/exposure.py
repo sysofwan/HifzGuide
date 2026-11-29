@@ -122,6 +122,10 @@ MURAJA_REREAD_CORPUS = "muraja.reread_corpus"
 #: Synthetic edits (#88): the clip an edit was made on, and the clip a swap took audio from.
 SYNTHETIC_EDIT_SOURCE = "synthetic_edit.source"
 SYNTHETIC_EDIT_DONOR = "synthetic_edit.donor"
+#: Planted dropped-vowel edits (#343): the training half (from #88's frame) and the
+#: evaluation half (h448-unseen shards). Each lists its source clips whole.
+PLANTED_EDIT_TRAIN = "planted_edit.train"
+PLANTED_EDIT_EVAL = "planted_edit.eval"
 #: Ship A (#126): every recording its mining extension decoded (h448-unseen; hit or not),
 #: and the recordings of its verified-label halves (the reciter split, D11): the train half's
 #: sites (training labels) and the held-out half's sites and sampled words (evaluation).
@@ -195,7 +199,8 @@ USES = frozenset({
     LABEL_P35_FIXTURE, LABEL_REJECT_REREAD, LABEL_REJECT_BLEED, LABEL_WAQF_EVENTS,
     LABEL_TASHKEEL_COUNTERFACTUAL,
     MINING_POOL, EVALSET_DEV, EVALSET_TEST, EVALSET_LEGACY, H448_TRAINING, H448_INIT_VALIDATION,
-    MURAJA_REREAD_CORPUS, SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR, SEALED_PANEL,
+    MURAJA_REREAD_CORPUS, SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR,
+    PLANTED_EDIT_TRAIN, PLANTED_EDIT_EVAL, SEALED_PANEL,
     PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE, SHADDAH_PROBE_TUNING,
     SHIP_A_MINING, SHIP_A_TRAIN, SHIP_A_HELD_OUT, AUG_TRAINING, AUG_CONTROL,
     CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
@@ -1029,14 +1034,16 @@ def copies_across_uses(registry: ExposureRegistry) -> dict[tuple[str, str], int]
 #: reciter-disjoint from the sealed panel.
 PRD_USES = frozenset({
     *TRUTH_SITE_USES.values(), MINING_POOL, SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR,
-    PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE, SHADDAH_PROBE_TUNING,
+    PLANTED_EDIT_TRAIN, PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE,
+    SHADDAH_PROBE_TUNING,
     SHIP_A_MINING, SHIP_A_TRAIN, SHIP_A_HELD_OUT, AUG_TRAINING, AUG_CONTROL,
     CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
 })
 #: The PRD uses that train or tune; §6 also keeps the bias score half's reciters out of
 #: them, edit donors included.
 TRAINING_AND_TUNING_USES = frozenset({
-    SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR, PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE,
+    SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR, PLANTED_EDIT_TRAIN, PROBE_TRAINING,
+    PROBE_KL_CONTROL, BIAS_TUNE,
     SHADDAH_PROBE_TUNING, SHIP_A_TRAIN, AUG_TRAINING, AUG_CONTROL, CONSONANT_TRAINING,
     CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
 })
@@ -1067,6 +1074,18 @@ def linked_sources(uses: Iterable[str], registry: ExposureRegistry) -> frozenset
     return frozenset(linked)
 
 
+def unseen_barred_sources(
+    registry: ExposureRegistry,
+) -> tuple[frozenset[Source], frozenset[int]]:
+    """What an ``h448``-unseen population must leave out: the ``(shard, row)`` rows that are,
+    or are tied to (an alias or a probable copy), a recording of
+    :data:`UNSEEN_BARRED_USES`, and the whole shards of its shard uses (``h448.training``,
+    whose rows are known only by their shards)."""
+    shards = frozenset(shard for use in UNSEEN_BARRED_USES if use in registry.shard_uses
+                       for shard in registry.shard_uses[use].shards)
+    return linked_sources(UNSEEN_BARRED_USES, registry), shards
+
+
 def unseen_violations(
     staged: Mapping[str, StagedClip], registry: ExposureRegistry | None = None
 ) -> frozenset[str]:
@@ -1074,22 +1093,22 @@ def unseen_violations(
     recording is, or is tied to, a recording of :data:`UNSEEN_BARRED_USES`: a row a recording
     use lists, any row of a shard use's shards (``h448.training``), or a relative of either."""
     registry = registry or load_registry()
-    linked = linked_sources(UNSEEN_BARRED_USES, registry)
-    shards = {shard for use in UNSEEN_BARRED_USES if use in registry.shard_uses
-              for shard in registry.shard_uses[use].shards}
+    linked, shards = unseen_barred_sources(registry)
     return frozenset(name for name, clip in staged.items()
                      if clip.shard in shards or (clip.shard, clip.row_index) in linked)
 
 
 #: The uses a training or tuning stream may hold no recording of, not even as an alias or a
 #: probable copy (#94): every evaluation use -- the frozen ``decode_evalset`` (both halves and
-#: the legacy sample), the sealed panel, the truth sites, the human-label fixtures -- and both
-#: of Ship A's verified halves. ``nonpro.evaluation_only`` is not here: it holds no Tadabur
-#: recording, so the registry ties no shard row to it.
+#: the legacy sample), the sealed panel, the planted edits' evaluation half, the truth sites,
+#: the human-label fixtures -- and both of Ship A's verified halves.
+#: ``nonpro.evaluation_only`` is not here: it holds no Tadabur recording, so the registry
+#: ties no shard row to it.
 TRAINING_BARRED_USES = (
-    EVALSET_DEV, EVALSET_TEST, EVALSET_LEGACY, SEALED_PANEL, *sorted(TRUTH_SITE_USES.values()),
-    LABEL_P35_FIXTURE, LABEL_REJECT_REREAD, LABEL_REJECT_BLEED, LABEL_WAQF_EVENTS,
-    LABEL_TASHKEEL_COUNTERFACTUAL, SHIP_A_TRAIN, SHIP_A_HELD_OUT,
+    EVALSET_DEV, EVALSET_TEST, EVALSET_LEGACY, SEALED_PANEL, PLANTED_EDIT_EVAL,
+    *sorted(TRUTH_SITE_USES.values()), LABEL_P35_FIXTURE, LABEL_REJECT_REREAD,
+    LABEL_REJECT_BLEED, LABEL_WAQF_EVENTS, LABEL_TASHKEEL_COUNTERFACTUAL, SHIP_A_TRAIN,
+    SHIP_A_HELD_OUT,
 )
 
 
@@ -1500,7 +1519,7 @@ def build_registry(index_path: Path, directory: Path = EXPOSURE_DIR) -> None:
         "clips_v2 corpus (the filter's passes over shards 0-19), lost with audit_run/: "
         "which rows is unknown, so every row of the shards counts",
     ), directory)
-    for use, rows in synthetic_edit_exposures().items():
+    for use, rows in {**synthetic_edit_exposures(), **planted_edit_exposures()}.items():
         write_use(use, rows, directory)
     for use in load_registry(directory).missing():
         write_empty(use, directory)
@@ -1532,6 +1551,21 @@ def synthetic_edit_exposures() -> dict[str, list[Exposure]]:
 
     return {use: [Exposure(**row) for row in rows]
             for use, rows in exposure_rows(read_items()).items()}
+
+
+def planted_edit_exposures() -> dict[str, list[Exposure]]:
+    """The planted edits' source clips (whole), per half, from #343's committed
+    ``planted_edits/plants.jsonl`` through its own
+    :func:`tadabur.planted_edits.exposure_rows`.
+
+    No manifest means no run yet: both uses are then derived empty, which is how the
+    registry records a declared use nothing has written."""
+    from . import planted_edits
+
+    if not planted_edits.PLANTS_PATH.exists():
+        return {use: [] for use in (PLANTED_EDIT_TRAIN, PLANTED_EDIT_EVAL)}
+    return {use: [Exposure(**row) for row in rows]
+            for use, rows in planted_edits.exposure_rows(planted_edits.read_items()).items()}
 
 
 if __name__ == "__main__":

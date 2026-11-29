@@ -23,9 +23,16 @@ reference. They come from the phonetizer (``quran-transcript``), which the UI do
 need, so they are computed once per draw and committed:
 ``listening_session/edit_check_words.json``.
 
-**Audio.** The items were rendered on the GPU box (:data:`EDIT_AUDIO_REMOTE`).
-``python -m tadabur.listening_session fetch`` copies them next to the session's clips, and
-the UI verifies every item's checksum before it serves anything (:func:`verify_audio`).
+**Order.** The queue's seeded shuffle is what keeps a position from saying anything about a
+stratum, and it may move any item anywhere. The planted dropped-vowel check (#343) is the one
+worklist whose items are paired — a plant and its decoy — and its pairs must stay apart, so a
+page serving it keeps the worklist's own order and refuses it otherwise
+(:func:`check_page_order`).
+
+**Audio.** The items were rendered on the GPU box (:data:`EDIT_AUDIO_REMOTE` for #88's;
+``fetch --edit-remote`` names another run's). ``python -m tadabur.listening_session fetch``
+copies them next to the session's clips, and the UI verifies every item's checksum before it
+serves anything (:func:`verify_audio`).
 
 The per-operation summary #90 needs is :mod:`tadabur.edit_check_summary`; the UI never
 imports it.
@@ -39,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +63,21 @@ WORDS_PATH = SESSION_DIR / "edit_check_words.json"
 #: Where the items were rendered on the GPU box (``generate --out-dir stage/edits``), last
 #: by #117 after it deduplicated the recordings.
 EDIT_AUDIO_REMOTE = "/root/scratch/issue-117/stage/edits/audio"
+#: The stratum of the planted dropped-vowel check (#343, ``tadabur.planted_edits``, which is
+#: not imported here for the same reason): its items are paired — a plant and its decoy — and
+#: its worklist orders the pairs so the two are never adjacent.
+PLANTED_BLIND_CHECK = "planted_edit:blind_check"
+
+
+def check_page_order(sites: Iterable[TruthSite], keep_item_order: bool) -> None:
+    """Fail unless the page is told to serve a paired worklist in its own order.
+
+    A planted worklist lists a plant and its decoy ``len(pairs)`` items apart; the page's
+    seeded queue would put them wherever it liked, so a page serving those items keeps the
+    worklist's order (``--keep-edit-order``) or is refused."""
+    if not keep_item_order and any(site.stratum == PLANTED_BLIND_CHECK for site in sites):
+        raise ValueError("the planted blind check must be served in its worklist order: a "
+                         "reshuffle can put a plant beside its decoy (pass --keep-edit-order)")
 
 
 @dataclass(frozen=True)

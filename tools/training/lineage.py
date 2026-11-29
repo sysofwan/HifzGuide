@@ -41,7 +41,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from tadabur.tlog_index import sha256_file, write_json
+from tadabur.tlog_index import repo_relative, sha256_file, write_json
 from test_no_quran_lab_material import TERMS as BANNED_NAMES
 from training.distill_student import TEACHER_MODEL_ID
 
@@ -230,13 +230,16 @@ def write_provenance(
     source: str = "",
     model_asset_version: str | None = None,
     filename: str = FILENAME,
+    repo: Path | None = None,
 ) -> Path:
     """Write ``<out_dir>/<filename>`` for a run of ``kind``; returns its path.
 
     ``parents`` are the checkpoints and hub models the run continues — a mapping with any of
     ``name``, ``path``, ``sha256``, ``hub_revision`` — ``data_slices`` what it reads, and
     ``label_files`` the files it pooled, whose digests are computed here. ``filename`` names
-    the run's record when several runs share an output directory.
+    the run's record when several runs share an output directory. ``repo`` records each label
+    file's repository-relative path instead of its absolute one, so a committed manifest is
+    reproducible on another machine; the digest still reads the file named.
 
     The manifest is checked by :func:`require_clean` before the directory is created, so a
     refused run leaves no manifest behind, and written atomically (temp + rename, the tlog
@@ -248,7 +251,8 @@ def write_provenance(
         "source": source,
         "parents": [dict(parent) for parent in parents],
         "data_slices": list(data_slices),
-        "label_files": [{"path": str(path), "sha256": sha256_file(path)}
+        "label_files": [{"path": str(path) if repo is None else repo_relative(path, repo),
+                         "sha256": sha256_file(path)}
                         for path in sorted(Path(path) for path in label_files)],
     }
     if model_asset_version is not None:

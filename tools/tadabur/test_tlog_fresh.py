@@ -797,3 +797,28 @@ def test_the_module_reaches_the_teacher_only_through_the_pool_and_no_student_mod
     assert not names & {"load_decoder", "AutoModel", "from_pretrained"}
     assert re.search(r"tlog_pool\.decode_rows", (Path(__file__).parent / "tlog_fresh.py")
                      .read_text(encoding="utf-8"))
+
+
+# --- the old roles' leakage groups (self-check r1, S1.1) ----------------------------------------
+
+
+def test_the_slices_hold_no_group_the_committed_old_roles_hold(world):
+    """The old five roles' groups are leakage units: a fresh slice may not reuse one."""
+    rows, _, consumed = world
+    carved = tlog_fresh.carve(rows, consumed, salt=SALT, bounds=BOUNDS)
+    old = {group for members in tlog_tranches.split_groups().values() for group in members}
+    for role in FRESH_ROLES:
+        assert {row["group_key"] for row in carved[role]}.isdisjoint(old), role
+
+
+def test_manifests_refuse_a_carved_group_an_old_tlog_role_holds(pipeline, monkeypatch):
+    shared = sorted({row["group_key"]
+                     for rows in tlog_fresh.read_carve(pipeline["carve"]).values()
+                     for row in rows})
+    assert shared
+    monkeypatch.setattr(tlog_tranches, "split_groups",
+                        lambda *args, **kwargs: {"tlog.confirm.1": set(shared)})
+    with pytest.raises(ValueError) as error:
+        tlog_fresh.manifests(carve_dir=pipeline["carve"], ident_dir=pipeline["ident"],
+                             fresh_dir=pipeline["fresh"], exposure_dir=pipeline["exposure"])
+    assert PATH_SENTINEL not in str(error.value) and LABEL_SENTINEL not in str(error.value)

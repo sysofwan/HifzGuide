@@ -69,7 +69,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from .staged_audio import (
@@ -154,9 +154,9 @@ CLIP_USES = frozenset({NONPRO_EVALUATION}) | TLOG_USES | TLOG_FRESH_USES
 #: The tlog training pool (#193, S8): a **row-set use**, not a clip or shard use. tlog shards
 #: hold training and evaluation rows side by side, so this use names its rows exactly, by a
 #: predicate over the overlay at ``overlay_commit`` and the count and SHA-256 of their sorted
-#: row keys (:class:`RowSetExposure`, ``exposure/<use>.rows.json``). It is the one external
-#: use that may train; :func:`check_disjoint` still refuses it in every evaluation context and
-#: :func:`check_row_set_disjoint` checks it against every evaluation use.
+#: row keys (:class:`RowSetExposure`, ``exposure/<use>.rows.json``). It is one of the two
+#: external uses that may train; :func:`check_disjoint` still refuses it in every evaluation
+#: context and :func:`check_row_set_disjoint` checks it against every evaluation use.
 TLOG_TRAINING = "tlog.training"
 #: The fresh pool (#337, S1): the training pool minus the three fresh slices' rows, so a
 #: clean-tlog fine-tune trains no row the sealed slices reserved. The retired ``tlog.training``
@@ -555,7 +555,7 @@ def write_clip_use(use: str, rows: Iterable[ClipExposure], directory: Path = EXP
 
 def write_row_set_use(use: str, row_set: RowSetExposure,
                       directory: Path = EXPOSURE_DIR) -> None:
-    """Atomically write the one row-set use, validated first."""
+    """Atomically write one row-set use, validated first."""
     if use not in ROW_SET_USES:
         raise ValueError(f"unknown row-set use {use!r}; the vocabulary is ROW_SET_USES")
     data = asdict(row_set)
@@ -578,6 +578,10 @@ def write_empty(use: str, directory: Path = EXPOSURE_DIR) -> None:
         write_qud_use(use, [], directory)
     elif use in CLIP_USES:
         write_clip_use(use, [], directory)
+    elif use == TLOG_TRAINING_V2:
+        from .tlog_fresh import empty_training_v2_use
+
+        write_row_set_use(use, empty_training_v2_use(), directory)
     elif use in ROW_SET_USES:
         from .tlog_pool import empty_training_use
 
@@ -1393,9 +1397,9 @@ def main() -> None:
     commands.add_parser("describe", help="summarize the committed registry")
     commands.add_parser(
         "tlog-training-disjoint",
-        help="check tlog.training's rows against every evaluation use "
-             "(check_row_set_disjoint: the tlog training pool is a row-set use, which "
-             "check_disjoint refuses by design). A run's launch-time data assertion")
+        help="check the retired tlog.training pool (provenance only since #337) against the "
+             "pre-#337 evaluation uses: check_row_set_disjoint ignores the fresh slices carved "
+             "out of that pool, which a run reads as tlog.training.v2")
     copies = commands.add_parser(
         "copies", help="rewrite the probable-copy screen and the checksum aliases")
     copies.add_argument("--index", type=Path, required=True,
@@ -1446,18 +1450,23 @@ def main() -> None:
         print(describe(load_registry()))
         return
     if args.command == "tlog-training-disjoint":
-        # The training pool is a row-set use: check_disjoint refuses it by design, so this
-        # is the one certified check of it against every evaluation use. Failing loudly is
-        # the point -- it is a launch's data assertion, and a collision must stop the run.
+        # tlog.training is the retired pool: the fresh slices (#337) are carved out of it, so
+        # a run reads tlog.training.v2 and this keeps the old pool's own evidence against the
+        # pre-#337 evaluation uses. Without excluding the slices, the check would collide with
+        # the rows the pool now yields by design rather than with a leak.
         from .tlog_pool import load_training_rows
+        from .tlog_tranches import split_groups
 
+        registry = load_registry()
+        historical = replace(registry, clips={
+            use: clips for use, clips in registry.clips.items() if use not in TLOG_FRESH_USES})
         rows = load_training_rows()
         try:
-            check_row_set_disjoint(rows)
+            check_row_set_disjoint(rows, registry=historical, eval_groups=split_groups())
         except ExposureOverlap as overlap:
-            raise SystemExit(f"tlog.training is not disjoint from evaluation audio: "
-                             f"{overlap}") from None
-        print(f"tlog.training: {len(rows)} rows disjoint from every evaluation use")
+            raise SystemExit(f"tlog.training is not disjoint from the pre-#337 evaluation "
+                             f"audio: {overlap}") from None
+        print(f"tlog.training: {len(rows)} rows disjoint from the pre-#337 evaluation uses")
         return
     if args.command == "staged":
         for use, rows in sorted(staged_exposures(load_staged_clips()).items()):

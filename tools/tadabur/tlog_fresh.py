@@ -239,16 +239,10 @@ def decode(*, carve_dir: Path, out_dir: Path, cache_dir: Path, roles: Sequence[s
     scratch = Path(scratch) if scratch is not None else Path(cache_dir).parent / "decoded"
     records = tlog_pool.decode_rows(selected, d_max=d_max, cache_dir=Path(cache_dir),
                                     scratch=scratch)
-    trees: dict[str, dict[str, list[dict]]] = {
-        role: {split: [] for split in ("clean", "unclean")} for role in roles}
-    for record in records:
-        trees[role_of[tlog_pool.row_key(record)]][record["split"]].append(record)
+    trees = tlog_pool.decoded_trees(records, populations=roles, population_of=role_of)
     base = {**tlog_pool.tree_provenance(pull_request),
             "schema_version": tlog_pool.SCHEMA_VERSION}
-    for role, splits in trees.items():
-        tlog_pool.write_tree(Path(out_dir) / role, splits, base)
-    counts = {role: {split: len(found) for split, found in splits.items()}
-              for role, splits in trees.items()}
+    counts = tlog_pool.write_trees(out_dir, trees, base)
     print(f"fresh decode: {len(records)} rows {json.dumps(counts, sort_keys=True)}", flush=True)
     return counts
 
@@ -266,21 +260,12 @@ def identify(*, carve_dir: Path, decodes_dir: Path, out_dir: Path,
     database, bars, k = tlog_ident.load_identifier()
     base = {**tlog_pool.tree_provenance(pull_request),
             "schema_version": tlog_pool.SCHEMA_VERSION}
-    counts = {}
-    label_files = []
-    for role in roles:
-        decoded = {split: read_jsonl_gz(Path(decodes_dir) / role / f"{split}.jsonl.gz")
-                   for split in ("clean", "unclean")}
-        splits = {split: tlog_pool.identify_rows(rows, database=database, bars=bars, k=k)
-                  for split, rows in decoded.items()}
-        _, over = _at_or_below(carved[role], d_max)
-        for row in over:
-            splits[row["split"]].append(tlog_pool.with_keys(
-                tlog_pool.not_decoded_record(row, d_max=d_max), row))
-        tlog_pool.write_tree(Path(out_dir) / role, splits, base)
-        label_files += [Path(out_dir) / role / f"{split}.jsonl.gz"
-                        for split in ("clean", "unclean")]
-        counts[role] = {split: len(found) for split, found in splits.items()}
+    trees = tlog_pool.identified_trees({role: carved[role] for role in roles},
+                                       decodes_dir=Path(decodes_dir), d_max=d_max,
+                                       database=database, bars=bars, k=k)
+    counts = tlog_pool.write_trees(out_dir, trees, base)
+    label_files = [Path(out_dir) / role / f"{split}.jsonl.gz"
+                   for role in roles for split in ("clean", "unclean")]
     lineage.write_provenance(
         Path(out_dir), kind="label", source="tlog",
         parents=[lineage.base_parent(tlog_ident.BASE_REVISION)],
@@ -313,6 +298,22 @@ def training_v2_predicate(amendment_sha256: str) -> dict[str, str]:
     }
 
 
+#: What a zero-row ``tlog.training.v2`` records before the real carve: it has no rows and no
+#: amendment SHA-256 yet, so it cannot carry the real predicate, and says so rather than
+#: looking like the old pool's.
+PHASE1_PREDICATE = {
+    "text": "phase-1 placeholder: tlog.training.v2 has no rows until the real carve, which "
+            "writes tadabur.tlog_fresh.training_v2_rows and the amendment's SHA-256",
+    "code": "tadabur.tlog_fresh.training_v2_rows",
+}
+
+
+def empty_training_v2_use(repo: Path = ROOT) -> exposure.RowSetExposure:
+    """The zero-row ``tlog.training.v2`` a registry records before the real carve."""
+    return exposure.RowSetExposure(tlog_pool.overlay_data_commit(repo), dict(PHASE1_PREDICATE),
+                                   0, tlog_pool.rows_digest([]))
+
+
 def _manifest_rows(fresh_dir: Path, role: str) -> list[dict]:
     path = Path(fresh_dir) / f"{short(role)}.jsonl"
     return read_jsonl(path) if path.is_file() else []
@@ -338,6 +339,13 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
     carved = read_carve(carve_dir)
     group_keys = {tlog_pool.row_key(row): row["group_key"]
                   for rows in carved.values() for row in rows}
+    old_groups = {group for members in tlog_tranches.split_groups().values()
+                  for group in members}
+    shared = {group for group in group_keys.values() if group in old_groups}
+    if shared:
+        raise ValueError(
+            f"the fresh slices hold {len(shared)} group(s) an old tlog role already reserves; "
+            "a leakage group cannot be both a sealed old role's and a fresh slice's")
     summaries = {}
     split_counts = {}
     label_files = []
@@ -378,7 +386,7 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
     lineage.write_provenance(
         Path(fresh_dir), kind="label", source="tlog",
         parents=[lineage.base_parent(tlog_ident.BASE_REVISION)], data_slices=[record],
-        label_files=label_files)
+        label_files=label_files, repo=ROOT)
     print(f"fresh manifests: {json.dumps(split_counts, sort_keys=True)}", flush=True)
     return summaries
 
@@ -399,7 +407,11 @@ def load_training_v2_rows(registry: exposure.ExposureRegistry | None = None, *,
             f"{exposure.TLOG_TRAINING_V2} has no file in the registry: write it (a zero-row "
             "set before the real carve) before reading it")
     tlog_pool.require_overlay_at(use.overlay_commit, repo)
-    meta = json.loads((Path(fresh_dir) / "meta.json").read_text(encoding="utf-8"))
+    meta_path = Path(fresh_dir) / "meta.json"
+    if not meta_path.is_file():
+        raise ValueError(f"{meta_path} is absent: the real carve has not run, so "
+                         f"{exposure.TLOG_TRAINING_V2} cannot be re-materialised")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
     expected = training_v2_predicate(meta["amendment_sha256"])
     if dict(use.predicate) != expected:
         raise ValueError(f"{exposure.TLOG_TRAINING_V2}: the recorded predicate is "

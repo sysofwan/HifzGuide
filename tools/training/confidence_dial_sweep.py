@@ -16,9 +16,10 @@ The report has one row per model, scoring, FT fold set and τ:
   planted mistake, a hard case, or ``none``; #345 chooses the headline source.
 * ``false_flags`` -- per **label source**, the words a verdict calls correct that a gated flag
   shows anyway. Exact for the labelled words; unlabelled words are not counted as anything.
-* ``false_flags_weighted`` -- the same per source, HT-weighted: ``flagged_weight`` over that
-  source's declared ``exposure_pages`` (the pages its sampling population covers, never selected
-  by verdicts) is the estimated false flags per page for the population it samples.
+* ``false_flags_weighted`` -- the same per source, HT-weighted: ``correct_weight`` and
+  ``flagged_weight`` always; ``false_flags_per_page`` only when the manifest declares that
+  source's ``exposure`` (the pages its sampling population covers). Without a declaration the
+  estimate is null, never inferred from which sampled words happen to be labelled.
 
 ``strict`` is the headline scoring and ``shipped_default`` the secondary; the FT fold test runs
 each of :data:`training.muraja_policy.FT_FOLD_GROUPS` alone and all together beside no fold.
@@ -257,14 +258,14 @@ def _false_flags(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
 def _weighted_false_flags(
     group: Sequence[DialWord], tau: float, exposure: Mapping[str, int] | None
 ) -> dict[str, dict]:
-    """Per label source, the HT-weighted false flags over that source's exposure pages.
+    """Per label source, the HT-weighted false flags and, only if declared, the estimate per page.
 
     A label's ``weight`` is how many words of the population it stands for, so the sum over the
-    flagged correct words estimates the false flags among that population. The exposure is a
-    property of the sampling design, never of the verdicts: ``exposure[source]`` is the pages the
-    population was sampled over (manifest ``exposure``), and undeclared it falls back to the pages
-    where the source has *any* label -- mistakes included, so turning a verdict correct cannot
-    move the denominator. ``flagged_weight / exposure_pages`` is the estimate per page.
+    flagged correct words estimates the false flags among that population. The estimate needs the
+    sampling design's page exposure, which no sampled word can supply: ``exposure[source]`` is the
+    pages the population was sampled over. Without it ``exposure_pages`` and
+    ``false_flags_per_page`` are null -- the weighted totals stay, but no population rate is
+    inferred from which sampled words happened to be labelled.
     """
     by_source: dict[str, list[DialWord]] = defaultdict(list)
     for word in group:
@@ -274,17 +275,41 @@ def _weighted_false_flags(
     out = {}
     for source, labeled in sorted(by_source.items()):
         correct = [word for word in labeled if word.label == CORRECT]
-        pages = declared.get(source)
-        if pages is None:
-            pages = len({word.page for word in labeled})
         flagged = math.fsum(word.weight for word in correct if _gated(word, tau))
+        pages = declared.get(source)
         out[source] = {
             "correct_weight": math.fsum(word.weight for word in correct),
             "flagged_weight": flagged,
             "exposure_pages": pages,
-            "false_flags_per_page": flagged / pages if pages else 0.0,
+            "false_flags_per_page": flagged / pages if pages else None,
         }
     return out
+
+
+def _checked_exposure(
+    exposure: Mapping[str, int] | None, sources: Iterable[str]
+) -> dict[str, int] | None:
+    """The declared per-source exposure, refused unless it is counts of real label sources.
+
+    A count must be a positive integer; a key no sampled label uses is refused rather than
+    silently ignored, because a misspelled source would otherwise read as "no declaration" and
+    the typo would hide the missing population denominator.
+    """
+    if exposure is None:
+        return None
+    if not isinstance(exposure, Mapping):
+        raise ValueError(f"exposure must map each label source to its page count, got {exposure!r}")
+    known = set(sources)
+    for source, pages in exposure.items():
+        if isinstance(pages, bool) or not isinstance(pages, int) or pages <= 0:
+            raise ValueError(
+                f"{source!r}: exposure_pages must be a positive integer, got {pages!r}")
+    if unknown := sorted(set(exposure) - known):
+        raise ValueError(
+            f"exposure names {unknown}, which no labelled word uses; a misspelled source would "
+            f"hide its population denominator (label sources here: {sorted(known)})"
+        )
+    return dict(exposure)
 
 
 def sweep_rows(
@@ -294,10 +319,11 @@ def sweep_rows(
     """One row per model, scoring, fold set and τ; sorted, independent of the words' order.
 
     ``exposure`` maps a label source to the pages its sampling population covers
-    (:func:`training.confidence_dial_run.run` reads it from the manifest); the weighted
-    false-flag estimate uses it so its denominator cannot be moved by verdicts.
+    (:func:`training.confidence_dial_run.run` reads it from the manifest). A source without a
+    declared count gets weighted totals but no population false-flags-per-page estimate.
     """
     groups: dict[tuple[str, str, str], list[DialWord]] = defaultdict(list)
+    sources: set[str] = set()
     for word in words:
         measured_margin(word.item, word.word, word.margin)
         if word.label not in (NO_LABEL, *VERDICTS):
@@ -305,7 +331,10 @@ def sweep_rows(
                 f"{word.item!r} word {word.word}: {word.label!r} is not a verdict; "
                 f"expected {NO_LABEL!r} or one of {VERDICTS}"
             )
+        if word.label in VERDICTS:
+            sources.add(word.label_source)
         groups[(word.model, word.scoring, word.fold)].append(word)
+    declared = _checked_exposure(exposure, sources)
     rows = []
     for (model, scoring, fold), group in sorted(groups.items()):
         pages = len({word.page for word in group})
@@ -321,23 +350,10 @@ def sweep_rows(
                 "flags_per_page": flags / pages if pages else 0.0,
                 "catches": _catches(group, tau),
                 "false_flags": _false_flags(group, tau),
-                "false_flags_weighted": _weighted_false_flags(group, tau, exposure),
+                "false_flags_weighted": _weighted_false_flags(group, tau, declared),
             })
     rows.sort(key=lambda row: (row["model"], row["scoring"], row["fold"], row["tau"]))
     return rows
-
-
-def _checked_exposure(exposure: Mapping[str, int] | None) -> dict[str, int] | None:
-    """The declared per-source page exposure, refused unless every value is a positive count."""
-    if exposure is None:
-        return None
-    if not isinstance(exposure, Mapping):
-        raise ValueError(f"exposure must map each label source to its page count, got {exposure!r}")
-    for source, pages in exposure.items():
-        if isinstance(pages, bool) or not isinstance(pages, int) or pages <= 0:
-            raise ValueError(
-                f"{source!r}: exposure_pages must be a positive integer, got {pages!r}")
-    return dict(exposure)
 
 
 def sweep_report(
@@ -352,8 +368,8 @@ def sweep_report(
     manifest's weights and decode protocol were measured under (``confidence_dial_run``); it
     and ``audio`` (item key → the audio's SHA-256) are persisted with the report so the
     numbers stay bound to the thing that produced them. ``exposure`` is the sampling
-    population's declared page count per label source, which the weighted false-flag estimate
-    divides by.
+    population's declared page count per label source; only a source it names gets a population
+    false-flags-per-page estimate, and it must name real label sources.
     """
     require_baseline_model(model)
     taus = list(taus)
@@ -366,7 +382,7 @@ def sweep_report(
             f"the sweep grades new work at {mp.CURRENT_COMMIT}, not the frozen pin "
             f"{mp.MURAJA_COMMIT[:7]}"
         )
-    rows = sweep_rows(words, taus, exposure=_checked_exposure(exposure))
+    rows = sweep_rows(words, taus, exposure=exposure)
     for row in rows:
         if row["tau"] == -math.inf:
             row["tau"] = None
@@ -408,12 +424,14 @@ def _catches_cell(catches: Mapping[str, Mapping]) -> str:
 def _false_cell(false_flags: Mapping[str, Mapping], weighted: Mapping[str, Mapping]) -> str:
     if not false_flags:
         return "—"
-    return "; ".join(
-        f"{source} {entry['flagged']}/{entry['correct']} "
-        f"(est. {weighted[source]['false_flags_per_page']:.3f}/page "
-        f"over {weighted[source]['exposure_pages']} pages)"
-        for source, entry in false_flags.items()
-    )
+    cells = []
+    for source, entry in false_flags.items():
+        estimate = weighted[source]
+        pages = estimate["exposure_pages"]
+        rate = ("est. unavailable (no declared exposure)" if pages is None else
+                f"est. {estimate['false_flags_per_page']:.3f}/page over {pages} pages")
+        cells.append(f"{source} {entry['flagged']}/{entry['correct']} ({rate})")
+    return "; ".join(cells)
 
 
 def _identity_cell(identity: Mapping) -> str:

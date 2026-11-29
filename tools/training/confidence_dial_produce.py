@@ -9,11 +9,12 @@ ends of that contract:
   log-posteriors (:meth:`~training.decoding.Decoder.span_log_posteriors`) that
   :func:`training.confidence_dial.word_margins` turns into per-word margins -- and writes the
   producer record beside them: the baseline's canonical reference, its weights identity (a
-  checkpoint's SHA-256 or the hub commit the load resolved to) and both decode fingerprints.
+  checkpoint's SHA-256 or the hub commit the load resolved to), both decode fingerprints, and,
+  for a revision-pinned checkpoint load, the feature extractor's ``feature_revision``.
 * :func:`require_producer` is the grading boundary: the runner refuses a manifest with no
-  producer, one produced by another baseline, or one whose reference, weights identity or
-  fingerprints do not match the model asked for. Without it a base decode could be reported as
-  ``h448`` and nothing downstream could tell.
+  producer, one produced by another baseline, or one whose reference, weights identity,
+  revision or fingerprints do not match the model asked for. Without it a base decode could be
+  reported as ``h448`` and nothing downstream could tell.
 
 Only the two clean baselines are produced (:data:`training.confidence_dial_sweep.BASELINE_MODELS`),
 their canonical references being :data:`training.truth_baseline.DEFAULT_MODELS`. The fresh-look
@@ -77,13 +78,14 @@ def _is_hub(ref: str) -> bool:
 def _resolved_pin(name: str, ref: str, *, what: str) -> str | None:
     """The revision ``name`` pins ``ref`` to (``ref@revision``), or None for the bare reference.
 
-    A hub load may name the revision it fetched; a checkpoint has no revision to pin. Any other
-    name is another model and is refused, so a pinned load keeps its evidence rather than
-    having the pin silently stripped.
+    Both loader paths can pin: a hub load fetches its weights at the revision, a checkpoint load
+    fetches its teacher feature extractor at it (``Decoder.load`` records both as
+    ``<ref>@<revision>``). Any other name is another model and is refused, so a pinned load keeps
+    its evidence rather than having the pin silently stripped.
     """
     if name == ref:
         return None
-    if _is_hub(ref) and name.startswith(f"{ref}@"):
+    if name.startswith(f"{ref}@"):
         revision = name[len(ref) + 1:]
         if not revision or revision != revision.strip():
             raise ValueError(f"{what} records an empty or padded revision pin {revision!r}")
@@ -156,23 +158,26 @@ def produce(sources: Sequence[AudioItem], *, model: str, decoder) -> dict:
     pin = _resolved_pin(loaded, ref, what=f"{model}'s decoder")
     identity = model_identity(ref, decoder)
     _require_identity(ref, identity)
-    if pin is not None and pin != identity["hub_revision"]:
-        raise ValueError(
-            f"{model} is pinned to {pin!r}, but the load resolved {identity['hub_revision']!r}; "
-            "pin the resolved commit so the pin and the identity are the same revision"
-        )
-    return {
-        "producer": {
-            "model": model,
-            "model_ref": ref,
-            "identity": identity,
-            "fingerprints": {
-                "checks": decoder.fingerprint(APP_CHECKS).as_dict(),
-                "posteriors": decoder.fingerprint(SPANS).as_dict(),
-            },
+    producer = {
+        "model": model,
+        "model_ref": ref,
+        "identity": identity,
+        "fingerprints": {
+            "checks": decoder.fingerprint(APP_CHECKS).as_dict(),
+            "posteriors": decoder.fingerprint(SPANS).as_dict(),
         },
-        "items": [_produced_item(decoder, source) for source in sources],
     }
+    if _is_hub(ref):
+        # the pin is the weights revision too, and the identity records that same commit
+        if pin is not None and pin != identity["hub_revision"]:
+            raise ValueError(
+                f"{model} is pinned to {pin!r}, but the load resolved {identity['hub_revision']!r}"
+                "; pin the resolved commit so the pin and the identity are the same revision"
+            )
+    elif pin is not None:
+        # the checkpoint's weights are its SHA-256; the pin is only its feature extractor's
+        producer["feature_revision"] = pin
+    return {"producer": producer, "items": [_produced_item(decoder, source) for source in sources]}
 
 
 def require_producer(manifest: Mapping, model: str) -> dict:
@@ -181,8 +186,9 @@ def require_producer(manifest: Mapping, model: str) -> dict:
     Refuses a missing producer, another baseline's record, an identity that is not that
     baseline's immutable weights record, fingerprints of another model, revision or decode mode,
     fingerprints whose shared numerical settings disagree (they cannot come from one decoder),
-    an unsupported inference policy, and an item with no audio digest. Called before anything is
-    graded, so no table can be written from weights the report does not name.
+    an unsupported inference policy, a checkpoint pin that disagrees with its recorded feature
+    revision, and an item with no audio digest. Called before anything is graded, so no table can
+    be written from weights the report does not name.
     """
     ref = baseline_ref(model)
     producer = manifest.get("producer")
@@ -227,10 +233,21 @@ def require_producer(manifest: Mapping, model: str) -> dict:
             f"({pins['checks']!r} vs {pins['posteriors']!r}); they cannot be one decoder"
         )
     pin = pins["checks"]
-    if pin is not None and pin != identity["hub_revision"]:
+    feature_revision = producer.get("feature_revision")
+    if _is_hub(ref):
+        if feature_revision is not None:
+            raise ValueError(
+                f"hub baseline {ref!r} records feature_revision {feature_revision!r}; only a "
+                "pinned checkpoint load has a separately pinned feature extractor")
+        if pin is not None and pin != identity["hub_revision"]:
+            raise ValueError(
+                f"the manifest's fingerprints pin {pin!r}, but its weights identity is "
+                f"{identity['hub_revision']!r}; the pin and the identity must be one revision"
+            )
+    elif feature_revision != pin:
         raise ValueError(
-            f"the manifest's fingerprints pin {pin!r}, but its weights identity is "
-            f"{identity['hub_revision']!r}; the pin and the identity must be one revision"
+            f"the manifest's fingerprints pin {pin!r}, but its feature_revision is "
+            f"{feature_revision!r}; the checkpoint's feature-extractor revision must be the pin"
         )
     # ``model`` is shared too, so a comparison covers both the baseline and its revision.
     mismatched = [

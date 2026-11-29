@@ -177,3 +177,41 @@ def test_a_fingerprint_pin_that_disagrees_with_the_identity_is_refused():
         fingerprint["model"] = f"{BASE_REF}@{'b' * 40}"
     with pytest.raises(ValueError, match="pin and the identity"):
         require_producer(produced, "base")
+
+
+def _h448_checkpoint(tmp_path, monkeypatch) -> str:
+    """A staged h448 checkpoint, bound as the baseline's canonical reference for this test."""
+    checkpoint = tmp_path / "checkpoint.pt"
+    checkpoint.write_bytes(b"h448 weights")
+    monkeypatch.setitem(truth_baseline.DEFAULT_MODELS, "h448", str(checkpoint))
+    return str(checkpoint)
+
+
+def test_a_revision_pinned_checkpoint_decoder_round_trips_with_its_feature_revision(
+    tmp_path, monkeypatch
+):
+    ref = _h448_checkpoint(tmp_path, monkeypatch)
+    pinned = f"{ref}@{REVISION}"
+    produced = produce([_source()], model="h448", decoder=FakeDecoder(pinned))
+
+    assert produced["producer"]["identity"] == {
+        "model_ref": ref, "checkpoint_sha256": sha256(b"h448 weights").hexdigest()}
+    assert produced["producer"]["feature_revision"] == REVISION
+    assert produced["producer"]["fingerprints"]["checks"]["model"] == pinned
+    assert require_producer(produced, "h448") == produced["producer"]
+
+
+def test_a_checkpoint_feature_revision_that_disagrees_with_the_pin_is_refused(tmp_path, monkeypatch):
+    ref = _h448_checkpoint(tmp_path, monkeypatch)
+    produced = produce([_source()], model="h448", decoder=FakeDecoder(f"{ref}@{REVISION}"))
+    produced["producer"]["feature_revision"] = "c" * 40
+    with pytest.raises(ValueError, match="feature_revision"):
+        require_producer(produced, "h448")
+
+
+def test_a_pinned_checkpoint_manifest_without_its_feature_revision_is_refused(tmp_path, monkeypatch):
+    ref = _h448_checkpoint(tmp_path, monkeypatch)
+    produced = produce([_source()], model="h448", decoder=FakeDecoder(f"{ref}@{REVISION}"))
+    del produced["producer"]["feature_revision"]
+    with pytest.raises(ValueError, match="feature_revision"):
+        require_producer(produced, "h448")

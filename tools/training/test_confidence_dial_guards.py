@@ -19,6 +19,7 @@ from training.confidence_dial_sweep import (
     DialWord,
     WordLabel,
     manifest_items,
+    render_markdown,
     sweep_report,
     sweep_rows,
 )
@@ -100,7 +101,8 @@ def test_the_ht_weighted_false_flags_per_page_follow_the_flagged_word_s_weight()
         _word(page=13, word=1, margin=5.0, flagged=True, label="correct", source="owner_panel",
               weight=1.0),
     ]
-    heavy, light = (sweep_rows(words, [-math.inf])[0] for words in (flagged_heavy, flagged_light))
+    heavy, light = (sweep_rows(words, [-math.inf], exposure={"owner_panel": 2})[0]
+                    for words in (flagged_heavy, flagged_light))
     # the raw counts cannot tell the two panels apart; the weights can
     assert heavy["false_flags"]["owner_panel"] == light["false_flags"]["owner_panel"]
     assert heavy["false_flags"]["owner_panel"] == {"correct": 2, "flagged": 1, "rate": 0.5}
@@ -116,7 +118,8 @@ def test_the_ht_weighted_false_flags_per_page_follow_the_flagged_word_s_weight()
 def test_the_weighted_totals_keep_the_sources_separate():
     ws = [_word(word=1, margin=5.0, flagged=True, label="correct", source="owner_panel", weight=4.0),
           _word(word=2, margin=5.0, flagged=True, label="correct", source="hard_case", weight=1.0)]
-    (row,) = sweep_rows(ws, [-math.inf])
+    (row,) = sweep_rows(ws, [-math.inf],
+                        exposure={"owner_panel": 1, "hard_case": 1})
     assert row["false_flags_weighted"] == {
         "hard_case": {"correct_weight": 1.0, "flagged_weight": 1.0, "exposure_pages": 1,
                       "false_flags_per_page": 1.0},
@@ -182,8 +185,10 @@ def test_the_exposure_denominator_is_unchanged_by_a_verdict_on_another_page():
                     weight=100.0)
     mistake = _word(page=13, margin=0.0, flagged=False, label="mistake", source="owner_panel")
     correct = _word(page=13, margin=0.0, flagged=False, label="correct", source="owner_panel")
-    as_mistake = sweep_rows([flagged, mistake], [-math.inf])[0]
-    as_correct = sweep_rows([flagged, correct], [-math.inf])[0]
+    as_mistake = sweep_rows([flagged, mistake], [-math.inf],
+                            exposure={"owner_panel": 2})[0]
+    as_correct = sweep_rows([flagged, correct], [-math.inf],
+                            exposure={"owner_panel": 2})[0]
 
     assert as_mistake["pages"] == as_correct["pages"] == 2
     assert as_mistake["false_flags_weighted"]["owner_panel"]["exposure_pages"] == 2
@@ -191,6 +196,22 @@ def test_the_exposure_denominator_is_unchanged_by_a_verdict_on_another_page():
     # the same 100 weighted false flags, now with one more correct verdict and no more flags
     assert as_correct["false_flags_weighted"]["owner_panel"]["exposure_pages"] == 2
     assert as_correct["false_flags_weighted"]["owner_panel"]["false_flags_per_page"] == 50.0
+
+
+def test_a_source_without_a_declared_exposure_gets_no_population_estimate():
+    # a two-page sampling population, only page 12's correct word labelled and flagged, page 13's
+    # population words unlabelled: the estimate needs the design's exposure, not the label pages
+    flagged = _word(page=12, margin=5.0, flagged=True, label="correct", source="owner_panel",
+                    weight=100.0)
+    unlabelled = _word(page=13, margin=5.0, flagged=False, label="none")
+    (row,) = sweep_rows([flagged, unlabelled], [-math.inf])
+    assert row["pages"] == 2
+    assert row["false_flags_weighted"]["owner_panel"] == {
+        "correct_weight": 100.0, "flagged_weight": 100.0,
+        "exposure_pages": None, "false_flags_per_page": None}
+    text = render_markdown(sweep_report([flagged, unlabelled], [-math.inf], model="base",
+                                        commit=mp.CURRENT_COMMIT))
+    assert "est. unavailable" in text and "est. 100.000" not in text
 
 
 def test_a_declared_exposure_carries_pages_with_no_label():
@@ -207,6 +228,13 @@ def test_an_exposure_that_is_not_a_positive_count_is_refused(pages):
     with pytest.raises(ValueError, match="exposure_pages"):
         sweep_report([], [0.0], model="base", commit=mp.CURRENT_COMMIT,
                      exposure={"owner_panel": pages})
+
+
+def test_a_misspelled_exposure_source_is_refused():
+    flagged = _word(page=12, margin=5.0, flagged=True, label="correct", source="owner_panel",
+                    weight=100.0)
+    with pytest.raises(ValueError, match="owner_panle"):
+        sweep_rows([flagged], [-math.inf], exposure={"owner_panle": 2})
 
 
 # --- the producer identity is a usable weights record, not a filled field ----------------------

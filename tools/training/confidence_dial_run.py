@@ -15,9 +15,9 @@ the harness: item keys and label sources are text this run reads from disk, so e
 is refused there rather than only in the report. A word's margin can be negative, so the first
 default τ is ``-inf`` (written as JSON ``null``: the harness's own baseline); any other τ may be
 a finite number or ``-inf``, never NaN or ``+inf``. The optional ``exposure`` maps each label
-source to the pages its sampling population covers; the weighted false-flag estimate divides by
-it, so a verdict cannot move the denominator. Undeclared, it falls back to the pages that source
-has labels on.
+source to the pages its sampling population covers; only a source it names gets a population
+false-flags-per-page estimate, and a key no label source uses is refused. Without a declaration
+the weighted totals stay but the estimate is null: it is never inferred from sampled labels.
 
 Manifest (JSON)::
 

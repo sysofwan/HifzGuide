@@ -54,6 +54,11 @@ wandb/
 !tools/tadabur/listening_session/worklist.jsonl
 !tools/tadabur/listening_session/verdicts.jsonl
 !tools/tadabur/listening_session/review.jsonl
+# The owner truth panel (#339): the blind worklist, the owner's verdicts and the review list.
+# The draw's key is draw.json beside them; all of it is human data or bound to it.
+!tools/tadabur/truth_panel/worklist.jsonl
+!tools/tadabur/truth_panel/verdicts.jsonl
+!tools/tadabur/truth_panel/review.jsonl
 # Word snips (#264): each worklist item's excerpt, built from the committed word times before
 # any listening and committed beside the worklist it serves.
 !tools/tadabur/**/snips.jsonl

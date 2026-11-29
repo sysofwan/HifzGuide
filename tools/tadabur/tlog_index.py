@@ -303,9 +303,15 @@ def provenance(code_sha: str, pull_request: int | None = None) -> dict:
 
 
 def repo_relative(path: Path, repo: Path = REPO_ROOT) -> str:
-    """``path`` inside the checkout as a repo-relative string; a file outside it unchanged."""
+    """``path`` inside the checkout as a repo-relative string; a file outside it, absolute.
+
+    One convention, so a recorded input resolves the same way wherever it is read from: a
+    repository file is relative to the repository root, and a file outside the checkout is
+    resolved against the working directory that named it, never left as a bare relative path.
+    """
+    path = Path(path).resolve()
     try:
-        return str(Path(path).resolve().relative_to(repo))
+        return str(path.relative_to(repo))
     except ValueError:
         return str(path)
 

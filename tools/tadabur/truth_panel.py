@@ -29,8 +29,12 @@ The gate, and why a real run refuses today
 **committed, owner-approved** amendment (:func:`tadabur.tlog_fresh.require_approved_amendment`) —
 ``docs/tlog-fresh-slices-amendment.md``, which lands with the real carve. A synthetic or test-salt
 slice passes only behind ``allow_synthetic=True``, and the manifest then says ``"synthetic": true``.
-A run reads only ``fresh_dir/look.jsonl``, ``meta.json`` and ``provenance.json``; the sealed
-``fresh.confirm.*`` manifests are never opened.
+The slice's own producer record must name the base teacher as the only parent, bind the look
+manifest's digest and carry a carve record whose amendment, salt and bounds are the meta's, so a
+copied amendment hash is not a slice; a salt that calls itself a test refuses. A run reads only
+``fresh_dir/look.jsonl``, ``meta.json`` and ``provenance.json``; the sealed ``fresh.confirm.*``
+manifests are never opened. The CLI refuses to read a decode or ident tree whose producer record
+does not name the pinned base teacher and bind its files.
 
 The draw takes the teacher's decode per row and the reference provider as arguments, so this
 module never loads a model and never phonetizes: the caller owns both. The CLI reads the teacher's
@@ -43,6 +47,7 @@ Usage (from ``tools/``; the last line, on a real slice, writes the committed pan
 
   python -m tadabur.truth_panel draw --fresh-dir /scratch/fresh --out-dir /scratch/panel \\
       --decodes-dir /scratch/fresh-decodes --ident-dir /scratch/ident \\
+      --flag-rule module:function \\
       --seed S --random 40 --teacher-flagged 40 --teacher-passed 40
 
   python -m tadabur.tashkeel_audit_ui --panel tadabur/truth_panel/worklist.jsonl \\
@@ -56,6 +61,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import hashlib
+import importlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -311,12 +317,18 @@ def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
 # --- the gate -----------------------------------------------------------------------------------
 
 
+_TEST_LABEL = re.compile(r"\b(test|synthetic|fixture)\b", re.IGNORECASE)
+
+
 def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
                      allow_synthetic: bool) -> str:
     """The amendment SHA-256 the slice records, once a real run's gate has passed.
 
-    A real run needs the committed, approved amendment and a slice bound to it; the sealed
-    confirm manifests are not read. ``allow_synthetic`` skips the gate for a test-salt slice."""
+    A real run needs the committed, approved amendment **and** the slice's own producer record:
+    its provenance must name the pinned base teacher as the only parent, bind the look
+    manifest's digest, and carry a carve record whose amendment, salt and bounds are the
+    meta's. A copied amendment hash without that record refuses, and a slice that calls itself
+    a test salt refuses. The sealed confirm manifests are never read."""
     meta_path = Path(fresh_dir) / "meta.json"
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -332,12 +344,78 @@ def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
         raise ValueError(
             f"{meta_path} is bound to amendment {recorded}, not the approved {approved}: a "
             "synthetic or test-salt slice draws only behind allow_synthetic")
-    provenance = Path(fresh_dir) / lineage.FILENAME
-    if provenance.is_file():
-        hits = lineage.forbidden_hits(json.loads(provenance.read_text(encoding="utf-8")))
-        if hits:
-            raise ValueError(f"{provenance} names excluded lineage: {'; '.join(hits)}")
+    salt, bounds = meta.get("salt"), meta.get("bounds")
+    if not isinstance(salt, str) or not salt or _TEST_LABEL.search(salt):
+        raise ValueError(f"{meta_path} records no real carve salt ({salt!r}); a test-salt "
+                         "slice draws only behind allow_synthetic")
+    if not isinstance(bounds, list) or len(bounds) != len(tlog_fresh.FRESH_ROLES):
+        raise ValueError(f"{meta_path} records no fresh carve bounds")
+    _require_producer(fresh_dir, approved, salt, bounds, repo)
     return recorded
+
+
+def _provenance_look_file(record: Mapping, fresh_dir: Path, repo: Path) -> str | None:
+    """The digest the slice's producer binds for its look manifest, or ``None``."""
+    look = (Path(fresh_dir) / "look.jsonl").resolve()
+    for entry in record.get("label_files") or ():
+        try:
+            path = Path(entry["path"])
+            if not path.is_absolute():
+                path = repo / path
+            if path.resolve() == look:
+                return entry["sha256"]
+        except (KeyError, TypeError):
+            continue
+    return None
+
+
+def _require_producer(fresh_dir: Path, approved: str, salt: str, bounds: list,
+                      repo: Path) -> None:
+    """Refuse a real slice whose own producer record does not authenticate its inputs."""
+    path = Path(fresh_dir) / lineage.FILENAME
+    if not path.is_file():
+        raise ValueError(f"{path} is absent: a real draw needs the fresh slice's producer "
+                         "record; a test-salt slice draws only behind allow_synthetic")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(record, Mapping):
+        raise ValueError(f"{path} is not a producer record")
+    hits = lineage.forbidden_hits(record)
+    if hits:
+        raise ValueError(f"{path} names excluded lineage: {'; '.join(hits)}")
+    if record.get("parents") != [lineage.base_parent(tlog_ident.BASE_REVISION)]:
+        raise ValueError(f"{path}: the fresh slice is not the pinned base teacher's label run")
+    look = Path(fresh_dir) / "look.jsonl"
+    if _provenance_look_file(record, fresh_dir, repo) != sha256_file(look):
+        raise ValueError(f"{path} does not bind {look}'s digest")
+    carves = [entry for entry in record.get("data_slices") or ()
+              if isinstance(entry, Mapping) and entry.get("amendment_sha256") == approved]
+    if not carves:
+        raise ValueError(f"{path} records no carve bound to the approved amendment")
+    carve = carves[0]
+    if carve.get("salt") != salt or list(carve.get("bounds") or ()) != list(bounds):
+        raise ValueError(f"{path}: the carve salt or bounds are not the meta's")
+
+
+def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str) -> list[dict]:
+    """Refuse unchecked decode/ident producers, and cite the inputs' checked digests.
+
+    The decode tree must name the pinned base teacher and the identification run's producer
+    record must bind its look tree files' digests, exactly as the fresh manifests require."""
+    tlog_fresh._require_decode_producer(Path(decodes_dir), (role,))
+    _, digests = tlog_fresh._ident_producer(Path(ident_dir))
+    paths = sorted((Path(ident_dir) / role).glob("*.jsonl.gz"))
+    if not paths:
+        raise ValueError(f"no {role} identification tree under {ident_dir}")
+    for tree in paths:
+        if digests.get(str(tree.resolve())) != sha256_file(tree):
+            raise ValueError(f"{tree}: the identification producer record does not bind "
+                             "this tree's digest")
+    decode_meta = Path(decodes_dir) / role / "meta.json"
+    return [
+        {"role": f"{role}.decodes", "path": str(decode_meta), "sha256": sha256_file(decode_meta)},
+        {"role": f"{role}.ident", "path": str(Path(ident_dir) / lineage.FILENAME),
+         "sha256": sha256_file(Path(ident_dir) / lineage.FILENAME)},
+    ]
 
 
 # --- the run ------------------------------------------------------------------------------------
@@ -346,7 +424,7 @@ def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
 def _draw_slice(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
                 reference_of: Callable[[Mapping], tuple], seed: str, sizes: Mapping[str, int],
                 is_flagged: Callable[[dict], bool], amendment_sha256: str, synthetic: bool,
-                repo: Path) -> dict:
+                repo: Path, flag_rule: str, citations: Sequence[Mapping] = ()) -> dict:
     """Draw and write the manifest, the blind worklist and the run's provenance."""
     look_path = Path(fresh_dir) / "look.jsonl"
     look_rows = read_jsonl(look_path)
@@ -355,6 +433,7 @@ def _draw_slice(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
         **draw_panel(frame, seed=seed, sizes=sizes, is_flagged=is_flagged),
         "synthetic": synthetic,
         "skipped": skipped,
+        "flag_rule": flag_rule,
         "look_manifest_sha256": sha256_file(look_path),
         "amendment_sha256": amendment_sha256,
     }
@@ -362,7 +441,7 @@ def _draw_slice(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
     lineage.write_provenance(
         out_dir, kind="label", source="tlog",
         parents=[lineage.base_parent(tlog_ident.BASE_REVISION)],
-        data_slices=[{"role": "fresh.look", "rows": len(look_rows)}],
+        data_slices=[{"role": "fresh.look", "rows": len(look_rows)}, *citations],
         label_files=[look_path], repo=repo)
     write_json(manifest, out_dir / "draw.json")
     by_id = {item["item_id"]: item for item in frame}
@@ -386,32 +465,53 @@ def run_draw(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
     amendment_sha256 = _slice_amendment(fresh_dir, amendment, repo, allow_synthetic)
     return _draw_slice(out_dir, fresh_dir=fresh_dir, decodes=decodes, reference_of=reference_of,
                        seed=seed, sizes=sizes, is_flagged=is_flagged,
-                       amendment_sha256=amendment_sha256, synthetic=allow_synthetic, repo=repo)
+                       amendment_sha256=amendment_sha256, synthetic=allow_synthetic, repo=repo,
+                       flag_rule=getattr(is_flagged, "__name__", "callable"))
 
 
 # --- the CLI ------------------------------------------------------------------------------------
 
 
-def _flagged_by_disagreement(item: dict) -> bool:
-    """Phase 1's flag rule: the teacher's whole-clip decode differs from the reference.
+MISMATCH_RULE = "teacher-decode-mismatch"
 
-    #338's dial threshold replaces it; the draw takes the rule as a parameter, and this is only
-    what the CLI chooses until the dial lands."""
+
+def _teacher_decode_mismatch(item: dict) -> bool:
+    """The synthetic flag rule: the teacher's whole-clip decode differs from the reference.
+
+    Whole-clip inequality flags every item of a clip when one mark differs, so a real draw may
+    not use it: #338's thresholded rule lands as a ``module:function`` rule. The draw takes the
+    rule as a parameter, and the CLI records the rule it used in the manifest."""
     return item["teacher"] != item["reference"]
 
 
+def _flag_rule(spec: str) -> Callable[[dict], bool]:
+    """The CLI's flag rule: the synthetic mismatch rule, or ``module:function``."""
+    if spec == MISMATCH_RULE:
+        return _teacher_decode_mismatch
+    module_name, _, attribute = spec.partition(":")
+    try:
+        rule = getattr(importlib.import_module(module_name), attribute) if attribute else None
+    except ImportError as error:
+        raise ValueError(f"cannot import the flag rule {spec!r}: {error}") from error
+    if not callable(rule):
+        raise ValueError(f"{spec!r} is not a module:function flag rule")
+    return rule
+
+
 def _look_inputs(decodes_dir: Path, ident_dir: Path
-                 ) -> tuple[dict[tuple, str], Callable[[Mapping], tuple]]:
-    """The fresh look slice's teacher decodes and its clip reference provider.
+                 ) -> tuple[dict[tuple, str], Callable[[Mapping], tuple], list[dict]]:
+    """The fresh look slice's teacher decodes, its clip reference provider and the checked
+    inputs' citations.
 
     The decodes come from the **decode** tree ``tlog_fresh.decode`` writes
     (``<decodes-dir>/fresh.look``): its rows alone carry ``spans``. The labels and word windows
     come from the **identification** tree (``<ident-dir>/fresh.look``); the two are joined on
-    the row key."""
+    the row key. Both producers are checked (:func:`_checked_inputs`)."""
     from .listening_session import uthmani_tanween  # lazy: quran-transcript
     from .waqf_segments import hafs_segment_reference, uthmani_words
 
     role = tlog_fresh.FRESH_ROLES[0]
+    citations = _checked_inputs(decodes_dir, ident_dir, role)
     decoded = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(decodes_dir)),
                           "fresh decode tree")
     ident = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(ident_dir)),
@@ -436,7 +536,7 @@ def _look_inputs(decodes_dir: Path, ident_dir: Path
         reference, offsets = realized(window)
         return reference, offsets, tanween_of(label)[word_from:word_to + 1]
 
-    return decodes, reference_of
+    return decodes, reference_of, citations
 
 
 def _by_row_key(rows: Iterable[Mapping], where: str) -> dict[tuple, Mapping]:
@@ -463,9 +563,9 @@ def build_parser() -> argparse.ArgumentParser:
     draw.add_argument("--decodes-dir", type=Path, default=None,
                       help="the fresh decode tree directory (tlog_fresh.decode's out-dir): "
                            "its fresh.look rows carry the teacher's spans")
-    draw.add_argument("--ident-dir", type=Path, default=tlog_pool.IDENT_DIR,
+    draw.add_argument("--ident-dir", type=Path, default=None,
                       help="the fresh identification tree directory (tlog_fresh.identify's "
-                           f"out-dir), default: {tlog_pool.IDENT_DIR}")
+                           "out-dir); required")
     draw.add_argument("--seed", default=None, help="the draw's salt; a re-draw needs it")
     draw.add_argument("--random", dest="random_size", type=int, default=None,
                       help="the random stratum's size")
@@ -473,6 +573,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="the teacher-flagged stratum's size")
     draw.add_argument("--teacher-passed", dest="teacher_passed_size", type=int, default=None,
                       help="the teacher-passed stratum's size")
+    draw.add_argument("--flag-rule", default=None,
+                      help=f"the flag rule: {MISMATCH_RULE} (a synthetic-test choice only) or "
+                           "module:function called with each frame item")
     draw.add_argument("--allow-synthetic", action="store_true",
                       help="draw a synthetic or test-salt slice (manifest synthetic: true)")
     draw.add_argument("--amendment", type=Path, default=AMENDMENT_PATH,
@@ -491,15 +594,21 @@ def main(argv: list[str] | None = None) -> int:
     missing = [flag for flag, value in (("--seed", args.seed), ("--random", args.random_size),
                                         ("--teacher-flagged", args.teacher_flagged_size),
                                         ("--teacher-passed", args.teacher_passed_size),
-                                        ("--decodes-dir", args.decodes_dir))
+                                        ("--decodes-dir", args.decodes_dir),
+                                        ("--ident-dir", args.ident_dir),
+                                        ("--flag-rule", args.flag_rule))
                if value is None]
     if missing:
         parser.error(f"draw needs {', '.join(missing)}")
-    decodes, reference_of = _look_inputs(args.decodes_dir, args.ident_dir)
+    if not args.allow_synthetic and args.flag_rule == MISMATCH_RULE:
+        parser.error(f"{MISMATCH_RULE} flags every item of a clip for one difference; a real "
+                     "draw needs #338's thresholded rule as --flag-rule module:function")
+    decodes, reference_of, citations = _look_inputs(args.decodes_dir, args.ident_dir)
     _draw_slice(args.out_dir, fresh_dir=args.fresh_dir, decodes=decodes,
                 reference_of=reference_of, seed=args.seed, sizes=sizes,
-                is_flagged=_flagged_by_disagreement, amendment_sha256=amendment_sha256,
-                synthetic=args.allow_synthetic, repo=ROOT)
+                is_flagged=_flag_rule(args.flag_rule), amendment_sha256=amendment_sha256,
+                synthetic=args.allow_synthetic, repo=ROOT, flag_rule=args.flag_rule,
+                citations=citations)
     return 0
 
 

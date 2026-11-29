@@ -421,17 +421,26 @@ def test_the_draw_never_opens_a_sealed_confirm_manifest(tmp_path, monkeypatch):
 # --- the CLI's real inputs: the fresh decode tree joined to the ident tree ---------------------
 
 
-def _write_tree(directory: Path, rows: list[dict]) -> Path:
+def _write_tree(directory: Path, rows: list[dict], *, decoded: bool = False) -> Path:
     """A fresh role's tree the way ``tlog_pool.write_trees`` lays it out."""
     import gzip
 
-    from tadabur import tlog_fresh
+    from tadabur import tlog_fresh, tlog_pool
+    from training import lineage
 
     path = Path(directory) / tlog_fresh.FRESH_ROLES[0] / "clean.jsonl.gz"
     path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path, "wt", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    if decoded:
+        (path.parent / "meta.json").write_text(json.dumps(
+            {"model": tlog_pool.BASE_MODEL, "revision": tlog_pool.BASE_REVISION}),
+            encoding="utf-8")
+    else:
+        lineage.write_provenance(
+            Path(directory), kind="label", source="tlog",
+            parents=[lineage.base_parent(tlog_ident.BASE_REVISION)], label_files=[path])
     return Path(directory)
 
 
@@ -456,7 +465,7 @@ def _cli_draw(tmp_path: Path, fresh: Path, decodes_dir: Path, ident_dir: Path) -
         "draw", "--fresh-dir", str(fresh), "--out-dir", str(tmp_path / "panel"),
         "--decodes-dir", str(decodes_dir), "--ident-dir", str(ident_dir),
         "--allow-synthetic", "--seed", SEED, "--random", "4", "--teacher-flagged", "4",
-        "--teacher-passed", "4"])
+        "--teacher-passed", "4", "--flag-rule", "teacher-decode-mismatch"])
     return json.loads((tmp_path / "panel" / "draw.json").read_text(encoding="utf-8"))
 
 
@@ -465,7 +474,7 @@ def test_the_cli_draws_from_the_fresh_decode_tree_joined_to_the_ident_tree(tmp_p
     decodes = fx.decodes()
     _stub_phonetizer(monkeypatch)
     decodes_dir = _write_tree(tmp_path / "decodes", [
-        _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()])
+        _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()], decoded=True)
     ident_dir = _write_tree(tmp_path / "ident", [
         _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
                straddles=False) for row in fx.look_rows()])
@@ -494,7 +503,7 @@ def test_the_cli_skips_the_rows_the_panel_cannot_phrase_and_counts_them(tmp_path
     decodes = {fx.key(row): fx.decodes()[fx.key(row)] for row in rows if row["row"] != 2}
     _stub_phonetizer(monkeypatch)
     decodes_dir = _write_tree(tmp_path / "decodes", [
-        _keyed(row, spans=decodes.get(fx.key(row))) for row in rows])
+        _keyed(row, spans=decodes.get(fx.key(row))) for row in rows], decoded=True)
     ident_dir = _write_tree(tmp_path / "ident", [
         _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
                straddles=row["straddles"]) for row in rows])
@@ -518,3 +527,102 @@ def test_a_draw_that_selects_no_items_is_refused(frame):
 def test_a_frame_with_no_items_is_refused():
     with pytest.raises(ValueError):
         truth_panel.draw_panel([], seed=SEED, sizes=SIZES, is_flagged=fx.is_flagged)
+
+
+# --- the real gate authenticates the slice's producer, not just its meta -----------------------
+
+
+def test_a_copied_approved_hash_without_the_slice_producer_is_refused(tmp_path):
+    repo, doc = _amendment_repo(tmp_path)
+    fresh = fx.write_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
+    (fresh / lineage.FILENAME).unlink()  # the hash alone is not a slice
+
+    with pytest.raises(ValueError, match="producer"):
+        _run(tmp_path, fresh, amendment=doc, repo=repo)
+    assert not (tmp_path / "panel").exists()
+
+
+def test_a_slice_that_calls_itself_a_test_salt_is_refused_as_a_real_draw(tmp_path):
+    repo, doc = _amendment_repo(tmp_path)
+    fresh = fx.write_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
+    meta = json.loads((fresh / "meta.json").read_text(encoding="utf-8"))
+    meta["salt"] = "test-salt-not-a-real-salt"
+    (fresh / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="salt"):
+        _run(tmp_path, fresh, amendment=doc, repo=repo)
+    assert not (tmp_path / "panel").exists()
+
+
+# --- the supplied trees must be the pinned base teacher's --------------------------------------
+
+
+def _cli_args(tmp_path: Path, fresh: Path, decodes_dir: Path, ident_dir: Path,
+              rule: str = "teacher-decode-mismatch") -> list[str]:
+    return ["draw", "--fresh-dir", str(fresh), "--out-dir", str(tmp_path / "panel"),
+            "--decodes-dir", str(decodes_dir), "--ident-dir", str(ident_dir),
+            "--allow-synthetic", "--seed", SEED, "--random", "4", "--teacher-flagged", "4",
+            "--teacher-passed", "4", "--flag-rule", rule]
+
+
+def _trees(tmp_path: Path) -> tuple[Path, Path]:
+    decodes = fx.decodes()
+    decodes_dir = _write_tree(tmp_path / "decodes", [
+        _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()], decoded=True)
+    ident_dir = _write_tree(tmp_path / "ident", [
+        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+               straddles=False) for row in fx.look_rows()])
+    return decodes_dir, ident_dir
+
+
+def test_the_cli_refuses_a_decode_tree_that_is_not_the_base_teacher(tmp_path, monkeypatch):
+    fresh = fx.write_fresh_dir(tmp_path / "fresh")
+    _stub_phonetizer(monkeypatch)
+    decodes_dir, ident_dir = _trees(tmp_path)
+    (decodes_dir / "fresh.look" / "meta.json").write_text(json.dumps(
+        {"model": "r3_candidate_ema", "revision": "x"}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="base teacher"):
+        truth_panel.main(_cli_args(tmp_path, fresh, decodes_dir, ident_dir))
+    assert not (tmp_path / "panel").exists()
+
+
+def test_the_cli_refuses_an_ident_tree_without_a_producer_record(tmp_path, monkeypatch):
+    fresh = fx.write_fresh_dir(tmp_path / "fresh")
+    _stub_phonetizer(monkeypatch)
+    decodes_dir, ident_dir = _trees(tmp_path)
+    (ident_dir / lineage.FILENAME).unlink()
+
+    with pytest.raises(ValueError, match="producer record"):
+        truth_panel.main(_cli_args(tmp_path, fresh, decodes_dir, ident_dir))
+    assert not (tmp_path / "panel").exists()
+
+
+def test_the_cli_requires_the_fresh_ident_tree_argument(tmp_path, monkeypatch):
+    fresh = fx.write_fresh_dir(tmp_path / "fresh")
+    _stub_phonetizer(monkeypatch)
+    decodes_dir, ident_dir = _trees(tmp_path)
+    arguments = _cli_args(tmp_path, fresh, decodes_dir, ident_dir)
+    del arguments[arguments.index("--ident-dir"):arguments.index("--ident-dir") + 2]
+
+    with pytest.raises(SystemExit):
+        truth_panel.main(arguments)
+
+
+def test_a_plugin_flag_rule_partitions_one_clips_items(tmp_path, monkeypatch):
+    fresh = fx.write_fresh_dir(tmp_path / "fresh")
+    _stub_phonetizer(monkeypatch)
+    decodes_dir, ident_dir = _trees(tmp_path)
+    arguments = _cli_args(tmp_path, fresh, decodes_dir, ident_dir,
+                          rule="tadabur.truth_panel_fixtures:is_flagged_site")
+    arguments[arguments.index("--teacher-flagged") + 1] = "500"
+
+    truth_panel.main(arguments)
+
+    manifest = json.loads((tmp_path / "panel" / "draw.json").read_text(encoding="utf-8"))
+    flagged = [item for item in manifest["items"] if "teacher_flagged" in item["strata"]]
+    passed = [item for item in manifest["items"] if "teacher_passed" in item["strata"]]
+    assert manifest["flag_rule"] == "tadabur.truth_panel_fixtures:is_flagged_site"
+    assert flagged and all(item["reference_index"] == 5 for item in flagged)
+    assert any(item["row"] in {flagged_item["row"] for flagged_item in flagged}
+               for item in passed)  # the same clip holds passed items too

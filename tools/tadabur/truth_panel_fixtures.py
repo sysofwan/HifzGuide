@@ -23,7 +23,10 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from tadabur import tlog_ident
+from tadabur.tlog_index import sha256_file
 from tadabur.tlog_tranches import MANIFEST_FIELDS
+from training import lineage
 
 CLIPS = 40
 #: The synthetic amendment SHA-256 a synthetic ``meta.json`` records: bound to no committed document.
@@ -33,6 +36,8 @@ OFFSETS = [0, 3, 9]
 TANWEEN = [False, False]
 TEACHER_SENTINEL = "TEACHERSECRET"
 CONFIRM_SENTINEL = "SEALEDCONFIRM"
+SALT = "fresh-look-panel"
+BOUNDS = ["1/5", "1/2", "4/5"]
 SHARD = "clean-00000-of-00411"
 
 
@@ -82,6 +87,11 @@ def is_flagged(item) -> bool:
     return item["teacher"] != item["reference"]
 
 
+def is_flagged_site(item) -> bool:
+    """A per-item rule: the site on the sukun carrier, wherever its clip's decode stands."""
+    return item["kind"] == "site" and item["reference_index"] == 5
+
+
 def write_fresh_dir(fresh_dir: Path, *, amendment_sha256: str = SYNTHETIC_AMENDMENT_SHA256) -> Path:
     """A ``tlog/fresh``-shaped directory: ``look.jsonl``, ``meta.json`` and, sealed, the confirm manifests."""
     fresh_dir.mkdir(parents=True)
@@ -89,8 +99,17 @@ def write_fresh_dir(fresh_dir: Path, *, amendment_sha256: str = SYNTHETIC_AMENDM
         "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in look_rows()),
         encoding="utf-8")
     (fresh_dir / "meta.json").write_text(json.dumps(
-        {"salt": "test-salt-not-a-real-salt", "bounds": ["1/5", "1/2", "4/5"],
-         "amendment_sha256": amendment_sha256}), encoding="utf-8")
+        {"salt": SALT, "bounds": BOUNDS, "amendment_sha256": amendment_sha256}),
+        encoding="utf-8")
+    carve = {"salt": SALT, "bounds": BOUNDS, "amendment_sha256": amendment_sha256,
+             "training_v2": {"count": 0, "rows_sha256": "0" * 64}}
+    look = fresh_dir / "look.jsonl"
+    (fresh_dir / lineage.FILENAME).write_text(json.dumps({
+        "kind": "label", "source": "tlog",
+        "parents": [lineage.base_parent(tlog_ident.BASE_REVISION)],
+        "data_slices": [carve],
+        "label_files": [{"path": str(look.resolve()), "sha256": sha256_file(look)}],
+    }, ensure_ascii=False, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     for name in ("confirm.1.jsonl", "confirm.2.jsonl"):
         (fresh_dir / name).write_text(CONFIRM_SENTINEL + "\n", encoding="utf-8")
     return fresh_dir

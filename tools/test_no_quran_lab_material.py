@@ -23,6 +23,8 @@ NEWLINE = b"\n"
 #: The files that state the rule and so must name what it bans.
 ALLOWED = {
     "docs/adr/0013-no-quran-lab-comparisons.md",
+    # frozen owner-approved doc whose only mention restates the ADR-0013 ban
+    "docs/tlog-fresh-slices-amendment.md",
     "AGENTS.md",
     "tools/test_no_quran_lab_material.py",
 }

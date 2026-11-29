@@ -135,7 +135,8 @@ Publishing a new asset release is handled by the **`hifzguide-asset-release`** s
   and §10 requires deleting it if the licence is revoked. See
   [`docs/adr/0013-no-quran-lab-comparisons.md`](docs/adr/0013-no-quran-lab-comparisons.md).
   `tools/test_no_quran_lab_material.py` fails, naming file and line, when a tracked file mentions
-  a banned name; the ADR, this file and the test itself are the only exceptions.
+  a banned name; the ADR, this file, the test itself and the frozen owner-approved
+  `docs/tlog-fresh-slices-amendment.md` are the only exceptions.
 
 ### Lineage guard
 

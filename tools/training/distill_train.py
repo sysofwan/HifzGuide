@@ -62,7 +62,9 @@ import torch
 from torch.utils.data import DataLoader
 
 from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES
+from tadabur.tlog_fresh import load_training_v2_rows
 from tadabur.tlog_index import sha256_file
+from tadabur.tlog_pool import rows_digest
 from training import lineage
 from training import tlog_labels as tl
 from training.decoding import averaged_state
@@ -211,13 +213,13 @@ class TrainConfig:
                 f"label_ce_weight is set but the {self.arm or 'no'} arm trains no label "
                 "terms: the run would record a CE weight it never applied"
             )
-        if self.label_terms:
+        if self.arm:
             hop_samples = int(tl.SAMPLE_RATE * self.hop_seconds)
             if hop_samples % tl.SAMPLES_PER_FRAME:
                 raise ValueError(
                     f"hop_seconds {self.hop_seconds} is {hop_samples} samples, not a whole "
                     f"number of {1000 * tl.SAMPLES_PER_FRAME // tl.SAMPLE_RATE} ms frames: "
-                    "the label frames could not be mapped onto the window exactly "
+                    "the clean arms' windows must lie on the label lattice "
                     f"(2.56 s = {64 * tl.SAMPLES_PER_FRAME} samples)"
                 )
 
@@ -489,17 +491,16 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
             )
     else:
         mix = None
+    if config.arm and mix is None:
+        raise SystemExit(
+            f"the {config.arm!r} arm is a mixed tlog:Tadabur run and needs --mix"
+        )
 
     clips = discover_clips(audio_root)
     if not clips:
         raise SystemExit(f"no .wav files under {audio_root}")
     labels = None
     if config.label_terms:
-        if mix is None:
-            raise SystemExit(
-                f"the {config.arm!r} arm trains on the labeller's labels, which exist only "
-                "on tlog rows: it needs --mix"
-            )
         from training.distill_labels import LabelJoin
 
         digest = label_set_digest(Path(config.label_manifest))
@@ -509,6 +510,15 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
                 f"{config.label_manifest_sha256}: a different label set is a different arm."
             )
         labels = LabelJoin(Path(config.label_manifest), config.label_terms)
+    rows = None
+    if config.arm:
+        # The clean arms train on the label set's own row set, `tlog.training.v2` (#337's
+        # fresh carve), not the legacy `tlog.training` pool: the control must not train on
+        # the evaluation rows the carve removed, and a label arm's rows must be the ones the
+        # labeller saw. Armless runs keep the legacy population.
+        rows = load_training_v2_rows()
+        if labels is not None:
+            check_label_row_set(Path(config.label_manifest), rows_digest(rows))
     train_clips, val_clips = split_clips(clips, config.val_fraction)
     # Under --stream-shards, train_clips is unused: training windows come from shards
     # 20-384 and the whole of --audio-root is held out (StreamingWindowDataset refuses the
@@ -535,7 +545,8 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
 
             schedule = read_schedule(Path(config.tlog_schedule))
             after = (None if not config.tlog_after else distill_mixed.verified_tlog_after(
-                Path(config.tlog_after), schedule, sha256=config.tlog_after_sha256))
+                Path(config.tlog_after), schedule, sha256=config.tlog_after_sha256,
+                rows=rows))
             dataset = distill_mixed.MixedWindowDataset(
                 dataset,
                 mix=mix,
@@ -543,6 +554,7 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
                 cache_dir=Path(config.out_dir) / distill_mixed.TLOG_CACHE_DIRNAME,
                 run_log=Path(config.out_dir) / distill_mixed.TLOG_RUN_LOG_NAME,
                 after=after,
+                rows=rows,
                 labels=labels,
             )
         train_loader = DataLoader(
@@ -820,10 +832,11 @@ def _checkpoint_parent(source: Path) -> dict:
 def label_set_digest(manifest_path: Path) -> str:
     """A label set's manifest digest, after refusing a set that names excluded lineage.
 
-    Read before a run writes anything (#334, ADR-0014): the set's own provenance is a parent
-    record like any other, so an excluded labeller must stop the arm rather than be certified
-    by it. The digest returned is what the run records -- the label set's identity, not its
-    path, which is operational.
+    Both records are checked before a run writes anything (#334, ADR-0014): the set's own
+    provenance and the manifest itself, which is the input whose digest the run certifies and
+    whose shard list the join reads -- a clean provenance beside an excluded manifest cannot
+    certify it. The digest returned is what the run records -- the label set's identity, not
+    its path, which is operational.
     """
     manifest_path = Path(manifest_path)
     provenance = manifest_path.parent / lineage.FILENAME
@@ -833,9 +846,20 @@ def label_set_digest(manifest_path: Path) -> str:
             "which labeller and which rows produced it cannot be trained on"
         )
     lineage.require_clean(json.loads(provenance.read_text(encoding="utf-8")))
-    if not manifest_path.is_file():
-        raise SystemExit(f"the label set manifest is not a file: {manifest_path}")
+    manifest = tl.read_label_manifest(manifest_path)
+    lineage.require_clean(manifest)
     return sha256_file(manifest_path)
+
+
+def check_label_row_set(manifest_path: Path, rows_sha256: str) -> None:
+    """Refuse a label set whose declared row set is not the arm's training rows."""
+    inputs = tl.read_label_manifest(Path(manifest_path))["inputs"]
+    if inputs.get("row_set") != tl.PROVENANCE_SLICE or inputs.get("rows_sha256") != rows_sha256:
+        raise SystemExit(
+            f"the label set {manifest_path} declares rows {inputs.get('row_set')!r} with "
+            f"{inputs.get('rows_sha256')!r}, not {tl.PROVENANCE_SLICE} with {rows_sha256}: "
+            "the labels and the training rows are different populations"
+        )
 
 
 def _run_parents(config: TrainConfig, init_from: Path | None) -> list[dict]:
@@ -1133,13 +1157,10 @@ def train(
                 "refusing to resume a mixed run: its tlog consumed-keys log cannot be "
                 "replayed without duplicating rows. Start a fresh --out-dir."
             )
-    if config.label_terms and mix is None:
-        # Labels exist only on tlog rows: a label arm without the mixed stream would either
-        # train no CE or crash at the first step. Refuse before anything is written.
-        raise SystemExit(
-            f"the {config.arm!r} arm trains on the labeller's labels, which exist only on "
-            "tlog rows: it needs --mix"
-        )
+    if config.arm and mix is None:
+        # The arms are the 3:1 tlog:Tadabur mixed runs; without it the tlog population (and
+        # a label arm's labels) has no stream at all.
+        raise SystemExit(f"the {config.arm!r} arm is a mixed tlog:Tadabur run and needs --mix")
 
     out_dir = Path(config.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1632,14 +1653,16 @@ def main() -> None:
             f"--arm {args.arm} is warm-started from h448 and needs --init-from: an arm "
             "trained from scratch is a different experiment"
         )
+    if args.arm and not args.mix:
+        raise SystemExit(
+            f"--arm {args.arm} is a mixed tlog:Tadabur run and needs --mix"
+        )
     if label_terms:
         missing = []
         if not args.label_set:
             missing.append("--label-set")
         if args.label_ce_weight is None:
             missing.append("--label-ce-weight")
-        if not args.mix:
-            missing.append("--mix")
         if missing:
             raise SystemExit(
                 f"--arm {args.arm} trains the labeller's frame labels and needs "

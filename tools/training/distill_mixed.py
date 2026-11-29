@@ -63,15 +63,16 @@ _PART_NAMES = frozenset(SOURCE_NAMES.values())
 
 
 def verified_tlog_after(path: Path, schedule: tlog_schedule.Schedule, *,
-                        sha256: str) -> tlog_schedule.ConsumedPrefix:
+                        sha256: str, rows=None) -> tlog_schedule.ConsumedPrefix:
     """The consumed prefix a run starts after, read from the file it is given.
 
     ``path`` is the run's consumed-keys log, and ``sha256`` its digest as ``run_config.json``
     records it: the bytes at ``path`` must be that file's, so the prefix the run starts after is
     the one the config names, not a copy elsewhere on the machine. Its keys must be the first
-    rows of ``schedule``'s walk over ``tlog.training``, so a corrupt prefix, a truncated one, or
-    one from another schedule refuses before the trainer allocates anything. Build it in the
-    main process: a worker would fail after GPU time.
+    rows of ``schedule``'s walk over ``rows`` -- the run's own population, ``tlog.training.v2``
+    for a clean arm and the legacy pool when none is given -- so a corrupt prefix, a truncated
+    one, or one from another schedule or row set refuses before the trainer allocates anything.
+    Build it in the main process: a worker would fail after GPU time.
     """
     from tadabur.tlog_index import sha256_file
     from tadabur.tlog_pool import load_training_rows
@@ -82,7 +83,8 @@ def verified_tlog_after(path: Path, schedule: tlog_schedule.Schedule, *,
     if (digest := sha256_file(path)) != sha256:
         raise ValueError(f"{path} is {digest}, not the run config's tlog_after_sha256 {sha256}")
     return tlog_schedule.require_walk_prefix(
-        tlog_schedule.read_consumed_keys(path), load_training_rows(), schedule)
+        tlog_schedule.read_consumed_keys(path),
+        load_training_rows() if rows is None else rows, schedule)
 
 
 @dataclass(frozen=True)

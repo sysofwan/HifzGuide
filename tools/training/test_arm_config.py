@@ -481,3 +481,81 @@ def test_main_refuses_a_label_set_that_names_excluded_lineage(tmp_path, monkeypa
 
     with pytest.raises(SystemExit):
         _run_main(tmp_path, monkeypatch, *flags)
+
+
+# --- self-check/reviewer additions (r1) ----------------------------------------------------------
+
+
+def test_the_control_arm_needs_the_same_aligned_hop():
+    """The clean control sits on the label lattice too; only armless legacy runs may drift."""
+    for hop in (2.5, 2.55):
+        with pytest.raises(ValueError, match="hop"):
+            _config("control", hop_seconds=hop)
+    _config("control", hop_seconds=2.56)
+
+
+def test_a_clean_arm_streams_the_v2_rows_and_an_armless_run_the_legacy_pool(
+        tmp_path, monkeypatch):
+    """The arm's tlog population is `tlog.training.v2`; only armless runs keep the legacy one."""
+    import numpy as np
+    import soundfile as sf
+
+    from training import distill_mixed as dm
+    from training import distill_stream as dstream
+
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    sf.write(audio / "clip.wav", np.zeros(16_000, dtype=np.float32), 16_000)
+    manifest = _manifest(tmp_path)
+    v2 = [{"split": "clean", "shard_file": "clean-00000-of-00411", "row": 0}]
+    loaded = []
+    monkeypatch.setattr(
+        dt, "load_training_v2_rows", lambda: loaded.append(True) or v2)
+    monkeypatch.setattr(dstream, "StreamingWindowDataset", lambda *a, **k: object())
+    captured: dict = {}
+
+    def mixed(dataset, **kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(dm, "MixedWindowDataset", mixed)
+    stream = dict(
+        audio_root=str(audio), stream_shards=SPEC, mix="tlog=3,tadabur=1", batch_size=4,
+        num_workers=1, tlog_schedule=str(SCHEDULE_PATH), frame_manifest=str(manifest))
+
+    dt.build_dataloaders(_config("control", **stream))
+    assert captured["rows"] == v2 and loaded
+
+    captured.clear()
+    loaded.clear()
+    dt.build_dataloaders(_config("", **stream))
+    assert captured["rows"] is None and not loaded
+
+
+def test_a_label_set_must_declare_the_arms_rows(tmp_path):
+    label_set = _write(tmp_path / "set")
+
+    dt.check_label_row_set(label_set, "12" * 32)  # the fixture set's declared row digest
+    with pytest.raises(SystemExit):
+        dt.check_label_row_set(label_set, "ab" * 32)
+
+
+def test_a_label_manifest_that_names_excluded_lineage_refuses_the_run(tmp_path, monkeypatch):
+    """A clean neighbouring provenance cannot certify an excluded manifest."""
+    label_set = _write(tmp_path / "set")
+    data = json.loads(label_set.read_text(encoding="utf-8"))
+    data["parents"].append({"name": "c95"})
+    label_set.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        _train(tmp_path, monkeypatch, "labels", label_set=label_set)
+
+    assert not (tmp_path / "run" / dt.CONFIG_FILENAME).exists()
+
+
+def test_the_control_arm_without_the_mixed_stream_is_refused(tmp_path, monkeypatch):
+    _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path, "control"))
+
+    with pytest.raises(SystemExit):
+        _run_main(tmp_path, monkeypatch, *_arm_flags(
+            tmp_path, "control", omit=("--mix", "--tlog-schedule", "--frame-manifest")))

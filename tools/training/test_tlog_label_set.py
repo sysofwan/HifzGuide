@@ -555,3 +555,16 @@ def test_labeller_to_window_to_loss_end_to_end(tmp_path):
     loss = distill_loss.sukun_frame_ce(
         logits, torch.from_numpy(labels)[None], torch.from_numpy(mask)[None])
     assert torch.isfinite(loss) and loss.item() > 0
+
+
+def test_a_set_publishes_with_the_fingerprint_the_decoder_emits(tmp_path):
+    """The canonical decoder fingerprint (with its optional sukun gate) is a legal input."""
+    from training.decoding import DecodeFingerprint
+
+    fingerprint = DecodeFingerprint(**INPUTS["posteriors"]["fingerprint"])
+
+    manifest = _write(tmp_path, inputs={
+        **INPUTS,
+        "posteriors": {**INPUTS["posteriors"], "fingerprint": fingerprint.as_dict()}})
+
+    assert _manifest(manifest)["inputs"]["posteriors"]["fingerprint"]["tau_s"] is None

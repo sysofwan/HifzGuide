@@ -298,3 +298,46 @@ def test_all_false_flips_are_allowed_under_the_recipe_none(tmp_path):
                                 parameters={**PARAMETERS, "flip_recipe": "none"}))
 
     assert manifest["parameters"]["flip_recipe"] == "none"
+
+
+# --- regressions: parent identity, reader version and failed-run cleanup (selfcheck r1) -----
+
+
+def test_a_base_teacher_parent_may_carry_its_weights_digest(tmp_path):
+    pinned = {**BASE, "sha256": "11" * 32}
+
+    manifest = _manifest(_write(tmp_path, parents=[pinned]))
+
+    assert manifest["parents"] == [pinned]
+    provenance = json.loads((tmp_path / lineage.FILENAME).read_text(encoding="utf-8"))
+    assert provenance["parents"] == [pinned]
+
+
+def test_a_manifest_of_another_format_is_refused(tmp_path):
+    manifest_path = _write(tmp_path)
+    manifest = _manifest(manifest_path)
+    manifest["format"] = "tlog-labels/2"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        list(tl.read_label_set(manifest_path))
+
+
+def test_a_manifest_whose_terms_were_edited_is_refused(tmp_path):
+    manifest_path = _write(tmp_path)
+    manifest = _manifest(manifest_path)
+    manifest["terms"] = ["sub", "omit"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        list(tl.read_label_set(manifest_path))
+
+
+def test_a_refused_flip_rule_leaves_no_shards_behind(tmp_path):
+    unflipped = [_record(0, [_word("agree")]), _record(1, [_word("confident")])]
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, shards={CLEAN_SHARD: unflipped})
+
+    assert not (tmp_path / CLEAN_SHARD).exists()
+    assert _writes_nothing(tmp_path)

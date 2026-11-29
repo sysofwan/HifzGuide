@@ -86,6 +86,15 @@ PROVENANCE_SLICE = "tlog.training.v2"
 REQUIRED_PARAMETERS = ("unsure_margin", "max_sukun_frames", "flip_recipe")
 LABEL_SOURCE = "tlog"
 
+#: The one legal parent's identity: its name and hub path. A weights digest may ride along.
+_BASE_TEACHER = lineage.base_parent()
+_BASE_PARENT_FIELDS = ("name", "path")
+
+
+def _is_base_teacher(parent: Mapping) -> bool:
+    """Whether ``parent`` names the base teacher; extra fields (a pin digest) are allowed."""
+    return all(parent.get(field) == _BASE_TEACHER[field] for field in _BASE_PARENT_FIELDS)
+
 
 def make_record(
     key: Mapping,
@@ -338,9 +347,10 @@ def write_label_set(
     if source != LABEL_SOURCE:
         raise ValueError(f"only {LABEL_SOURCE!r} audio may be labelled, got {source!r}")
     parents = [dict(parent) for parent in parents]
-    if len(parents) != 1 or parents[0] != lineage.base_parent(parents[0].get("hub_revision", "")):
-        raise ValueError("a label set descends from the base teacher alone: h448 is a warm "
-                         "start, not a labeller")
+    if len(parents) != 1 or not _is_base_teacher(parents[0]):
+        raise ValueError("a label set descends from the base teacher alone "
+                         f"({_BASE_TEACHER['name']} at {_BASE_TEACHER['path']}); h448 is a "
+                         "warm start, not a labeller")
     missing = [name for name in REQUIRED_PARAMETERS if name not in parameters]
     if missing:
         raise ValueError(f"the manifest must record every run parameter; missing {missing}")
@@ -350,24 +360,33 @@ def write_label_set(
     counts = _RuleCounts()
     any_flipped = False
     shard_entries = []
-    for relative in sorted(shards):
-        records = list(_validated(shards[relative]))
-        write_shard(records, root / relative)
-        for record in records:
-            counts.add(record)
-            any_flipped = any_flipped or any(word["flipped"] for word in record["words"])
-        labelled = sum(record["status"] == "labelled" for record in records)
-        shard_entries.append({
-            "path": relative,
-            "sha256": sha256_file(root / relative),
-            "records": len(records),
-            "labelled": labelled,
-            "skipped": len(records) - labelled,
-        })
-    if flip_recipe == "none" and any_flipped:
-        raise ValueError("a run that recorded flip_recipe 'none' cannot have flipped words")
-    if flip_recipe != "none" and not any_flipped:
-        raise ValueError("a flip recipe that flipped nothing in the whole set cannot have run")
+    written: list[Path] = []
+    try:
+        for relative in sorted(shards):
+            records = list(_validated(shards[relative]))
+            write_shard(records, root / relative)
+            written.append(root / relative)
+            for record in records:
+                counts.add(record)
+                any_flipped = any_flipped or any(word["flipped"] for word in record["words"])
+            labelled = sum(record["status"] == "labelled" for record in records)
+            shard_entries.append({
+                "path": relative,
+                "sha256": sha256_file(root / relative),
+                "records": len(records),
+                "labelled": labelled,
+                "skipped": len(records) - labelled,
+            })
+        if flip_recipe == "none" and any_flipped:
+            raise ValueError("a run that recorded flip_recipe 'none' cannot have flipped words")
+        if flip_recipe != "none" and not any_flipped:
+            raise ValueError("a flip recipe that flipped nothing in the whole set cannot have run")
+    except BaseException:
+        # The whole-set flip rule can only be judged after the last shard; a refused set must
+        # not leave shards behind for the trainer's walk to find.
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
 
     shard_paths = [root / entry["path"] for entry in shard_entries]
     lineage.write_provenance(
@@ -399,9 +418,18 @@ def write_label_set(
 
 
 def read_label_set(manifest_path: Path) -> Iterator[dict]:
-    """Stream every record of the shards the manifest names, refusing a changed shard."""
+    """Stream every record of the shards the manifest names, refusing a changed shard.
+
+    The manifest's format and term channels are checked first: a persisted label set whose
+    version the reader does not know must be refused, not streamed into the trainer.
+    """
     manifest_path = Path(manifest_path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("format") != FORMAT:
+        raise ValueError(f"expected a {FORMAT} manifest, got {manifest.get('format')!r}")
+    if set(manifest.get("terms", ())) != set(TERMS):
+        raise ValueError(f"the manifest's terms must be {list(TERMS)}, "
+                         f"got {manifest.get('terms')}")
     for shard in manifest["shards"]:
         path = manifest_path.parent / shard["path"]
         if sha256_file(path) != shard["sha256"]:

@@ -1,0 +1,76 @@
+"""Run the confidence dial's τ sweep for one clean baseline (#338).
+
+The runner is decode-agnostic: a slice manifest carries, per item, the Muraja checks and every
+word's dial margin (:func:`training.confidence_dial.word_margins` on that item's posteriors),
+plus the words whose verdict is known. It grades them through the harness at
+:data:`training.muraja_policy.CURRENT_COMMIT` and writes the τ tables
+(:mod:`training.confidence_dial_sweep`) and the readout page. The fresh-look carve (#337) that
+produces the real manifest does not exist yet, so no readout is committed here.
+
+Manifest (JSON)::
+
+    {
+      "items": [
+        {
+          "key": "<audio file name>",
+          "surah": 2, "ayah": 80, "start_word": 1,
+          "checks": [{"hop": "…", "overlap": "", "flush": false}, …],
+          "margins": {"1": 0.2, "2": 3.1, …},
+          "labels": [{"word": 3, "label": "mistake", "source": "planted", "weight": 1.0}]
+        }
+      ]
+    }
+
+Usage (from ``tools/``)::
+
+    python -m training.confidence_dial_run slice.json --model base --out reports/base.json
+
+Only ``base`` and ``h448`` may be measured; any other model is refused before the harness opens.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from training import muraja_policy as mp
+from training.confidence_dial_sweep import (
+    dial_words,
+    manifest_items,
+    render_markdown,
+    require_baseline_model,
+    sweep_report,
+    write_report,
+)
+
+#: The τ grid the readout reports, in nats. Finite on purpose: a report is plain JSON.
+DEFAULT_TAUS = (0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0)
+
+
+def run(manifest: Path, *, model: str, out: Path, taus: tuple[float, ...] = DEFAULT_TAUS) -> dict:
+    """Grade ``manifest``'s items at ``model``, and write the report and the readout page."""
+    require_baseline_model(model)
+    harness = mp.require_harness(mp.CURRENT_COMMIT)
+    items = manifest_items(json.loads(Path(manifest).read_text(encoding="utf-8")))
+    report = sweep_report(dial_words(items, harness, model=model), taus,
+                          model=model, commit=mp.CURRENT_COMMIT)
+    write_report(report, out)
+    Path(out).with_suffix(".md").write_text(render_markdown(report), encoding="utf-8")
+    return report
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("manifest", type=Path, help="the slice manifest (JSON)")
+    parser.add_argument("--model", required=True, choices=("base", "h448"))
+    parser.add_argument("--out", type=Path, required=True, help="the report path (JSON)")
+    parser.add_argument("--taus", default=",".join(str(tau) for tau in DEFAULT_TAUS),
+                        help="comma-separated τ values")
+    args = parser.parse_args(argv)
+    run(args.manifest, model=args.model, out=args.out,
+        taus=tuple(float(tau) for tau in args.taus.split(",")))
+
+
+if __name__ == "__main__":
+    main()

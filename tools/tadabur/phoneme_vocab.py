@@ -175,7 +175,32 @@ def fold_for_grading(logits: np.ndarray) -> np.ndarray:
     ``ں`` mass joins ``ن`` and ``۾`` mass joins ``م``; the source columns stay in place
     (so ids remain stable) but hold no mass (``-inf``). Shape stays ``[T, 43]``.
     """
-    graded = fold_to_teacher(logits)
+    _check_student_logits(logits)
+    return fold_to_grading(logits)
+
+
+def fold_to_grading(log_posteriors: np.ndarray) -> np.ndarray:
+    """Fold base ``[T, 43]`` or student ``[T, 44]`` logits/log-posteriors into the grading space.
+
+    The grading fold the dial and the scorers share: sukun's mass joins the blank (student
+    only — the base has no sukun class) and the ghunna variants join their base letters. A
+    43-class input is taken as the teacher's own output and merged without a student fold, so
+    the same reference reads the same on either teacher. Returns log-probabilities ``[T, 43]``;
+    the input is not modified.
+    """
+    log_posteriors = np.asarray(log_posteriors, dtype=np.float64)
+    if log_posteriors.ndim != 2 or log_posteriors.shape[-1] not in (
+        NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES
+    ):
+        raise ValueError(
+            f"log-posteriors must be [T, {NUM_PHONEME_CLASSES}] or [T, {NUM_STUDENT_CLASSES}], "
+            f"got {log_posteriors.shape}"
+        )
+    graded = (
+        fold_to_teacher(log_posteriors)
+        if log_posteriors.shape[-1] == NUM_STUDENT_CLASSES
+        else _log_softmax(log_posteriors)
+    )
     for source, target in _GRADING_EQUIVALENT_IDS:
         graded[:, target] = np.logaddexp(graded[:, target], graded[:, source])
         graded[:, source] = -np.inf

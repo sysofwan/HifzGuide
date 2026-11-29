@@ -14,7 +14,10 @@ The manifest is checked by :func:`training.lineage.require_clean` before the pro
 the harness: item keys and label sources are text this run reads from disk, so excluded lineage
 is refused there rather than only in the report. A word's margin can be negative, so the first
 default τ is ``-inf`` (written as JSON ``null``: the harness's own baseline); any other τ may be
-a finite number or ``-inf``, never NaN or ``+inf``.
+a finite number or ``-inf``, never NaN or ``+inf``. The optional ``exposure`` maps each label
+source to the pages its sampling population covers; the weighted false-flag estimate divides by
+it, so a verdict cannot move the denominator. Undeclared, it falls back to the pages that source
+has labels on.
 
 Manifest (JSON)::
 
@@ -25,6 +28,7 @@ Manifest (JSON)::
         "identity": {"model_ref": "obadx/muaalem-model-v3_2", "hub_revision": "…"},
         "fingerprints": {"checks": {…}, "posteriors": {…}}
       },
+      "exposure": {"owner_panel": 12},
       "items": [
         {
           "key": "<audio file name>",
@@ -80,6 +84,7 @@ def run(manifest: Path, *, model: str, out: Path, taus: tuple[float, ...] = DEFA
         dial_words(manifest_items(raw), harness, model=model), taus,
         model=model, commit=mp.CURRENT_COMMIT, producer=producer,
         audio={str(entry["key"]): str(entry["audio_sha256"]) for entry in raw["items"]},
+        exposure=raw.get("exposure"),
     )
     write_report(report, out)
     Path(out).with_suffix(".md").write_text(render_markdown(report), encoding="utf-8")

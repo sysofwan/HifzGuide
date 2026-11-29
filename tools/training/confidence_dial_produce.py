@@ -26,17 +26,22 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
 from training import truth_baseline
 from training.confidence_dial import word_margins
 from training.confidence_dial_sweep import WordLabel, measured_margin, require_baseline_model
-from training.decoding import APP_CHECKS, SPANS, DecodeFingerprint
+from training.decoding import APP_CHECKS, INFERENCE_POLICY, SPANS, DecodeFingerprint
 from training.truth_baseline import model_identity
 
 #: A SHA-256 as the manifests and reports write it.
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+#: A hub commit as ``model_identity`` resolves it.
+_HUB_REVISION = re.compile(r"[0-9a-f]{40}")
+#: The fingerprint fields a single decoder's checks and posteriors passes must share.
+_SHARED = ("model", "weights_dtype", "batch_size", "device_type", "autocast", "policy")
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,51 @@ def baseline_ref(model: str) -> str:
     return truth_baseline.DEFAULT_MODELS[require_baseline_model(model)]
 
 
+def _is_hub(ref: str) -> bool:
+    """A hub reference, as opposed to a checkpoint's path."""
+    return not Path(ref).is_absolute()
+
+
+def _resolved_pin(name: str, ref: str, *, what: str) -> str | None:
+    """The revision ``name`` pins ``ref`` to (``ref@revision``), or None for the bare reference.
+
+    A hub load may name the revision it fetched; a checkpoint has no revision to pin. Any other
+    name is another model and is refused, so a pinned load keeps its evidence rather than
+    having the pin silently stripped.
+    """
+    if name == ref:
+        return None
+    if _is_hub(ref) and name.startswith(f"{ref}@"):
+        revision = name[len(ref) + 1:]
+        if not revision or revision != revision.strip():
+            raise ValueError(f"{what} records an empty or padded revision pin {revision!r}")
+        return revision
+    raise ValueError(f"{what} decodes {name!r}, not {ref!r}")
+
+
+def _require_identity(ref: str, identity) -> None:
+    """Refuse an identity that is not ``ref``'s immutable weights record of the right kind.
+
+    A hub model is its resolved commit (the revision ``Decoder.load`` fetched); a checkpoint is
+    its SHA-256. Exactly one applies, so a digest-shaped string on a hub baseline is not a hub
+    revision and is refused rather than trusted for being non-empty.
+    """
+    if not isinstance(identity, Mapping) or identity.get("model_ref") != ref:
+        raise ValueError(f"the producer records no identity of {ref!r}")
+    if _is_hub(ref):
+        revision = identity.get("hub_revision")
+        if "checkpoint_sha256" in identity or not _HUB_REVISION.fullmatch(str(revision)):
+            raise ValueError(
+                f"hub model {ref!r} must record its resolved 40-character commit as "
+                f"hub_revision, got {dict(identity)!r}")
+    else:
+        digest = identity.get("checkpoint_sha256")
+        if "hub_revision" in identity or not _DIGEST.fullmatch(str(digest)):
+            raise ValueError(
+                f"checkpoint {ref!r} must record its SHA-256 as checkpoint_sha256, "
+                f"got {dict(identity)!r}")
+
+
 def _audio_digest(samples: np.ndarray) -> str:
     """The samples' SHA-256, as the decodes' ``clean_sha256`` records them."""
     return hashlib.sha256(np.ascontiguousarray(samples, dtype=np.float32).tobytes()).hexdigest()
@@ -82,7 +132,7 @@ def _produced_item(decoder, source: AudioItem) -> dict:
         "checks": checks,
         "margins": {
             str(word): measured_margin(source.key, word, float(margin))
-            for word, margin in enumerate(margins, 1)
+            for word, margin in enumerate(margins, source.start_word)
         },
         "labels": [
             {"word": label.word, "label": label.label, "source": label.source,
@@ -97,21 +147,25 @@ def _produced_item(decoder, source: AudioItem) -> dict:
 def produce(sources: Sequence[AudioItem], *, model: str, decoder) -> dict:
     """The manifest for ``sources`` decoded at ``model``, with the producer record.
 
-    ``decoder`` must be the baseline loaded from :func:`baseline_ref` for ``model``; a decoder
-    loaded from another reference is refused before its decode is trusted.
+    ``decoder`` must be the baseline loaded from :func:`baseline_ref` for ``model``, optionally
+    revision-pinned as ``<ref>@<commit>``; a decoder loaded from another reference, or pinned to
+    something other than the commit it resolved, is refused before its decode is trusted.
     """
     ref = baseline_ref(model)
     loaded = str(decoder.model_ref)
-    if loaded != ref and not loaded.startswith(f"{ref}@"):
+    pin = _resolved_pin(loaded, ref, what=f"{model}'s decoder")
+    identity = model_identity(ref, decoder)
+    _require_identity(ref, identity)
+    if pin is not None and pin != identity["hub_revision"]:
         raise ValueError(
-            f"{model} reads {ref!r}, but this decoder was loaded from {loaded!r}; "
-            "the dial measures only the clean baselines"
+            f"{model} is pinned to {pin!r}, but the load resolved {identity['hub_revision']!r}; "
+            "pin the resolved commit so the pin and the identity are the same revision"
         )
     return {
         "producer": {
             "model": model,
             "model_ref": ref,
-            "identity": model_identity(ref, decoder),
+            "identity": identity,
             "fingerprints": {
                 "checks": decoder.fingerprint(APP_CHECKS).as_dict(),
                 "posteriors": decoder.fingerprint(SPANS).as_dict(),
@@ -124,10 +178,11 @@ def produce(sources: Sequence[AudioItem], *, model: str, decoder) -> dict:
 def require_producer(manifest: Mapping, model: str) -> dict:
     """The manifest's producer record, refused unless it is ``model``'s measured decode.
 
-    Refuses a missing producer, another baseline's record, a reference or weights identity that
-    is not that baseline's, fingerprints of another model or decode mode, and an item with no
-    audio digest. Called before anything is graded, so no table can be written from weights the
-    report does not name.
+    Refuses a missing producer, another baseline's record, an identity that is not that
+    baseline's immutable weights record, fingerprints of another model, revision or decode mode,
+    fingerprints whose shared numerical settings disagree (they cannot come from one decoder),
+    an unsupported inference policy, and an item with no audio digest. Called before anything is
+    graded, so no table can be written from weights the report does not name.
     """
     ref = baseline_ref(model)
     producer = manifest.get("producer")
@@ -146,25 +201,49 @@ def require_producer(manifest: Mapping, model: str) -> dict:
             f"{model}'s measurements come from {ref!r}, not {producer.get('model_ref')!r}"
         )
     identity = producer.get("identity")
-    if not isinstance(identity, Mapping) or identity.get("model_ref") != ref:
-        raise ValueError(f"the manifest's producer records no identity of {ref!r}")
-    if bool(identity.get("checkpoint_sha256")) == bool(identity.get("hub_revision")):
-        raise ValueError(
-            f"the manifest's producer records neither, or both, of a checkpoint SHA-256 and a "
-            f"hub revision for {ref!r}"
-        )
+    _require_identity(ref, identity)
     fingerprints = producer.get("fingerprints")
     if not isinstance(fingerprints, Mapping):
         raise ValueError("the manifest's producer records no decode fingerprints")
+    decoded = {}
     for key, mode in (("checks", APP_CHECKS), ("posteriors", SPANS)):
         fingerprint = DecodeFingerprint.from_dict(
             fingerprints.get(key), f"the manifest's {key} producer")
-        if fingerprint.model != ref:
-            raise ValueError(
-                f"the manifest's {key} producer decodes {fingerprint.model!r}, not {ref!r}")
         if fingerprint.mode != mode:
             raise ValueError(
                 f"the manifest's {key} producer records mode {fingerprint.mode!r}, not {mode!r}")
+        if fingerprint.policy != INFERENCE_POLICY:
+            raise ValueError(
+                f"the manifest's {key} producer records unsupported decode policy "
+                f"{fingerprint.policy!r}, not {INFERENCE_POLICY!r}")
+        decoded[key] = fingerprint
+    pins = {
+        key: _resolved_pin(fingerprint.model, ref, what=f"the manifest's {key} producer")
+        for key, fingerprint in decoded.items()
+    }
+    if len(set(pins.values())) != 1:
+        raise ValueError(
+            f"the manifest's checks and posteriors producers name different revisions "
+            f"({pins['checks']!r} vs {pins['posteriors']!r}); they cannot be one decoder"
+        )
+    pin = pins["checks"]
+    if pin is not None and pin != identity["hub_revision"]:
+        raise ValueError(
+            f"the manifest's fingerprints pin {pin!r}, but its weights identity is "
+            f"{identity['hub_revision']!r}; the pin and the identity must be one revision"
+        )
+    # ``model`` is shared too, so a comparison covers both the baseline and its revision.
+    mismatched = [
+        f"{field}: {getattr(decoded['checks'], field)!r} vs "
+        f"{getattr(decoded['posteriors'], field)!r}"
+        for field in _SHARED
+        if getattr(decoded["checks"], field) != getattr(decoded["posteriors"], field)
+    ]
+    if mismatched:
+        raise ValueError(
+            "the manifest's checks and posteriors producers were decoded under different "
+            f"settings ({'; '.join(mismatched)}), so they cannot be one decode"
+        )
     for entry in manifest.get("items", ()):
         if not _DIGEST.fullmatch(str(entry.get("audio_sha256"))):
             raise ValueError(

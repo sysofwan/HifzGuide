@@ -12,15 +12,17 @@ import math
 
 import pytest
 
+from training import muraja_policy as mp
 from training.confidence_dial_produce import require_producer
 from training.confidence_dial_run import run
 from training.confidence_dial_sweep import (
     DialWord,
     WordLabel,
     manifest_items,
+    sweep_report,
     sweep_rows,
 )
-from training.test_confidence_dial_runner import _manifest
+from training.test_confidence_dial_runner import BASE_REF, _manifest
 
 
 def _word(page=12, word=1, margin=0.0, flagged=False, label="none", source="none",
@@ -172,3 +174,74 @@ def test_the_runner_refuses_base_measurements_as_h448_before_the_harness_opens(t
     with pytest.raises(ValueError, match="produced by 'base', not 'h448'"):
         run(path, model="h448", out=out)
     assert not out.exists()
+
+
+# --- the exposure denominator is the sampling design, not the verdicts --------------------------
+def test_the_exposure_denominator_is_unchanged_by_a_verdict_on_another_page():
+    flagged = _word(page=12, margin=5.0, flagged=True, label="correct", source="owner_panel",
+                    weight=100.0)
+    mistake = _word(page=13, margin=0.0, flagged=False, label="mistake", source="owner_panel")
+    correct = _word(page=13, margin=0.0, flagged=False, label="correct", source="owner_panel")
+    as_mistake = sweep_rows([flagged, mistake], [-math.inf])[0]
+    as_correct = sweep_rows([flagged, correct], [-math.inf])[0]
+
+    assert as_mistake["pages"] == as_correct["pages"] == 2
+    assert as_mistake["false_flags_weighted"]["owner_panel"]["exposure_pages"] == 2
+    assert as_mistake["false_flags_weighted"]["owner_panel"]["false_flags_per_page"] == 50.0
+    # the same 100 weighted false flags, now with one more correct verdict and no more flags
+    assert as_correct["false_flags_weighted"]["owner_panel"]["exposure_pages"] == 2
+    assert as_correct["false_flags_weighted"]["owner_panel"]["false_flags_per_page"] == 50.0
+
+
+def test_a_declared_exposure_carries_pages_with_no_label():
+    ws = [_word(page=12, margin=5.0, flagged=True, label="correct", source="owner_panel",
+                weight=100.0)]
+    (row,) = sweep_rows(ws, [-math.inf], exposure={"owner_panel": 4})
+    assert row["false_flags_weighted"]["owner_panel"] == {
+        "correct_weight": 100.0, "flagged_weight": 100.0, "exposure_pages": 4,
+        "false_flags_per_page": 25.0}
+
+
+@pytest.mark.parametrize("pages", [0, -1, 1.5, True, "2"])
+def test_an_exposure_that_is_not_a_positive_count_is_refused(pages):
+    with pytest.raises(ValueError, match="exposure_pages"):
+        sweep_report([], [0.0], model="base", commit=mp.CURRENT_COMMIT,
+                     exposure={"owner_panel": pages})
+
+
+# --- the producer identity is a usable weights record, not a filled field ----------------------
+def _written(tmp_path, manifest) -> Path:
+    path = tmp_path / "slice.json"
+    path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_a_digest_shaped_hub_identity_is_refused(tmp_path):
+    manifest = _manifest()
+    manifest["producer"]["identity"] = {"model_ref": BASE_REF,
+                                        "checkpoint_sha256": "not-a-checkpoint-digest"}
+    out = tmp_path / "base.json"
+    with pytest.raises(ValueError, match="40-character"):
+        run(_written(tmp_path, manifest), model="base", out=out)
+    assert not out.exists()
+
+
+def test_a_padded_hub_revision_is_refused(tmp_path):
+    manifest = _manifest()
+    manifest["producer"]["identity"]["hub_revision"] = "0" * 39 + " "
+    with pytest.raises(ValueError, match="40-character"):
+        run(_written(tmp_path, manifest), model="base", out=tmp_path / "base.json")
+
+
+def test_fingerprints_with_different_numerical_settings_are_refused(tmp_path):
+    manifest = _manifest()
+    manifest["producer"]["fingerprints"]["posteriors"]["weights_dtype"] = "fp32"
+    with pytest.raises(ValueError, match="different settings"):
+        run(_written(tmp_path, manifest), model="base", out=tmp_path / "base.json")
+
+
+def test_an_unsupported_decode_policy_is_refused(tmp_path):
+    manifest = _manifest()
+    manifest["producer"]["fingerprints"]["posteriors"]["policy"] = "legacy-policy"
+    with pytest.raises(ValueError, match="unsupported decode policy"):
+        run(_written(tmp_path, manifest), model="base", out=tmp_path / "base.json")

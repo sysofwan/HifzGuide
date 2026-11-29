@@ -26,7 +26,7 @@ from training import muraja_policy as mp
 from training import truth_baseline
 from training.confidence_dial_produce import AudioItem, produce, require_producer
 from training.confidence_dial_run import run
-from training.confidence_dial_sweep import manifest_items
+from training.confidence_dial_sweep import WordLabel, manifest_items
 from training.decoding import DecodeFingerprint
 
 HARNESS = mp.Harness.locate(commit=mp.CURRENT_COMMIT)
@@ -48,12 +48,13 @@ class _Model:
 class FakeDecoder:
     """A loaded baseline: recorded checks, one synthetic posterior row, a hub revision."""
 
-    def __init__(self, model_ref: str = BASE_REF) -> None:
+    def __init__(self, model_ref: str = BASE_REF, checks: list[dict] | None = None) -> None:
         self.model_ref = model_ref
         self.model = _Model()
+        self.checks = recited(words(1, 7)) if checks is None else checks
 
     def app_checks(self, samples: np.ndarray) -> list[dict]:
-        return recited(words(1, 7))
+        return self.checks
 
     def span_log_posteriors(self, spans) -> list[np.ndarray]:
         return [_posteriors("بَ_نَ") for _ in spans]
@@ -75,10 +76,11 @@ def _posteriors(chars: str) -> np.ndarray:
     return np.log(rows)
 
 
-def _source(reference: str = "بَنَ", offsets: tuple[int, ...] = (0, 2, 4)) -> AudioItem:
-    return AudioItem(key="clean", surah=2, ayah=80, start_word=1, samples=np.zeros(16000),
-                     reference=reference, offsets=offsets,
-                     labels=())
+def _source(reference: str = "بَنَ", offsets: tuple[int, ...] = (0, 2, 4), *,
+            start_word: int = 1, labels: tuple[WordLabel, ...] = ()) -> AudioItem:
+    return AudioItem(key="clean", surah=2, ayah=80, start_word=start_word,
+                     samples=np.zeros(16000), reference=reference, offsets=offsets,
+                     labels=labels)
 
 
 def _produced() -> dict:
@@ -104,7 +106,7 @@ def test_the_producer_record_binds_the_model_its_weights_and_both_decode_modes()
 
 
 def test_a_decoder_loaded_from_another_reference_is_refused():
-    with pytest.raises(ValueError, match="loaded from 'other/model'"):
+    with pytest.raises(ValueError, match="not 'obadx/muaalem-model-v3_2'"):
         produce([_source()], model="base", decoder=FakeDecoder("other/model"))
 
 
@@ -129,3 +131,49 @@ def test_the_producers_identity_and_audio_digests_are_persisted_with_the_report(
     assert json.loads(out.read_text(encoding="utf-8"))["producer"] == produced["producer"]
     text = out.with_suffix(".md").read_text(encoding="utf-8")
     assert f"`{BASE_REF}`" in text and REVISION in text
+
+
+# --- the slice's word coordinates are absolute ---------------------------------------------------
+def test_margins_are_numbered_from_the_slices_start_word():
+    produced = produce([_source(start_word=4)], model="base", decoder=FakeDecoder())
+    item = produced["items"][0]
+    assert item["start_word"] == 4
+    assert list(item["margins"]) == ["4", "5"]
+
+
+@needs_harness
+def test_a_slice_starting_at_word_four_is_graded_at_word_four(tmp_path):
+    # the engine is started at word 4, so a wrong word 4 is the catch the harness must keep
+    decoder = FakeDecoder(checks=recited(words(4, 7, w4="تَمَسسنَ")))
+    produced = produce([_source(start_word=4, labels=(
+        WordLabel(word=4, label="mistake", source="planted"),))],
+        model="base", decoder=decoder)
+    path = tmp_path / "slice.json"
+    path.write_text(json.dumps(produced, ensure_ascii=False), encoding="utf-8")
+    report = run(path, model="base", out=tmp_path / "base.json", taus=(-math.inf,))
+
+    strict = next(row for row in report["rows"]
+                  if (row["scoring"], row["fold"], row["tau"]) == ("strict", "none", None))
+    assert strict["catches"]["planted"]["caught"] == 1
+
+
+# --- a revision pin survives produce -> require --------------------------------------------------
+def test_a_revision_pinned_decoder_round_trips_with_its_pin():
+    pinned = f"{BASE_REF}@{REVISION}"
+    produced = produce([_source()], model="base", decoder=FakeDecoder(pinned))
+    assert produced["producer"]["fingerprints"]["checks"]["model"] == pinned
+    assert produced["producer"]["fingerprints"]["posteriors"]["model"] == pinned
+    assert require_producer(produced, "base") == produced["producer"]
+
+
+def test_a_pin_that_is_not_the_resolved_commit_is_refused_by_the_producer():
+    with pytest.raises(ValueError, match="pin the resolved commit"):
+        produce([_source()], model="base", decoder=FakeDecoder(f"{BASE_REF}@{'a' * 40}"))
+
+
+def test_a_fingerprint_pin_that_disagrees_with_the_identity_is_refused():
+    produced = _produced()
+    for fingerprint in produced["producer"]["fingerprints"].values():
+        fingerprint["model"] = f"{BASE_REF}@{'b' * 40}"
+    with pytest.raises(ValueError, match="pin and the identity"):
+        require_producer(produced, "base")

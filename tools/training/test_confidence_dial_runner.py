@@ -32,7 +32,7 @@ def _producer(model: str = "base") -> dict:
     return {
         "model": model,
         "model_ref": BASE_REF,
-        "identity": {"model_ref": BASE_REF, "hub_revision": "0123456789abcdef"},
+        "identity": {"model_ref": BASE_REF, "hub_revision": "0123456789abcdef" * 2 + "01234567"},
         "fingerprints": {
             "checks": DecodeFingerprint(BASE_REF, APP_CHECKS, "bf16", 1, "cuda", True).as_dict(),
             "posteriors": DecodeFingerprint(BASE_REF, SPANS, "bf16", 1, "cuda", True).as_dict(),

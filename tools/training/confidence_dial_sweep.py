@@ -17,8 +17,8 @@ The report has one row per model, scoring, FT fold set and τ:
 * ``false_flags`` -- per **label source**, the words a verdict calls correct that a gated flag
   shows anyway. Exact for the labelled words; unlabelled words are not counted as anything.
 * ``false_flags_weighted`` -- the same per source, HT-weighted: ``flagged_weight`` over that
-  source's ``exposure_pages`` (the pages it has correct words on) is the estimated false flags
-  per page for the population it samples.
+  source's declared ``exposure_pages`` (the pages its sampling population covers, never selected
+  by verdicts) is the estimated false flags per page for the population it samples.
 
 ``strict`` is the headline scoring and ``shipped_default`` the secondary; the FT fold test runs
 each of :data:`training.muraja_policy.FT_FOLD_GROUPS` alone and all together beside no fold.
@@ -254,33 +254,49 @@ def _false_flags(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
     }
 
 
-def _weighted_false_flags(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
+def _weighted_false_flags(
+    group: Sequence[DialWord], tau: float, exposure: Mapping[str, int] | None
+) -> dict[str, dict]:
     """Per label source, the HT-weighted false flags over that source's exposure pages.
 
     A label's ``weight`` is how many words of the population it stands for, so the sum over the
-    flagged correct words estimates the false flags among that population. The exposure is the
-    pages the source has correct words on: ``flagged_weight / exposure_pages`` is its estimated
-    false flags per page, and the denominator is written beside it.
+    flagged correct words estimates the false flags among that population. The exposure is a
+    property of the sampling design, never of the verdicts: ``exposure[source]`` is the pages the
+    population was sampled over (manifest ``exposure``), and undeclared it falls back to the pages
+    where the source has *any* label -- mistakes included, so turning a verdict correct cannot
+    move the denominator. ``flagged_weight / exposure_pages`` is the estimate per page.
     """
     by_source: dict[str, list[DialWord]] = defaultdict(list)
     for word in group:
-        if word.label == CORRECT:
+        if word.label in VERDICTS:
             by_source[word.label_source].append(word)
+    declared = exposure or {}
     out = {}
-    for source, words in sorted(by_source.items()):
-        exposure = len({word.page for word in words})
-        flagged = math.fsum(word.weight for word in words if _gated(word, tau))
+    for source, labeled in sorted(by_source.items()):
+        correct = [word for word in labeled if word.label == CORRECT]
+        pages = declared.get(source)
+        if pages is None:
+            pages = len({word.page for word in labeled})
+        flagged = math.fsum(word.weight for word in correct if _gated(word, tau))
         out[source] = {
-            "correct_weight": math.fsum(word.weight for word in words),
+            "correct_weight": math.fsum(word.weight for word in correct),
             "flagged_weight": flagged,
-            "exposure_pages": exposure,
-            "false_flags_per_page": flagged / exposure if exposure else 0.0,
+            "exposure_pages": pages,
+            "false_flags_per_page": flagged / pages if pages else 0.0,
         }
     return out
 
 
-def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
-    """One row per model, scoring, fold set and τ; sorted, independent of the words' order."""
+def sweep_rows(
+    words: Iterable[DialWord], taus: Iterable[float], *,
+    exposure: Mapping[str, int] | None = None,
+) -> list[dict]:
+    """One row per model, scoring, fold set and τ; sorted, independent of the words' order.
+
+    ``exposure`` maps a label source to the pages its sampling population covers
+    (:func:`training.confidence_dial_run.run` reads it from the manifest); the weighted
+    false-flag estimate uses it so its denominator cannot be moved by verdicts.
+    """
     groups: dict[tuple[str, str, str], list[DialWord]] = defaultdict(list)
     for word in words:
         measured_margin(word.item, word.word, word.margin)
@@ -305,15 +321,29 @@ def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
                 "flags_per_page": flags / pages if pages else 0.0,
                 "catches": _catches(group, tau),
                 "false_flags": _false_flags(group, tau),
-                "false_flags_weighted": _weighted_false_flags(group, tau),
+                "false_flags_weighted": _weighted_false_flags(group, tau, exposure),
             })
     rows.sort(key=lambda row: (row["model"], row["scoring"], row["fold"], row["tau"]))
     return rows
 
 
+def _checked_exposure(exposure: Mapping[str, int] | None) -> dict[str, int] | None:
+    """The declared per-source page exposure, refused unless every value is a positive count."""
+    if exposure is None:
+        return None
+    if not isinstance(exposure, Mapping):
+        raise ValueError(f"exposure must map each label source to its page count, got {exposure!r}")
+    for source, pages in exposure.items():
+        if isinstance(pages, bool) or not isinstance(pages, int) or pages <= 0:
+            raise ValueError(
+                f"{source!r}: exposure_pages must be a positive integer, got {pages!r}")
+    return dict(exposure)
+
+
 def sweep_report(
     words: Iterable[DialWord], taus: Sequence[float], *, model: str, commit: str,
     producer: Mapping | None = None, audio: Mapping[str, str] | None = None,
+    exposure: Mapping[str, int] | None = None,
 ) -> dict:
     """The report of one model at one Muraja commit, guarded by :func:`training.lineage.require_clean`.
 
@@ -321,7 +351,9 @@ def sweep_report(
     ``+inf`` τ is refused, because no gate means either. ``producer`` is the record the
     manifest's weights and decode protocol were measured under (``confidence_dial_run``); it
     and ``audio`` (item key → the audio's SHA-256) are persisted with the report so the
-    numbers stay bound to the thing that produced them.
+    numbers stay bound to the thing that produced them. ``exposure`` is the sampling
+    population's declared page count per label source, which the weighted false-flag estimate
+    divides by.
     """
     require_baseline_model(model)
     taus = list(taus)
@@ -334,7 +366,7 @@ def sweep_report(
             f"the sweep grades new work at {mp.CURRENT_COMMIT}, not the frozen pin "
             f"{mp.MURAJA_COMMIT[:7]}"
         )
-    rows = sweep_rows(words, taus)
+    rows = sweep_rows(words, taus, exposure=_checked_exposure(exposure))
     for row in rows:
         if row["tau"] == -math.inf:
             row["tau"] = None

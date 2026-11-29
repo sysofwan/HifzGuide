@@ -16,9 +16,9 @@ The report has one row per model, scoring, FT fold set and τ:
   planted mistake, a hard case, or ``none``; #345 chooses the headline source.
 * ``false_flags`` -- per **label source**, the words a verdict calls correct that a gated flag
   shows anyway. Exact for the labelled words; unlabelled words are not counted as anything.
-* ``false_flags_weighted`` -- the same per source, HT-weighted: ``flagged_weight`` over the
-  pages the group read is the estimated false flags per page for the population the source
-  samples (``false_flags_weighted`` is ``false_flags`` plus that estimate).
+* ``false_flags_weighted`` -- the same per source, HT-weighted: ``flagged_weight`` over that
+  source's ``exposure_pages`` (the pages it has correct words on) is the estimated false flags
+  per page for the population it samples.
 
 ``strict`` is the headline scoring and ``shipped_default`` the secondary; the FT fold test runs
 each of :data:`training.muraja_policy.FT_FOLD_GROUPS` alone and all together beside no fold.
@@ -254,28 +254,29 @@ def _false_flags(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
     }
 
 
-def _weighted_false_flags(group: Sequence[DialWord], tau: float, pages: int) -> dict[str, dict]:
-    """Per label source, the HT-weighted false flags over the ``pages`` the group read.
+def _weighted_false_flags(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
+    """Per label source, the HT-weighted false flags over that source's exposure pages.
 
     A label's ``weight`` is how many words of the population it stands for, so the sum over the
-    flagged correct words estimates the false flags among that population. Dividing by the
-    pages the group read is the estimate per page; the denominator is the row's ``pages``.
+    flagged correct words estimates the false flags among that population. The exposure is the
+    pages the source has correct words on: ``flagged_weight / exposure_pages`` is its estimated
+    false flags per page, and the denominator is written beside it.
     """
     by_source: dict[str, list[DialWord]] = defaultdict(list)
     for word in group:
         if word.label == CORRECT:
             by_source[word.label_source].append(word)
-    return {
-        source: {
+    out = {}
+    for source, words in sorted(by_source.items()):
+        exposure = len({word.page for word in words})
+        flagged = math.fsum(word.weight for word in words if _gated(word, tau))
+        out[source] = {
             "correct_weight": math.fsum(word.weight for word in words),
-            "flagged_weight": math.fsum(word.weight for word in words if _gated(word, tau)),
-            "false_flags_per_page": (
-                math.fsum(word.weight for word in words if _gated(word, tau)) / pages
-                if pages else 0.0
-            ),
+            "flagged_weight": flagged,
+            "exposure_pages": exposure,
+            "false_flags_per_page": flagged / exposure if exposure else 0.0,
         }
-        for source, words in sorted(by_source.items())
-    }
+    return out
 
 
 def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
@@ -283,6 +284,11 @@ def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
     groups: dict[tuple[str, str, str], list[DialWord]] = defaultdict(list)
     for word in words:
         measured_margin(word.item, word.word, word.margin)
+        if word.label not in (NO_LABEL, *VERDICTS):
+            raise ValueError(
+                f"{word.item!r} word {word.word}: {word.label!r} is not a verdict; "
+                f"expected {NO_LABEL!r} or one of {VERDICTS}"
+            )
         groups[(word.model, word.scoring, word.fold)].append(word)
     rows = []
     for (model, scoring, fold), group in sorted(groups.items()):
@@ -299,7 +305,7 @@ def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
                 "flags_per_page": flags / pages if pages else 0.0,
                 "catches": _catches(group, tau),
                 "false_flags": _false_flags(group, tau),
-                "false_flags_weighted": _weighted_false_flags(group, tau, pages),
+                "false_flags_weighted": _weighted_false_flags(group, tau),
             })
     rows.sort(key=lambda row: (row["model"], row["scoring"], row["fold"], row["tau"]))
     return rows
@@ -401,7 +407,7 @@ def render_markdown(report: Mapping) -> str:
         "keeps (`m > τ`), so the dial only removes flags; τ = −∞ (the first row) is exactly "
         "the harness.",
         "Catches and false flags are reported per label source, never pooled. A source's "
-        "`est.` false flags/page is its HT-weighted false-flag total over the row's pages.",
+        "`est.` false flags/page is its HT-weighted false-flag total over its exposure pages.",
         "",
     ]
     if producer := report.get("producer"):

@@ -54,6 +54,11 @@ def test_a_directly_constructed_nan_word_cannot_bypass_the_check():
         sweep_rows([_word(word=2, margin=math.nan)], [0.0])
 
 
+def test_a_directly_constructed_misspelt_verdict_cannot_bypass_the_check():
+    with pytest.raises(ValueError, match="mistkae"):
+        sweep_rows([_word(word=2, label="mistkae")], [0.0])
+
+
 # --- a verdict is a declared value, and one per word --------------------------------------------
 def test_a_misspelt_verdict_is_refused():
     with pytest.raises(ValueError, match="mistkae"):
@@ -98,9 +103,11 @@ def test_the_ht_weighted_false_flags_per_page_follow_the_flagged_word_s_weight()
     assert heavy["false_flags"]["owner_panel"] == light["false_flags"]["owner_panel"]
     assert heavy["false_flags"]["owner_panel"] == {"correct": 2, "flagged": 1, "rate": 0.5}
     assert heavy["false_flags_weighted"]["owner_panel"] == {
-        "correct_weight": 101.0, "flagged_weight": 100.0, "false_flags_per_page": 50.0}
+        "correct_weight": 101.0, "flagged_weight": 100.0, "exposure_pages": 2,
+        "false_flags_per_page": 50.0}
     assert light["false_flags_weighted"]["owner_panel"] == {
-        "correct_weight": 101.0, "flagged_weight": 1.0, "false_flags_per_page": 0.5}
+        "correct_weight": 101.0, "flagged_weight": 1.0, "exposure_pages": 2,
+        "false_flags_per_page": 0.5}
     assert heavy["pages"] == light["pages"] == 2
 
 
@@ -109,9 +116,9 @@ def test_the_weighted_totals_keep_the_sources_separate():
           _word(word=2, margin=5.0, flagged=True, label="correct", source="hard_case", weight=1.0)]
     (row,) = sweep_rows(ws, [-math.inf])
     assert row["false_flags_weighted"] == {
-        "hard_case": {"correct_weight": 1.0, "flagged_weight": 1.0,
+        "hard_case": {"correct_weight": 1.0, "flagged_weight": 1.0, "exposure_pages": 1,
                       "false_flags_per_page": 1.0},
-        "owner_panel": {"correct_weight": 4.0, "flagged_weight": 4.0,
+        "owner_panel": {"correct_weight": 4.0, "flagged_weight": 4.0, "exposure_pages": 1,
                         "false_flags_per_page": 4.0},
     }
 

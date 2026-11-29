@@ -72,7 +72,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SEED = "test-seed-not-a-real-seed"
 SIZES = {"random": 6, "teacher_flagged": 8, "teacher_passed": 8}
 APPROVED = ("# Fresh slices\n\n**Status:** frozen 2026-12-01, owner-approved 2026-12-01 "
-            "(https://github.com/sysofwan/HifzGuide/issues/258#issuecomment-1).\n\nbody\n")
+            "(https://github.com/sysofwan/HifzGuide/issues/258#issuecomment-1).\n\n"
+            f"**Salt:** `{fx.CARVE_SALT}`\n\nbody\n")
 
 
 def _frame() -> list[dict]:
@@ -573,6 +574,34 @@ def test_a_slice_whose_look_rows_are_not_the_carve_s_draws_is_refused(tmp_path):
         _run(tmp_path, fresh, amendment=doc, repo=repo)
 
 
+TEST_SALT = "test-salt-not-a-real-salt"
+
+
+def test_a_consistently_carved_test_salt_slice_is_only_a_synthetic_draw(tmp_path):
+    """Correct salted draws and a matching record prove the rows follow the salt, not that
+    the salt is real: a test salt refuses even when meta, amendment and rows agree."""
+    repo, doc = _amendment_repo(tmp_path, APPROVED.replace(fx.CARVE_SALT, TEST_SALT))
+    fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc),
+                                      salt=TEST_SALT)
+
+    with pytest.raises(ValueError, match="test salt"):
+        _run(tmp_path, fresh, amendment=doc, repo=repo)
+    assert not (tmp_path / "panel").exists()
+
+    manifest = _run(tmp_path, fresh, amendment=doc, repo=repo, allow_synthetic=True)
+    assert manifest["synthetic"] is True and manifest["items"]
+
+
+def test_an_approved_amendment_without_a_salt_line_is_refused(tmp_path):
+    """A real draw is bound to the approved carve's own ``**Salt:**`` line."""
+    text = APPROVED.replace(f"**Salt:** `{fx.CARVE_SALT}`\n\n", "")
+    repo, doc = _amendment_repo(tmp_path, text)
+    fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
+
+    with pytest.raises(ValueError, match="Salt"):
+        _run(tmp_path, fresh, amendment=doc, repo=repo)
+
+
 # --- the supplied trees must be the pinned base teacher's --------------------------------------
 
 
@@ -687,3 +716,53 @@ def test_a_clean_ident_tree_the_fresh_producer_does_not_bind_is_refused(tmp_path
 
     with pytest.raises(ValueError, match="fresh slice's producer"):
         truth_panel._look_inputs(decodes_dir, ident_dir, look_rows, bound)
+
+
+# --- recorded inputs resolve by one path convention --------------------------------------------
+
+
+def test_a_recorded_input_resolves_from_the_repository_root(tmp_path):
+    """Decision 7: an in-repo entry is repository-relative; a file outside the checkout is
+    recorded as the absolute path it resolved to, never as a bare relative one."""
+    recorded = "tools/tadabur/truth_panel.py"
+
+    assert truth_panel._path_at(recorded, ROOT) == (ROOT / recorded).resolve()
+    assert truth_panel._path_at(str(tmp_path / "decodes"), ROOT) == (tmp_path / "decodes").resolve()
+
+
+def test_the_identification_producer_binds_relative_decode_inputs(tmp_path, monkeypatch):
+    """R3.2: identify launched from another directory records its decode inputs absolutely, so
+    the panel's reader binds them instead of looking under the ident tree."""
+    from tadabur import tlog_fresh, tlog_pool
+
+    role = tlog_fresh.FRESH_ROLES[0]
+    fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256="a" * 64)
+    look_rows = [json.loads(line) for line in
+                 (fresh / "look.jsonl").read_text(encoding="utf-8").splitlines()]
+    decodes = fx.decodes()
+    decodes_dir = _write_tree(tmp_path / "decodes",
+                              [_keyed(row, spans=decodes[fx.key(row)]) for row in look_rows],
+                              decoded=True)
+    tlog_fresh.write_shard([], decodes_dir / role / "unclean.jsonl.gz")
+    carve_dir = tmp_path / "carve"
+    for name in tlog_fresh.FRESH_ROLES:
+        tlog_fresh.write_shard(look_rows if name == role else [],
+                               carve_dir / f"{name}.jsonl.gz")
+    monkeypatch.setattr(tlog_ident, "load_identifier", lambda: (None, None, 1))
+    monkeypatch.setattr(tlog_pool, "identified_trees",
+                        lambda rows_by_population, **_: {
+                            name: {"clean": [dict(row) for row in rows], "unclean": []}
+                            for name, rows in rows_by_population.items()})
+    monkeypatch.chdir(tmp_path)
+    ident_dir = tmp_path / "ident"
+
+    tlog_fresh.identify(carve_dir=carve_dir, decodes_dir=Path("decodes"), out_dir=ident_dir,
+                        roles=(role,))
+
+    record = json.loads((ident_dir / lineage.FILENAME).read_text(encoding="utf-8"))
+    recorded = [Path(entry["path"]) for entry in record["data_slices"] if "path" in entry]
+    assert recorded and all(path.is_absolute() for path in recorded)
+    citations = truth_panel._checked_inputs(Path("decodes"), ident_dir, role, look_rows, {},
+                                           repo=ROOT)
+    assert {entry["role"] for entry in citations} == {f"{role}.decodes", f"{role}.ident",
+                                                      f"{role}.decode-meta"}

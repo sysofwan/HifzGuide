@@ -56,8 +56,10 @@ The sizes and the seed are the owner's; a re-draw with the same seed and sizes r
 same bytes. The gate runs before anything else: the slice's `meta.json` must be bound to the
 committed, owner-approved `docs/tlog-fresh-slices-amendment.md` (which lands with the real carve)
 **and** its `provenance.json` must be the base teacher's label run for this look manifest, with a
-carve record whose amendment, salt and bounds match the meta. A copied amendment hash, a
-test-salt slice or a missing producer record refuses.
+carve record whose amendment, salt and bounds match the meta. The meta's salt must be the
+amendment's own `**Salt:**` line, so the real carve's salt and the draw's are one value. A copied
+amendment hash, a test salt (with or without a matching record), a missing `**Salt:**` line or a
+missing producer record refuses.
 A synthetic or test-salt slice draws only behind `--allow-synthetic`, and its manifest then says
 `"synthetic": true`:
 

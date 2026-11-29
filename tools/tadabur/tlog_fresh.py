@@ -319,7 +319,7 @@ def identify(*, carve_dir: Path, decodes_dir: Path, out_dir: Path,
                                        decodes_dir=Path(decodes_dir), d_max=d_max,
                                        database=database, bars=bars, k=k)
     counts = tlog_pool.write_trees(out_dir, trees, base)
-    label_files = [Path(out_dir) / role / f"{split}.jsonl.gz"
+    label_files = [(Path(out_dir) / role / f"{split}.jsonl.gz").resolve()
                    for role in roles for split in ("clean", "unclean")]
     decode_files = [Path(decodes_dir) / role / f"{split}.jsonl.gz"
                     for role in roles for split in ("clean", "unclean")]

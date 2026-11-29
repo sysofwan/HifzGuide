@@ -116,12 +116,14 @@ def is_flagged_site(item) -> bool:
     return item["kind"] == "site" and item["reference_index"] == 5
 
 
-def write_carved_fresh_dir(fresh_dir: Path, *, amendment_sha256: str) -> Path:
+def write_carved_fresh_dir(fresh_dir: Path, *, amendment_sha256: str,
+                           salt: str = CARVE_SALT) -> Path:
     """A fresh slice produced by :func:`tadabur.tlog_fresh.carve` on the synthetic pool.
 
-    The groups are drawn by the carve's own ``u'`` rule under :data:`CARVE_SALT` and
-    :data:`CARVE_BOUNDS`, so every look row's ``u`` is its real draw and lies in the look
-    interval; the provenance is the carve's record for this look file.
+    The groups are drawn by the carve's own ``u'`` rule under ``salt`` and :data:`CARVE_BOUNDS`,
+    so every look row's ``u`` is its real draw and lies in the look interval; the provenance is
+    the carve's record for this look file. A ``salt`` that names itself a test yields a slice
+    that is only ever a synthetic draw, however consistently it is recorded.
     """
     from fractions import Fraction
 
@@ -133,18 +135,18 @@ def write_carved_fresh_dir(fresh_dir: Path, *, amendment_sha256: str) -> Path:
     pool = []
     for row in look_rows():
         pool.append({**row, "role": "train", "usable": True, "duration_s": 1.0})
-    carved = tlog_fresh.carve(pool, [], salt=CARVE_SALT, bounds=bounds)
+    carved = tlog_fresh.carve(pool, [], salt=salt, bounds=bounds)
     look_groups = {row["group_key"] for row in carved[tlog_fresh.FRESH_ROLES[0]]}
     draws = {row["group_key"]: row["u"] for row in carved[tlog_fresh.FRESH_ROLES[0]]}
     rows = [dict(row, u=draws[row["group_key"]]) for row in look_rows()
             if row["group_key"] in look_groups]
     if not rows:
-        raise ValueError(f"{CARVE_SALT} puts no synthetic group in the look slice")
+        raise ValueError(f"{salt} puts no synthetic group in the look slice")
     fresh_dir.mkdir(parents=True)
     (fresh_dir / "look.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
         encoding="utf-8")
-    carve = {"salt": CARVE_SALT, "bounds": list(CARVE_BOUNDS),
+    carve = {"salt": salt, "bounds": list(CARVE_BOUNDS),
              "amendment_sha256": amendment_sha256,
              "training_v2": {"count": len(pool) - sum(len(found) for found in carved.values()),
                              "rows_sha256": "0" * 64}}

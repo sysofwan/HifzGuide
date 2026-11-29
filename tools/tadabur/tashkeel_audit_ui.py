@@ -275,9 +275,14 @@ def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
     """The row's reference as the page shows it, character by character, with the answer of
     every target in any of its words hidden, whichever realization of the word the target
     was found in (:func:`mapped_offset`). A target that cannot be placed in this row's
-    realization hides the whole word. A panel site's word is blanked of every mark, not only
-    its carrier's: the page never shows the reference word's vocalization."""
+    realization hides the whole word. A panel site shows no mark at all: its whole reference is
+    blanked of every mark, so neither its carrier's mark nor the rest of the ayah's vocalization
+    reaches the page (a word item still shows the word it asks about)."""
     reference = row.site.reference
+    if isinstance(row, PanelRow) and not judges_word(row):
+        shown = list(reference)
+        _blank_marks(shown, reference, 0)
+        return shown
     shown = list(reference)
     for word, text, start in _words(row):
         for target in targets.get(word, ()):
@@ -286,9 +291,6 @@ def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
                 _hide_word(text, shown, start)
             else:
                 _hide(reference, shown, start + offset, target.mode)
-        if (isinstance(row, PanelRow) and not judges_word(row)
-                and start <= row.site.reference_index < start + len(text)):
-            _blank_marks(shown, text, start)
     return shown
 
 
@@ -443,7 +445,9 @@ class SessionState:
         if kinds != sorted(kinds):
             raise ValueError("a sampled word is queued before a site whose answer it could show")
         for row in self.rows:
-            if not judges_word(row):
+            # A panel item's answer is its own clip's; its site view blanks the whole reference's
+            # marks already, so registering it would only collide across clips of one ayah.
+            if not judges_word(row) and not isinstance(row, PanelRow):
                 target = target_of(row)
                 self._targets.setdefault(target.word, []).append(target)
 

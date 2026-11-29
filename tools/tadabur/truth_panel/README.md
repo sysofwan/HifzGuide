@@ -13,8 +13,9 @@ after the owner's #258 approval); until then every real `draw` refuses.
 ## What the draw writes
 
 - `draw.json` — the manifest and the **key**: seed, sizes, every stratum's population, drawn
-  count and weight, and each item's memberships. It also records the teacher's decode inside the
-  frame it was drawn from; never show it to the listener.
+  count and weight, the items it drew (with the teacher's whole-clip decode and the site's
+  prescribed mark), and the rows it could not phrase and had to skip. It is the key: never show
+  it to the listener.
 - `worklist.jsonl` — the blind page's file: one row per drawn item, an opaque id, the ayah, the
   reference, the word offsets, the place questioned and the clip's SHA-256. No stratum, weight,
   teacher output or prescribed mark reaches it.
@@ -25,18 +26,25 @@ committed after it.
 
 ## Draw on cuda-dev
 
-The draw reads only the look manifests, the look identification tree and the sliced references;
-it loads no model and no audio. From the repository on cuda-dev:
+The draw reads only the look manifests, the fresh decode and identification trees and the sliced
+references; it loads no model and no audio. From the repository on cuda-dev:
 
 ```bash
 cd ~/HifzGuide/tools
 python -m tadabur.truth_panel draw \
     --fresh-dir /root/scratch/tlog/fresh \
     --out-dir tadabur/truth_panel \
-    --ident-dir tadabur/tlog/ident \
+    --decodes-dir /root/scratch/tlog/fresh-decodes \
+    --ident-dir /root/scratch/tlog/fresh-ident \
     --seed "$PANEL_SEED" \
     --random 40 --teacher-flagged 40 --teacher-passed 40
 ```
+
+`--decodes-dir` is `tlog_fresh.decode`'s out-dir (the tree whose rows carry the teacher's
+`spans`) and `--ident-dir` is `tlog_fresh.identify`'s; the draw joins them on the row key. Rows
+the panel cannot phrase from one ayah — straddling spans, unlabelled rows, rows above D_max —
+are skipped and counted in `draw.json`'s `skipped`, never silently dropped from the strata.
+Sizes larger than a stratum's population are clamped.
 
 The sizes and the seed are the owner's; a re-draw with the same seed and sizes reproduces the
 same bytes. The gate runs before anything else: the slice's `meta.json` must be bound to the
@@ -46,6 +54,7 @@ A synthetic or test-salt slice draws only behind `--allow-synthetic`, and its ma
 
 ```bash
 python -m tadabur.truth_panel draw --fresh-dir /tmp/fresh --out-dir /tmp/panel \
+    --decodes-dir /tmp/decodes --ident-dir /tmp/ident \
     --allow-synthetic --seed test-seed --random 8 --teacher-flagged 8 --teacher-passed 8
 ```
 

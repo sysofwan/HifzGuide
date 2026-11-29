@@ -354,3 +354,27 @@ def test_the_panels_files_are_tracked_not_ignored(name):
     ignored = subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=ROOT).returncode
 
     assert ignored == 1  # 0 is ignored, 1 is not ignored (128 is an error)
+
+
+# --- two clips of one ayah keep their own letters ----------------------------------------------
+
+
+def test_two_clips_of_one_ayah_with_different_windows_show_their_own_letters(tmp_path):
+    """Two site items labelled with the same ayah but different word windows must not blank
+    each other: the page shows each one's letters, not a row of ◌."""
+    from tadabur.truth_panel_worklist import PanelClip, PanelRow
+
+    windows = [("هُوَ", (0, 4)), ("قَالَ", (0, 5))]
+    rows = [PanelRow(PanelClip(f"clip{n}", "1:1", reference, "0" * 64, 0), TASHKEEL_MODE,
+                     "site", offsets, None)
+            for n, (reference, offsets) in enumerate(windows)]
+    state = SessionState(rows=rows, verdicts_path=tmp_path / "verdicts.jsonl",
+                         audio_dir=tmp_path)
+
+    shown = {view["key"]: view["before"] + view["carrier"] + view["after"]
+             for view in state.payload()["sites"]}
+
+    for row, (reference, _) in zip(rows, windows):
+        text = shown[page_key(row.site.site_id)]
+        assert "◌" not in text
+        assert reference[0] in text

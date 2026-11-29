@@ -731,11 +731,13 @@ def test_the_committed_use_is_the_predicates_count_and_hash_at_the_overlay_commi
 def test_the_committed_registry_loads_the_use_and_stays_complete():
     registry = load_registry()
     require_complete(registry)
-    assert set(registry.row_sets) == {exposure.TLOG_TRAINING}
+    # #337 amends this: tlog.training.v2 is the second row-set use, tlog.training is kept.
+    assert set(registry.row_sets) == {exposure.TLOG_TRAINING, exposure.TLOG_TRAINING_V2}
     row_set = registry.row_sets[exposure.TLOG_TRAINING]
     assert (row_set.count, row_set.rows_sha256) == (
         FROZEN_TRAINING_COUNT, _digest(_key(row) for row in _real_training()))
-    assert set(registry.clips) == {exposure.NONPRO_EVALUATION} | exposure.TLOG_USES
+    assert set(registry.clips) == ({exposure.NONPRO_EVALUATION} | exposure.TLOG_USES
+                                   | exposure.TLOG_FRESH_USES)
 
 
 def test_the_loader_verifies_the_committed_use_against_the_committed_overlay():

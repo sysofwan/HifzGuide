@@ -410,7 +410,9 @@ def test_the_committed_registry_is_complete():
     require_complete(registry)  # every declared use has a file, empty if unused
     assert set(registry.uses()) == USES
     assert set(registry.qud) == QUD_USES
-    assert set(registry.clips) == {NONPRO_EVALUATION} | exposure.TLOG_USES
+    # #337 amends the S7-era equality: the three fresh slices' clip uses join the registry.
+    assert set(registry.clips) == ({NONPRO_EVALUATION} | exposure.TLOG_USES
+                                   | exposure.TLOG_FRESH_USES)
     assert registry.recordings[PROBE_TRAINING] == ()  # declared, unused until #94/#95
 
 
@@ -563,8 +565,10 @@ def test_every_external_use_is_declared_and_missing_until_written(tmp_path):
                                   "tlog.confirm.3", "tlog.confirm.4"}
     # #193 amends the S7-era equality: tlog.training joins the external uses (the one external
     # use that may train), so every external use is no longer evaluation only.
+    # #337 amends it again: the fresh clip uses and tlog.training.v2 join the external uses.
     assert EXTERNAL_USES == (QUD_USES | {NONPRO_EVALUATION} | exposure.TLOG_USES
-                             | {exposure.TLOG_TRAINING})
+                             | exposure.TLOG_FRESH_USES
+                             | {exposure.TLOG_TRAINING, exposure.TLOG_TRAINING_V2})
     write_use(WAQF, [_row()], tmp_path)
     assert NONPRO_EVALUATION in load_registry(tmp_path).missing()
 

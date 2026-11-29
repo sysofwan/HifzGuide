@@ -139,13 +139,24 @@ def run_test_sh(tmp_path):
     fake.chmod(0o755)
     record = tmp_path / "record.json"
 
-    def run(*args: str, workers: int | str | None = None, markers: str = DECLARED_MARKERS):
-        env = {k: v for k, v in os.environ.items() if k not in {"HIFZ_HARNESS_WORKERS", "TEST_WORKERS"}}
-        env.update(TEST_PYTHON=str(fake), FAKE_RECORD=str(record), FAKE_MARKERS=markers)
+    def run(
+        *args: str,
+        workers: int | str | None = None,
+        markers: str = DECLARED_MARKERS,
+        env: dict[str, str] | None = None,
+    ):
+        process_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"HIFZ_HARNESS_WORKERS", "TEST_WORKERS",
+                         "PYTEST_XDIST_AUTO_NUM_WORKERS", "PYTHONPATH"}
+        }
+        process_env.update(env or {})
+        process_env.update(TEST_PYTHON=str(fake), FAKE_RECORD=str(record), FAKE_MARKERS=markers)
         if workers is not None:
-            env["TEST_WORKERS"] = str(workers)
+            process_env["TEST_WORKERS"] = str(workers)
         process = subprocess.run(
-            [str(TEST_SH), *args], env=env, capture_output=True, text=True, check=False
+            [str(TEST_SH), *args], env=process_env, capture_output=True, text=True, check=False
         )
         recorded = json.loads(record.read_text(encoding="utf-8")) if record.exists() else None
         return process, recorded
@@ -269,21 +280,72 @@ def test_the_default_worker_count_is_the_same_cap_as_naming_it(run_test_sh):
     assert default["harness_workers"] == named["harness_workers"]
 
 
+def _xdist_workers(mode: str, env: dict[str, str] | None = None) -> int:
+    """How many pytest processes xdist selects for ``auto``/``logical``, by its own resolver."""
+    program = (
+        "import sys, types\n"
+        "from xdist.plugin import pytest_xdist_auto_num_workers\n"
+        "config = types.SimpleNamespace(option=types.SimpleNamespace(numprocesses=sys.argv[1]))\n"
+        "print(pytest_xdist_auto_num_workers(config))\n"
+    )
+    base = {k: v for k, v in os.environ.items()
+            if k not in {"PYTEST_XDIST_AUTO_NUM_WORKERS", "PYTHONPATH"}}
+    out = subprocess.run(
+        [sys.executable, "-c", program, mode], cwd=TOOLS, env={**base, **(env or {})},
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return int(out)
+
+
 @pytest.mark.parametrize("workers", ["auto", "logical"])
 def test_the_automatic_worker_modes_reach_pytest_and_share_the_cores(run_test_sh, workers):
     _, recorded = run_test_sh(workers=workers)
 
     assert _option(recorded["args"], "-n") == workers
     cores = os.cpu_count() or 1
-    processes = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else cores
-    assert recorded["harness_workers"] == str(max(1, cores // processes))
+    assert recorded["harness_workers"] == str(max(1, cores // _xdist_workers(workers)))
 
 
-def test_serial_workers_keep_zero_and_give_the_harness_every_core(run_test_sh):
-    _, recorded = run_test_sh(workers=0)
+def test_the_automatic_worker_override_divides_the_harness_cap(run_test_sh):
+    override = {"PYTEST_XDIST_AUTO_NUM_WORKERS": "2"}
 
-    assert _option(recorded["args"], "-n") == "0"
+    _, recorded = run_test_sh(workers="auto", env=override)
+
+    assert _xdist_workers("auto", override) == 2
+    cores = os.cpu_count() or 1
+    assert recorded["harness_workers"] == str(max(1, cores // 2))
+
+
+def test_automatic_workers_follow_xdist_when_psutil_disagrees_with_affinity(
+    run_test_sh, tmp_path
+):
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "psutil.py").write_text(
+        "def cpu_count(logical=True):\n    return 16 if logical else 4\n", encoding="utf-8")
+    stub_env = {"PYTHONPATH": str(stub)}
+
+    _, recorded = run_test_sh(workers="auto", env=stub_env)
+
+    assert _xdist_workers("auto", stub_env) == 4  # physical cores, as `auto` asks psutil
+    cores = os.cpu_count() or 1
+    assert recorded["harness_workers"] == str(max(1, cores // 4))
+
+
+@pytest.mark.parametrize("workers", ["0", "00"])
+def test_serial_workers_keep_zero_and_give_the_harness_every_core(run_test_sh, workers):
+    _, recorded = run_test_sh(workers=workers)
+
+    assert _option(recorded["args"], "-n") == workers
     assert recorded["harness_workers"] == str(os.cpu_count() or 1)
+
+
+def test_a_zero_padded_worker_count_is_decimal_and_keeps_the_cap(run_test_sh):
+    _, recorded = run_test_sh(workers="08")
+
+    assert _option(recorded["args"], "-n") == "08"
+    cores = os.cpu_count() or 1
+    assert recorded["harness_workers"] == str(max(1, cores // 8))
 
 
 def test_an_invalid_worker_value_stops_the_run_before_pytest(run_test_sh):

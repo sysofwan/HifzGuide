@@ -99,17 +99,22 @@ if [ "$mode" = all ]; then
     dist=loadgroup
 else
     dist=worksteal
-    # The share is over the cores `auto`/`logical` resolve to, so every worker counts as many
-    # processes as xdist will fork; serial (`0`) is one process and keeps every core.
+    # The share divides the logical cores by the pytest processes xdist actually forks, so ask
+    # xdist's own resolver for `auto`/`logical` (it honours PYTEST_XDIST_AUTO_NUM_WORKERS and
+    # psutil before affinity). A count is decimal as xdist reads it, not bash's octal; any zero
+    # (or the resolver's) is one process.
     case "$workers" in
-        0) processes=1 ;;
         auto|logical)
-            processes="$("$python" -c 'import os
-print(len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1))')"
+            processes="$("$python" -c 'import sys, types
+from xdist.plugin import pytest_xdist_auto_num_workers
+mode = sys.argv[1]
+config = types.SimpleNamespace(option=types.SimpleNamespace(numprocesses=mode))
+print(pytest_xdist_auto_num_workers(config))' "$workers")"
             ;;
-        *) processes="$workers" ;;
+        *) processes=$((10#$workers)) ;;
     esac
     cores="$("$python" -c 'import os; print(os.cpu_count() or 1)')"
+    [ "$processes" -ge 1 ] || processes=1
     share=$(( cores / processes ))
     [ "$share" -ge 1 ] || share=1
     export HIFZ_HARNESS_WORKERS="$share"

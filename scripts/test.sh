@@ -80,6 +80,13 @@ done
 
 workers="${TEST_WORKERS:-6}"
 
+# xdist's worker argument: a positive count, `auto`/`logical`, or `0` (serial). Refuse anything
+# else here rather than let the harness-share arithmetic fail; pytest still gets the mode as given.
+if [ "$workers" != auto ] && [ "$workers" != logical ] && ! [[ "$workers" =~ ^[0-9]+$ ]]; then
+    echo "scripts/test.sh: TEST_WORKERS must be a count, 0, auto or logical (got '$workers')" >&2
+    exit 2
+fi
+
 case "$mode" in
     inner) set -- -m "not slow and not archive" "$@" ;;
     full) set -- -m "not archive" "$@" ;;
@@ -92,8 +99,18 @@ if [ "$mode" = all ]; then
     dist=loadgroup
 else
     dist=worksteal
+    # The share is over the cores `auto`/`logical` resolve to, so every worker counts as many
+    # processes as xdist will fork; serial (`0`) is one process and keeps every core.
+    case "$workers" in
+        0) processes=1 ;;
+        auto|logical)
+            processes="$("$python" -c 'import os
+print(len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1))')"
+            ;;
+        *) processes="$workers" ;;
+    esac
     cores="$("$python" -c 'import os; print(os.cpu_count() or 1)')"
-    share=$(( cores / workers ))
+    share=$(( cores / processes ))
     [ "$share" -ge 1 ] || share=1
     export HIFZ_HARNESS_WORKERS="$share"
 fi

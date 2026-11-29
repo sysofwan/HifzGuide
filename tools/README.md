@@ -53,7 +53,8 @@ The two heavy tiers, declared in `tools/pytest.ini`:
   back to `slow`.
 
 The runner also caps the Muraja harness (`HIFZ_HARNESS_WORKERS`) at each xdist worker's share
-of the cores for the inner loop and `--full`; `--all` runs alone and leaves it uncapped. The
+of the cores for the inner loop and `--full`; `--all` runs alone and leaves it uncapped. An
+explicitly exported `HIFZ_HARNESS_WORKERS` is respected as given. The
 coverage tests share one `xdist_group`, so `--all` uses `--dist loadgroup`; the merge tiers use
 `worksteal`.
 

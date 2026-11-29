@@ -139,7 +139,7 @@ def run_test_sh(tmp_path):
     fake.chmod(0o755)
     record = tmp_path / "record.json"
 
-    def run(*args: str, workers: int | None = None, markers: str = DECLARED_MARKERS):
+    def run(*args: str, workers: int | str | None = None, markers: str = DECLARED_MARKERS):
         env = {k: v for k, v in os.environ.items() if k not in {"HIFZ_HARNESS_WORKERS", "TEST_WORKERS"}}
         env.update(TEST_PYTHON=str(fake), FAKE_RECORD=str(record), FAKE_MARKERS=markers)
         if workers is not None:
@@ -267,6 +267,31 @@ def test_the_default_worker_count_is_the_same_cap_as_naming_it(run_test_sh):
     _, named = run_test_sh(workers=6)
 
     assert default["harness_workers"] == named["harness_workers"]
+
+
+@pytest.mark.parametrize("workers", ["auto", "logical"])
+def test_the_automatic_worker_modes_reach_pytest_and_share_the_cores(run_test_sh, workers):
+    _, recorded = run_test_sh(workers=workers)
+
+    assert _option(recorded["args"], "-n") == workers
+    cores = os.cpu_count() or 1
+    processes = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else cores
+    assert recorded["harness_workers"] == str(max(1, cores // processes))
+
+
+def test_serial_workers_keep_zero_and_give_the_harness_every_core(run_test_sh):
+    _, recorded = run_test_sh(workers=0)
+
+    assert _option(recorded["args"], "-n") == "0"
+    assert recorded["harness_workers"] == str(os.cpu_count() or 1)
+
+
+def test_an_invalid_worker_value_stops_the_run_before_pytest(run_test_sh):
+    process, recorded = run_test_sh(workers="two")
+
+    assert process.returncode == 2
+    assert "TEST_WORKERS" in process.stderr
+    assert recorded is None
 
 
 def test_all_leaves_the_harness_uncapped(run_test_sh):

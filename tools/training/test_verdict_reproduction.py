@@ -4,7 +4,7 @@ The pre-registration's reproduction check (not a bar) re-grades C95 on #95's Tar
 (1,971 / 41,572) and qdat (670 / 11,502) and stops on any mismatch. Round 1 runs it inside its
 claim (``aug_readout.run_confirm``); the pooled verdict must too, and must record the SHA-256 of
 every file the check opened. The check itself is the real :func:`training.aug_readout.reproduction`
-in the slow tier; the fast tier plants its totals and its input files around the verdict, whose
+in the archive tier; the fast tier plants its totals and its input files around the verdict, whose
 fixtures are ``test_consonant2_verdict.py``'s.
 """
 

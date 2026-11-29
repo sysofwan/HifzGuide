@@ -418,7 +418,7 @@ def test_the_committed_items_are_the_ones_the_build_recorded(monkeypatch):
     """Every pilot mushaf's items read from the decodes are what the build recorded: the
     report's counts, hours and phonetizer exclusions; every truth site's and worklist row's
     whole reference; and the carrier census per mushaf and pooled. A parity pass over both
-    mushafs' 20,368 items, so it is slow (it re-derives the report's class and direction
+    mushafs' 20,368 items, so it is archived (it re-derives the report's class and direction
     tables)."""
     from collections import Counter
 

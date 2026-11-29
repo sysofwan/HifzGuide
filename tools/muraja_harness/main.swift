@@ -5,8 +5,13 @@
 // checkout (never committed here), with -DTEST_HARNESS, as Muraja's tools/replay_log.swift is.
 //
 // Usage: muraja_harness <quran.db>   (QURAN_LAYOUT_DB_PATH names the layout.db)
+//        muraja_harness --heard-offsets   (no database: the folds' offset self-check)
 //   stdin:  one JSON request per line (below)
 //   stdout: one JSON line describing the build, then one JSON line per request and scoring
+//
+// ``--heard-offsets`` reads ``{"raw": "...", "ft_folds": [...]}`` and prints each raw query's
+// heard transcription: the folded text and each surviving scalar's index in the raw query. The
+// fold runs before Muraja's transcription, so this is how its offsets stay raw-query scalars.
 //
 // A request is one item: a surah and ayah, the phoneme word the reciter starts on, the checks in
 // order (each as FollowAlongEngine.handleUpdate receives it: the hop, the overlap or preview, and
@@ -150,10 +155,50 @@ func replay(_ request: Request, _ scoring: Scoring, db: QuranDatabase, index: Ph
     checks: checks, final: final, letters: reported.sorted().map { Letters($0, db: db) })
 }
 
+// MARK: - Fold offsets (#338)
+
+/// One raw query under the heard-side folds: the folded text and each surviving scalar's index
+/// in the raw query. The fold runs before Muraja's transcription, so its deletions must be
+/// composed into the offsets that transcription reports; this mode makes them observable.
+struct HeardOffsets: Encodable {
+  let text: String
+  let offsets: [Int]
+}
+
+struct HeardOffsetsRequest: Decodable {
+  let raw: String
+  let ftFolds: [String]?
+}
+
+func heardOffsets(_ request: HeardOffsetsRequest) -> HeardOffsets {
+  ftFoldGroups = Set(request.ftFolds ?? [])
+  for fold in ftFoldGroups where !ftFoldGroupNames.contains(fold) {
+    FileHandle.standardError.write("unknown FT fold group \(fold)\n".data(using: .utf8)!)
+    exit(2)
+  }
+  let heard = QuranFollowAlong.transcription(ofQuery: request.raw)
+  return HeardOffsets(text: heard.text, offsets: heard.offsets)
+}
+
 // MARK: - Main
 
-guard CommandLine.arguments.count == 2 else {
-  FileHandle.standardError.write("usage: muraja_harness <quran.db>\n".data(using: .utf8)!)
+let arguments = CommandLine.arguments
+if arguments.count == 2, arguments[1] == "--heard-offsets" {
+  while let line = readLine(strippingNewline: true) {
+    guard !line.isEmpty else { continue }
+    do {
+      emit(heardOffsets(try harnessDecoder.decode(
+        HeardOffsetsRequest.self, from: line.data(using: .utf8)!)))
+    } catch {
+      FileHandle.standardError.write("bad request: \(error)\n".data(using: .utf8)!)
+      exit(1)
+    }
+  }
+  exit(0)
+}
+guard arguments.count == 2 else {
+  FileHandle.standardError.write(
+    "usage: muraja_harness <quran.db> [--heard-offsets]\n".data(using: .utf8)!)
   exit(2)
 }
 let db: QuranDatabase

@@ -161,6 +161,14 @@ PENDING = "pending"
 
 
 # --- scorings ------------------------------------------------------------------------------------
+#: The FT grading folds (#338), as the harness's copy of Muraja's ``normalizePhonemes`` applies
+#: them (:mod:`muraja_harness.scoring`): ``rare_marks`` maps the marks the mushaf writes and the
+#: reader does not sound (``ٲ→ء``, ``۪→َ``, ``ـ→ا``, ``ؙ→ُ``) on both sides; ``madd_collapse``
+#: writes a run of one madd letter (``ا ۦ ۥ``) once, dropping a mark on a member, which lands on
+#: the heard text only because the phonetizer never marks a madd letter in the reference.
+FT_FOLD_GROUPS = ("rare_marks", "madd_collapse")
+
+
 @dataclass(frozen=True)
 class Scoring:
     """One Muraja configuration to replay; ``None`` keeps the mode's own flag."""
@@ -173,12 +181,27 @@ class Scoring:
     #: Soft pairs (``"ح↔ه"``) not forgiven while the others are: the harness's one-pair switch
     #: over Muraja's own pair set (``muraja_harness/scoring.swift``).
     soft_pairs_disabled: tuple[str, ...] = ()
+    #: The FT grading folds to apply, in :data:`FT_FOLD_GROUPS` order; empty keeps Muraja's own
+    #: normalization exactly (:func:`ft_fold_scorings` enumerates the report's four sets).
+    ft_folds: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        folds = tuple(self.ft_folds)
+        unknown = [fold for fold in folds if fold not in FT_FOLD_GROUPS]
+        if unknown:
+            raise ValueError(f"unknown FT fold group(s) {unknown}; expected one of {FT_FOLD_GROUPS}")
+        # Canonical order and no duplicates, so the same fold set is always one engine run.
+        object.__setattr__(self, "ft_folds", tuple(fold for fold in FT_FOLD_GROUPS if fold in folds))
 
     @property
     def engine_name(self) -> str:
         """The engine run this scoring reads; the Tashkeel toggle is display only."""
         name = f"{self.mode}|soft_pairs={self.soft_pairs_enabled}|shaddah={self.shaddah_suppression}"
-        return name + (f"|not_forgiven={','.join(self.soft_pairs_disabled)}" if self.soft_pairs_disabled else "")
+        if self.soft_pairs_disabled:
+            name += f"|not_forgiven={','.join(self.soft_pairs_disabled)}"
+        if self.ft_folds:
+            name += f"|ft_folds={','.join(self.ft_folds)}"
+        return name
 
     def as_dict(self, commit: str = MURAJA_COMMIT) -> dict:
         """The scoring as a report records it, at the Muraja commit it was graded with."""
@@ -190,6 +213,7 @@ class Scoring:
             "shaddah_suppression": self.shaddah_suppression,
             "tashkeel_shown": self.tashkeel_shown,
             **({"soft_pairs_disabled": list(self.soft_pairs_disabled)} if self.soft_pairs_disabled else {}),
+            **({"ft_folds": list(self.ft_folds)} if self.ft_folds else {}),
         }
 
 
@@ -263,6 +287,17 @@ def allowance_off(allowance: Allowance) -> Scoring:
     """The scoring of :data:`SCORINGS` that is :data:`ALLOWANCES_ON` with ``allowance`` off."""
     off = allowance.switch_off(ALLOWANCES_ON)
     return next(s for s in SCORINGS if replace(s, name=off.name) == off)
+
+
+def ft_fold_scorings(scoring: Scoring) -> list[Scoring]:
+    """``scoring`` under no fold, each :data:`FT_FOLD_GROUPS` group alone, and all together.
+
+    The four runs #338's FT fold test reports; the first is ``scoring`` itself, so a report that
+    shows the folds' effect always carries its unfolded baseline beside them.
+    """
+    sets = ((), *((group,) for group in FT_FOLD_GROUPS), FT_FOLD_GROUPS)
+    return [replace(scoring, name=scoring.name + "".join(f"+{f}" for f in folds), ft_folds=folds)
+            for folds in sets]
 
 
 def displayed(quality: str, scoring: Scoring) -> str:
@@ -701,6 +736,7 @@ def engine_runs(scorings: Sequence[Scoring]) -> list[dict]:
             "soft_pairs_enabled": s.soft_pairs_enabled,
             "shaddah_suppression": s.shaddah_suppression,
             **({"soft_pairs_disabled": list(s.soft_pairs_disabled)} if s.soft_pairs_disabled else {}),
+            **({"ft_folds": list(s.ft_folds)} if s.ft_folds else {}),
         }
         for name, s in sorted(engines.items())
     ]

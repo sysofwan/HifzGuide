@@ -128,8 +128,10 @@ CURRENT_COMMIT = "028bc513eeb233caa7240a5c37c423da59f3d9d7"
 #: Where ``tools/muraja_harness/build.sh`` puts the checkout, the binary and ``harness.json``.
 HARNESS_ROOT = Path(os.environ.get("MURAJA_HARNESS_DIR", Path.home() / ".cache/hifzguide/muraja-harness"))
 BUILD_SCRIPT = Path(__file__).parent.parent / "muraja_harness" / "build.sh"
-#: How many harness binaries grade at once (each request is an independent session).
-HARNESS_WORKERS = os.cpu_count() or 1
+#: How many harness binaries grade at once (each request is an independent session). The suite
+#: exports ``HIFZ_HARNESS_WORKERS`` so its xdist workers share the cores instead of each forking
+#: ``cpu_count`` binaries; read at import because :meth:`Harness.run` binds it as its default.
+HARNESS_WORKERS = int(os.environ.get("HIFZ_HARNESS_WORKERS") or (os.cpu_count() or 1))
 #: ``harness.json``'s keys for the two binaries ``build.sh`` builds: the item harness
 #: (``muraja_harness/main.swift``) and the device-log replay (``muraja_harness/log_replay.swift``).
 ITEM_BINARY = "binary"

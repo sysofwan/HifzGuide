@@ -413,12 +413,12 @@ def test_the_pilot_reads_the_committed_decodes_and_never_the_hub(monkeypatch):
     assert all(len(lines) == len(qp.PILOT) for lines in pilot.decodes.values())
 
 
-@pytest.mark.slow
+@pytest.mark.archive("qud pilot, finished (#144)")
 def test_the_committed_items_are_the_ones_the_build_recorded(monkeypatch):
     """Every pilot mushaf's items read from the decodes are what the build recorded: the
     report's counts, hours and phonetizer exclusions; every truth site's and worklist row's
     whole reference; and the carrier census per mushaf and pooled. A parity pass over both
-    mushafs' 20,368 items, so it is slow (it re-derives the report's class and direction
+    mushafs' 20,368 items, so it is archived (it re-derives the report's class and direction
     tables)."""
     from collections import Counter
 

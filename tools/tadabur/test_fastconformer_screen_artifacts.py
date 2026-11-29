@@ -110,9 +110,9 @@ def test_the_doc_is_the_generators_output():
     assert DOC.read_text(encoding="utf-8") == report_doc(report())
 
 
-@pytest.mark.slow
+@pytest.mark.archive("fastconformer screen, finished (#267)")
 def test_the_report_is_the_generators_output():
-    """The whole frozen report, re-derived from the committed decodes (the slow tier)."""
+    """The whole frozen report, re-derived from the committed decodes (the archive tier)."""
     from tadabur.fastconformer_screen.readout import site_report
 
     assert json.loads((HERE / "report.json").read_text(encoding="utf-8")) == site_report()

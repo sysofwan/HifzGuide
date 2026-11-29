@@ -688,6 +688,7 @@ def _resealed_export(inventory: Path, mutate) -> None:
         json.dumps(summary, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
+@pytest.mark.archive("tlog mining, parked (#300)")
 def test_regeneration_from_the_committed_export_is_byte_identical(ci, tmp_path):
     inventory = _copied_inventory(ci, tmp_path)
     doc = tmp_path / "doc.md"

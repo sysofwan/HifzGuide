@@ -115,6 +115,10 @@ def label_item(
     ``unsure_margin`` and ``max_sukun_frames`` have no defaults on purpose -- both are tuned on
     the look slice, and a silent default would bake a guess into a persisted label set.
     """
+    log_posteriors = np.asarray(log_posteriors, dtype=np.float64)
+    if log_posteriors.ndim == 2 and not np.isfinite(log_posteriors).all():
+        # A NaN/Inf posterior is a numerical failure, not a duration one: name it.
+        return _skipped(int(log_posteriors.shape[0]), "nonfinite_margin")
     graded = fold_to_grading(log_posteriors)
     frames = int(graded.shape[0])
     words = word_char_spans(reference, offsets)
@@ -134,8 +138,11 @@ def label_item(
     if any(not word for word in word_positions):
         return _skipped(frames, "no_reference_label")
     labels = [[label_id for _, _, label_id in word] for word in word_positions]
+    flat = [label for word in labels for label in word]
+    if frames < _ctc_minimum_frames(flat):
+        return _skipped(frames, "too_few_frames")
     try:
-        label_spans = viterbi_label_spans(graded, [label for word in labels for label in word])
+        label_spans = viterbi_label_spans(graded, flat)
     except ValueError:
         return _skipped(frames, "too_few_frames")
     spans = word_spans(label_spans, labels)
@@ -155,11 +162,23 @@ def label_item(
     sites = sukun_sites(reference, offsets, pauses)
     term_frames: dict[str, list[tuple[int, int]]] = {term: [] for term in TERMS}
     word_records = []
+    first_ordinals = []
+    ordinal = 0
+    for word in labels:
+        first_ordinals.append(ordinal)
+        ordinal += len(word)
     for number, (char_span, word_position, span) in enumerate(
         zip(words, word_positions, spans)
     ):
         start, end = span
-        ops = _edit_ops(word_position, _decode(graded[start:end]))
+        # The trailing gap belongs to this word: an inserted haraka there is evidence the
+        # teacher heard, not silence the sukun rule may label. The gap ends where the next
+        # word's first label starts (the clip's end for the last word).
+        decode_end = (
+            label_spans[first_ordinals[number + 1]][0]
+            if number + 1 < len(labels) else frames
+        )
+        ops = _edit_ops(word_position, _decode(graded[start:decode_end]))
         rule = _rule(ops, margins[number], flipped[number], unsure_margin)
         word_sites, sukun_frames, blank_frames = _sukun_frames(
             char_span, span, rule, flipped[number], sites, alignment, max_sukun_frames
@@ -196,6 +215,11 @@ def _skipped(frames: int, reason: str) -> dict:
         "words": [],
         "terms": {term: [] for term in TERMS},
     }
+
+
+def _ctc_minimum_frames(labels: Sequence[int]) -> int:
+    """The fewest frames an alignment needs: one per label, plus a blank between repeats."""
+    return len(labels) + sum(first == second for first, second in zip(labels, labels[1:]))
 
 
 def _decode(graded: np.ndarray) -> list[int]:

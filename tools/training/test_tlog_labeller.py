@@ -504,3 +504,35 @@ def test_a_zero_cap_labels_no_sukun_and_reports_the_site_unlabelled():
 
     assert body["words"][0]["sites"] == [[NOON_SITE, "wasl_final", "no_blank_frame"]]
     assert body["terms"] == NO_TERMS
+
+
+# --- regressions: gap insertions and alignment boundaries (reviewer r1 R1.1, R1.4) ---------
+
+
+def test_an_inserted_haraka_after_the_last_label_masks_the_word():
+    # the teacher hears ُ inside the gap after ن, where word 0's Viterbi span ends; the sukun
+    # rule must not read that gap as silence
+    frames = [B, FATHA, N, _mix(DAMMA, "_", heard_mass=0.90, reference_mass=0.09),
+              "_", "_", B, DAMMA]
+
+    body = _label(frames, SUKUN_REFERENCE, SUKUN_OFFSETS)
+
+    assert _rules(body) == ["ineligible", "agree"]
+    assert body["words"][0]["ops"] == [["other", 3, "", DAMMA]]
+    assert body["terms"] == NO_TERMS
+
+
+def test_no_frames_at_all_skips_as_too_few_frames():
+    body = tl.label_item(np.zeros((0, NUM_PHONEME_CLASSES)), "بَ", (0, 2),
+                         unsure_margin=TAU, flipped=[False], max_sukun_frames=CAP)
+
+    assert (body["status"], body["skip_reason"]) == ("skipped", "too_few_frames")
+    assert (body["frames"], body["words"], body["terms"]) == (0, [], NO_TERMS)
+
+
+def test_nonfinite_posteriors_skip_as_nonfinite_margin():
+    body = tl.label_item(np.full((4, NUM_PHONEME_CLASSES), np.nan), "بَ", (0, 2),
+                         unsure_margin=TAU, flipped=[False], max_sukun_frames=CAP)
+
+    assert (body["status"], body["skip_reason"]) == ("skipped", "nonfinite_margin")
+    assert (body["frames"], body["words"], body["terms"]) == (4, [], NO_TERMS)

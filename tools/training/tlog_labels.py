@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -33,6 +34,7 @@ import numpy as np
 
 from tadabur.phoneme_sifat import soft_pair_partner
 from tadabur.phoneme_vocab import (
+    GRADING_EQUIVALENTS,
     NUM_STUDENT_CLASSES,
     PHONEME_PAD_ID,
     STUDENT_CHAR_TO_ID,
@@ -61,8 +63,8 @@ SKIP_REASONS = frozenset({
 RULES = ("agree", "ineligible", "omitted", "unsure", "confident")
 WORD_FIELDS = frozenset({"rule", "margin", "flipped", "ops", "sites"})
 RECORD_FIELDS = frozenset({
-    "key", "audio_sha256", "status", "skip_reason", "frames", "reference", "offsets",
-    "pauses", "span", "words", "terms",
+    "key", "audio_sha256", "status", "skip_reason", "frames", "samples", "reference",
+    "offsets", "pauses", "span", "words", "terms",
 })
 
 #: Matches :data:`training.distill_loss.IGNORE_INDEX`; kept here because reading a label set
@@ -86,6 +88,47 @@ PROVENANCE_SLICE = "tlog.training.v2"
 REQUIRED_PARAMETERS = ("unsure_margin", "max_sukun_frames", "flip_recipe")
 LABEL_SOURCE = "tlog"
 
+#: What a set must record about its inputs: the row set and both digests, the phonetizer, and
+#: the decode protocol whose margins `unsure_margin` was tuned on.
+REQUIRED_INPUTS = (
+    "row_set", "rows_sha256", "identification_sha256", "phonetizer_version", "posteriors",
+)
+_POSTERIORS_PROTOCOL = "whole-item"
+_POSTERIORS_FIELDS = (
+    "protocol", "model_ref", "weights_dtype", "device_type", "autocast", "batch_size",
+)
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+# A label shard's one location, mirroring the tlog audio walk (#337): the trainer opens
+# ``(split, shard_file)`` and the label shard is beside it by this rule.
+def label_shard_path(split: str, shard_file: str) -> str:
+    """The shard's path relative to the label set's root."""
+    return f"labels/{split}/{shard_file}.jsonl.gz"
+
+
+def _validate_inputs(inputs: Mapping) -> None:
+    """Refuse a set whose declared inputs cannot tie its labels to the run that made them."""
+    missing = [name for name in REQUIRED_INPUTS if name not in inputs]
+    if missing:
+        raise ValueError(f"the manifest must record its inputs; missing {missing}")
+    for name in ("rows_sha256", "identification_sha256"):
+        if not _DIGEST.fullmatch(str(inputs[name])):
+            raise ValueError(f"inputs.{name} must be a 64-hex SHA-256, got {inputs[name]!r}")
+    for name in ("row_set", "phonetizer_version"):
+        if not str(inputs[name]).strip():
+            raise ValueError(f"inputs.{name} must not be empty")
+    posteriors = inputs["posteriors"]
+    if not isinstance(posteriors, Mapping):
+        raise ValueError("inputs.posteriors must record the labeller's decode protocol")
+    missing = [name for name in _POSTERIORS_FIELDS
+               if name not in posteriors or not str(posteriors[name]).strip()]
+    if missing:
+        raise ValueError(f"inputs.posteriors must record {list(_POSTERIORS_FIELDS)}; "
+                         f"missing {missing}")
+    if posteriors["protocol"] != _POSTERIORS_PROTOCOL:
+        raise ValueError(f"the labeller reads {_POSTERIORS_PROTOCOL} posteriors, "
+                         f"not {posteriors['protocol']!r}")
+
 #: The one legal parent's identity: its name and hub path. A weights digest may ride along.
 _BASE_TEACHER = lineage.base_parent()
 _BASE_PARENT_FIELDS = ("name", "path")
@@ -105,6 +148,7 @@ def make_record(
     offsets: Sequence[int],
     pauses: Sequence[int],
     span: Mapping | None,
+    samples: int,
 ) -> dict:
     """One clip's record from the labeller's body (:func:`training.tlog_labeller.label_item`)."""
     return {
@@ -113,6 +157,7 @@ def make_record(
         "status": body["status"],
         "skip_reason": body["skip_reason"],
         "frames": body["frames"],
+        "samples": samples,
         "reference": reference,
         "offsets": list(offsets),
         "pauses": list(pauses),
@@ -123,7 +168,7 @@ def make_record(
 
 
 def skipped_record(
-    key: Mapping, audio_sha256: str, *, frames: int, reason: str
+    key: Mapping, audio_sha256: str, *, frames: int, samples: int, reason: str
 ) -> dict:
     """A record for an item the engine never saw (``phonetizer_fallback``, ``not_identified``)."""
     if reason not in SKIP_REASONS:
@@ -134,6 +179,7 @@ def skipped_record(
         "status": "skipped",
         "skip_reason": reason,
         "frames": frames,
+        "samples": samples,
         "reference": "",
         "offsets": [],
         "pauses": [],
@@ -154,6 +200,12 @@ def validate_record(record: Mapping) -> None:
     frames = record["frames"]
     if not isinstance(frames, int) or frames < 0:
         raise ValueError(f"frames must be a non-negative int, got {frames!r}")
+    samples = record["samples"]
+    if not isinstance(samples, int) or samples < 0:
+        raise ValueError(f"samples must be a non-negative int, got {samples!r}")
+    if frames != -(-samples // SAMPLES_PER_FRAME):
+        raise ValueError(f"{frames} frames do not cover {samples} samples at "
+                         f"{SAMPLES_PER_FRAME} samples per frame")
     terms = record["terms"]
     if set(terms) != set(TERMS):
         raise ValueError(f"terms must be exactly {list(TERMS)}, got {sorted(terms)}")
@@ -227,6 +279,15 @@ def write_label_shard(records: Iterable[Mapping], path: Path) -> None:
     write_shard(list(_validated(records)), Path(path))
 
 
+def _require_shard_identity(relative: str, records: Sequence[Mapping]) -> None:
+    """Refuse a shard whose records are keyed to another tlog shard (the join would lie)."""
+    for record in records:
+        key = record["key"]
+        expected = label_shard_path(key["split"], key["shard_file"])
+        if relative != expected:
+            raise ValueError(f"{relative} holds a record keyed to {expected}")
+
+
 def _validated(records: Iterable[Mapping]) -> Iterator[Mapping]:
     """Each record after validation, refused unless ``row`` strictly increases."""
     previous_row = None
@@ -269,24 +330,20 @@ def window_labels(
     if unknown:
         raise ValueError(f"{unknown} are not label terms; the terms are {list(TERMS)}")
 
-    frame_term: dict[int, tuple[str, int]] = {}
-    for term, runs in record["terms"].items():
-        for start, length, class_id in runs:
-            for frame in range(start, start + length):
-                frame_term[frame] = (term, class_id)
-
+    # Window frame k covers clip frame base + k; slice each run (not each frame) into the
+    # window so a record costs one vector assignment per run, not one Python step per frame.
+    base = (start_sample + _HALF_FRAME) // SAMPLES_PER_FRAME
     labels = np.full(n_frames, IGNORE_INDEX, dtype=np.int64)
     mask = np.zeros(n_frames, dtype=bool)
-    for window_frame in range(n_frames):
-        centre = start_sample + SAMPLES_PER_FRAME * window_frame + _HALF_FRAME
-        clip_frame = centre // SAMPLES_PER_FRAME
-        if clip_frame >= record["frames"]:
+    for term, runs in record["terms"].items():
+        if term not in terms:
             continue
-        labelled = frame_term.get(clip_frame)
-        if labelled is None or labelled[0] not in terms:
-            continue
-        labels[window_frame] = labelled[1]
-        mask[window_frame] = True
+        for start, length, class_id in runs:
+            first = max(start - base, 0)
+            last = min(start + length - base, n_frames)
+            if first < last:
+                labels[first:last] = class_id
+                mask[first:last] = True
     return labels, mask
 
 
@@ -358,9 +415,6 @@ def write_label_set(
     if missing:
         raise ValueError(f"the manifest must record every run parameter; missing {missing}")
     flip_recipe = parameters["flip_recipe"]
-    if inputs.get("row_set") != PROVENANCE_SLICE:
-        raise ValueError(f"a label set labels {PROVENANCE_SLICE}, "
-                         f"not {inputs.get('row_set')!r}")
     lineage.require_clean({
         "kind": "label",
         "source": source,
@@ -370,6 +424,10 @@ def write_label_set(
         "inputs": dict(inputs),
         "code_commit": code_commit,
     })
+    _validate_inputs(inputs)
+    if inputs["row_set"] != PROVENANCE_SLICE:
+        raise ValueError(f"a label set labels {PROVENANCE_SLICE}, "
+                         f"not {inputs['row_set']!r}")
 
     root = Path(out_dir)
     if (root / MANIFEST_NAME).exists() or (root / lineage.FILENAME).exists():
@@ -383,6 +441,7 @@ def write_label_set(
     try:
         for relative in sorted(shards):
             records = list(_validated(shards[relative]))
+            _require_shard_identity(relative, records)
             write_shard(records, root / relative)
             written.append(root / relative)
             for record in records:
@@ -418,6 +477,7 @@ def write_label_set(
             "vocabulary": list(STUDENT_ID_TO_CHAR),
             "terms": list(TERMS),
             "arm_terms": {arm: list(terms) for arm, terms in ARM_TERMS.items()},
+            "grading_fold": dict(GRADING_EQUIVALENTS),
             "parameters": dict(parameters),
             "inputs": dict(inputs),
             "code_commit": code_commit,
@@ -434,6 +494,31 @@ def write_label_set(
     return manifest_path
 
 
+def load_label_shard(manifest_path: Path, split: str, shard_file: str) -> dict[int, dict]:
+    """One tlog shard's labels keyed by row; the digest must match the manifest's."""
+    manifest_path = Path(manifest_path)
+    manifest = _read_manifest(manifest_path)
+    relative = label_shard_path(split, shard_file)
+    entry = next((shard for shard in manifest["shards"] if shard["path"] == relative), None)
+    if entry is None:
+        raise ValueError(f"{manifest_path} names no shard {relative}")
+    path = manifest_path.parent / relative
+    if sha256_file(path) != entry["sha256"]:
+        raise ValueError(f"{path} no longer matches the manifest's digest")
+    return {record["key"]["row"]: record for record in read_label_shard(path)}
+
+
+def _read_manifest(manifest_path: Path) -> dict:
+    """A parsed manifest, refused unless its format and term channels are the ones we know."""
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    if manifest.get("format") != FORMAT:
+        raise ValueError(f"expected a {FORMAT} manifest, got {manifest.get('format')!r}")
+    if set(manifest.get("terms", ())) != set(TERMS):
+        raise ValueError(f"the manifest's terms must be {list(TERMS)}, "
+                         f"got {manifest.get('terms')}")
+    return manifest
+
+
 def read_label_set(manifest_path: Path) -> Iterator[dict]:
     """Stream every record of the shards the manifest names, refusing a changed shard.
 
@@ -441,12 +526,7 @@ def read_label_set(manifest_path: Path) -> Iterator[dict]:
     version the reader does not know must be refused, not streamed into the trainer.
     """
     manifest_path = Path(manifest_path)
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("format") != FORMAT:
-        raise ValueError(f"expected a {FORMAT} manifest, got {manifest.get('format')!r}")
-    if set(manifest.get("terms", ())) != set(TERMS):
-        raise ValueError(f"the manifest's terms must be {list(TERMS)}, "
-                         f"got {manifest.get('terms')}")
+    manifest = _read_manifest(manifest_path)
     for shard in manifest["shards"]:
         path = manifest_path.parent / shard["path"]
         if sha256_file(path) != shard["sha256"]:

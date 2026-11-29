@@ -495,7 +495,7 @@ def test_a_labelled_body_validates_as_a_record():
     record = tlog_labels.make_record(
         {"split": "clean", "shard_file": "s", "row": 1}, "ab" * 32, body,
         reference="قَ ن", offsets=[0, 2, 4], pauses=[],
-        span={"surah": 1, "from": "1:1", "to": "1:2"})
+        span={"surah": 1, "from": "1:1", "to": "1:2"}, samples=9 * 640)
     tlog_labels.validate_record(record)
 
 
@@ -550,3 +550,16 @@ def test_sparse_posteriors_with_negative_infinity_are_labelled():
     assert (body["status"], body["skip_reason"]) == ("labelled", None)
     assert _rules(body) == ["agree"]
     assert body["terms"] == {"sub": [], "sukun": [[3, 2, SUKUN_ID]], "blank": [[5, 1, 0]]}
+
+
+def test_every_sub_class_the_engine_can_write_is_a_declared_sub_class():
+    from tadabur.phoneme_sifat import soft_pair_contrasts
+    from tadabur.phoneme_vocab import STUDENT_CHAR_TO_ID
+    from training.tashkeel_eval import SHORT_VOWELS
+    from training.tlog_labels import _SUB_IDS
+
+    chars = set(SHORT_VOWELS) | {
+        char for contrast in soft_pair_contrasts() for char in contrast.split("↔")
+    }
+
+    assert {STUDENT_CHAR_TO_ID[char] for char in chars} == _SUB_IDS

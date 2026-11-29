@@ -9,12 +9,13 @@ fixture format: that pair is now only the in-memory view :func:`window_labels` r
   ``SKIP_REASONS`` are the reasons an item is written but not labelled.
 * A **record** is one clip, a ``dict`` with exactly ``key`` (``{split, shard_file, row}``),
   ``audio_sha256``, ``status`` (``"labelled"``/``"skipped"``), ``skip_reason``, ``frames`` (T on
-  the clip's 640-sample lattice), ``reference``, ``offsets``, ``pauses``, ``span``, ``words`` and
+  the clip's 640-sample lattice), ``samples`` (the clip's sample count), ``reference``,
+  ``offsets``, ``pauses``, ``span``, ``words`` and
   ``terms`` (``{sub, sukun, blank}`` -> maximal ``[start_frame, n_frames, class_id]`` runs).
-  ``make_record(key, audio_sha256, body, *, reference, offsets, pauses, span)`` builds one from
-  the engine's body; ``skipped_record(key, audio_sha256, *, frames, reason)`` one for an item the
-  engine never saw (``phonetizer_fallback``, ``not_identified``). ``validate_record`` raises
-  ``ValueError`` on a record that breaks an invariant.
+  ``make_record(key, audio_sha256, body, *, reference, offsets, pauses, span, samples)`` builds
+  one from the engine's body; ``skipped_record(key, audio_sha256, *, frames, samples, reason)``
+  one for an item the engine never saw (``phonetizer_fallback``, ``not_identified``).
+  ``validate_record`` raises ``ValueError`` on a record that breaks an invariant.
 * A **shard** is gzipped JSON lines, one record per clip in strictly increasing ``key["row"]``:
   ``write_label_shard(records, path)`` and the streaming ``read_label_shard(path)`` generator,
   both validating every record.
@@ -56,7 +57,8 @@ def _body(terms=None, words=(), frames=FRAMES):
 def _record(row=0, terms=None, words=(), frames=FRAMES, shard_file="clean-00001-of-00411"):
     return tl.make_record(
         {"split": "clean", "shard_file": shard_file, "row": row}, "ab" * 32,
-        _body(terms, words, frames), reference="بَنُ", offsets=[0, 2, 4], pauses=[], span=SPAN)
+        _body(terms, words, frames), reference="بَنُ", offsets=[0, 2, 4], pauses=[], span=SPAN,
+        samples=frames * 640)
 
 
 def _word(rule, sites=()):
@@ -93,10 +95,11 @@ def test_a_record_has_exactly_the_documented_fields():
     record = _record(terms=FULL_TERMS)
 
     assert set(record) == {
-        "key", "audio_sha256", "status", "skip_reason", "frames", "reference", "offsets",
-        "pauses", "span", "words", "terms",
+        "key", "audio_sha256", "status", "skip_reason", "frames", "samples", "reference",
+        "offsets", "pauses", "span", "words", "terms",
     }
     assert (record["status"], record["skip_reason"], record["frames"]) == ("labelled", None, FRAMES)
+    assert record["samples"] == FRAMES * 640
     assert record["terms"] == FULL_TERMS and record["span"] == SPAN
     tl.validate_record(record)
 
@@ -105,7 +108,8 @@ def test_a_skipped_engine_body_keeps_its_reference_and_its_reason():
     body = {"status": "skipped", "skip_reason": "too_few_frames", "frames": 2, "words": [], "terms": _terms()}
 
     record = tl.make_record({"split": "clean", "shard_file": "s", "row": 3}, "cd" * 32, body,
-                            reference="بَنُ", offsets=[0, 2, 4], pauses=[], span=SPAN)
+                            reference="بَنُ", offsets=[0, 2, 4], pauses=[], span=SPAN,
+                            samples=2 * 640)
 
     assert (record["status"], record["skip_reason"], record["reference"]) == ("skipped", "too_few_frames", "بَنُ")
     tl.validate_record(record)
@@ -114,7 +118,7 @@ def test_a_skipped_engine_body_keeps_its_reference_and_its_reason():
 @pytest.mark.parametrize("reason", ["phonetizer_fallback", "not_identified"])
 def test_an_item_the_engine_never_saw_is_written_as_a_skipped_record(reason):
     record = tl.skipped_record({"split": "clean", "shard_file": "s", "row": 9}, "ef" * 32,
-                               frames=57, reason=reason)
+                               frames=57, samples=57 * 640, reason=reason)
 
     assert (record["status"], record["skip_reason"], record["frames"]) == ("skipped", reason, 57)
     assert (record["words"], record["terms"]) == ([], _terms())
@@ -124,7 +128,7 @@ def test_an_item_the_engine_never_saw_is_written_as_a_skipped_record(reason):
 def test_an_undeclared_skip_reason_is_refused():
     with pytest.raises(ValueError):
         tl.skipped_record({"split": "clean", "shard_file": "s", "row": 9}, "ef" * 32,
-                          frames=57, reason="because")
+                          frames=57, samples=57 * 640, reason="because")
 
 
 # --- the invariants ----------------------------------------------------------------------------------
@@ -194,7 +198,7 @@ def _shard_records():
         _record(row=2, terms=FULL_TERMS, words=[_word("unsure"), _word("agree")]),
         _record(row=5),
         tl.skipped_record({"split": "clean", "shard_file": "clean-00001-of-00411", "row": 9},
-                          "ef" * 32, frames=57, reason="not_identified"),
+                          "ef" * 32, frames=57, samples=57 * 640, reason="not_identified"),
     ]
 
 
@@ -356,7 +360,7 @@ def test_a_window_running_past_the_clip_is_padded_with_unlabelled_frames():
 
 def test_a_skipped_record_labels_nothing():
     record = tl.skipped_record({"split": "clean", "shard_file": "s", "row": 1}, "ef" * 32,
-                               frames=FRAMES, reason="not_identified")
+                               frames=FRAMES, samples=FRAMES * 640, reason="not_identified")
 
     _, mask = _window(record, 0)
 

@@ -108,23 +108,33 @@ def word_spans(
     return spans
 
 
+def whole_item_alignment(
+    graded: np.ndarray, reference: str, offsets: Sequence[int]
+) -> tuple[list[list[int]], list[tuple[int, int]]]:
+    """Each word's label ids and each flat label's ``(first, last)`` Viterbi frame.
+
+    The one route from a reference and teacher posteriors to the alignment both
+    :func:`word_margins` and the labeller (#342) read. Raises ``ValueError`` for a word with no
+    label, a reference with no label, or too few frames for the transcript.
+    """
+    words = word_char_spans(reference, offsets)
+    labels = [reference_ids(reference[low:high]) for low, high in words]
+    flat = [label for word in labels for label in word]
+    return labels, viterbi_label_spans(graded, flat)
+
+
 def word_frame_spans(
     log_posteriors: np.ndarray, reference: str, offsets: Sequence[int]
 ) -> list[tuple[int, int]]:
     """Each word's half-open frame span on the grading fold, in ``offsets`` order.
 
     The frames :func:`word_margins` reads each word on, from the same alignment and with the
-    same formula. Exported because ruling 1 asked for it: a caller that needs only those frames
-    should not re-derive them. :mod:`training.tlog_labeller` composes the finer-grained helpers
-    below instead, because it also needs each label's frames and the gaps between them. Raises
-    ``ValueError`` for another class axis, offsets that do not partition the reference, a word
-    with no reference label, or too few frames for the transcript.
+    same formula. Raises ``ValueError`` for another class axis, offsets that do not partition
+    the reference, a word with no reference label, or too few frames for the transcript.
     """
     graded = fold_to_grading(log_posteriors)
-    words = word_char_spans(reference, offsets)
-    labels = [reference_ids(reference[low:high]) for low, high in words]
-    flat = [label for word in labels for label in word]
-    return word_spans(viterbi_label_spans(graded, flat), labels)
+    labels, label_spans = whole_item_alignment(graded, reference, offsets)
+    return word_spans(label_spans, labels)
 
 
 def word_margins_from_spans(
@@ -155,7 +165,5 @@ def word_margins(
     do not partition the reference, or a word with no reference label.
     """
     graded = fold_to_grading(log_posteriors)
-    words = word_char_spans(reference, offsets)
-    labels = [reference_ids(reference[low:high]) for low, high in words]
-    flat = [label for word in labels for label in word]
-    return word_margins_from_spans(graded, viterbi_label_spans(graded, flat), labels)
+    labels, label_spans = whole_item_alignment(graded, reference, offsets)
+    return word_margins_from_spans(graded, label_spans, labels)

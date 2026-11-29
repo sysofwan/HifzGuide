@@ -40,7 +40,16 @@ H448 = {"name": "h448", "path": "tools/runs/h448_stream/checkpoint.pt",
 C95 = {"name": "warm start", "sha256": "8490b63d0664827d5a2e2e3121eb4af7b22069273db39268c7638cc7d8839cd6"}
 PARAMETERS = {"unsure_margin": 1.0, "max_sukun_frames": 2,
               "flip_recipe": "overlap-window-2.5s+augmentation-seeds-0-1"}
-INPUTS = {"row_set": "tlog.training.v2", "rows_sha256": "12" * 32}
+INPUTS = {
+    "row_set": "tlog.training.v2",
+    "rows_sha256": "12" * 32,
+    "identification_sha256": "34" * 32,
+    "phonetizer_version": "1.0.0",
+    "posteriors": {
+        "protocol": "whole-item", "model_ref": "obadx/muaalem-model-v3_2",
+        "weights_dtype": "float16", "device_type": "cuda", "autocast": "off", "batch_size": 8,
+    },
+}
 COMMIT = "a" * 40
 CLEAN_SHARD = "labels/clean/clean-00001-of-00411.jsonl.gz"
 NOISY_SHARD = "labels/clean/clean-00002-of-00411.jsonl.gz"
@@ -57,12 +66,13 @@ def _record(row, words=(), *, sub=(), sukun=(), blank=(), shard_file="clean-0000
                       "blank": [list(r) for r in blank]}}
     return tl.make_record({"split": "clean", "shard_file": shard_file, "row": row}, "ab" * 32, body,
                           reference="بَنُ", offsets=[0, 2, 4], pauses=[],
-                          span={"surah": 112, "from": "1:1", "to": "1:2"})
+                          span={"surah": 112, "from": "1:1", "to": "1:2"},
+                          samples=300 * 640)
 
 
 def _skipped(row, reason, shard_file="clean-00001-of-00411"):
     return tl.skipped_record({"split": "clean", "shard_file": shard_file, "row": row},
-                             "cd" * 32, frames=40, reason=reason)
+                             "cd" * 32, frames=40, samples=40 * 640, reason=reason)
 
 
 def _first_shard():
@@ -377,3 +387,136 @@ def test_a_failed_rerun_leaves_the_published_set_byte_identical(tmp_path):
     for name, data in published.items():
         assert (tmp_path / name).read_bytes() == data
     assert list(tl.read_label_set(manifest_path)) == _first_shard() + _second_shard()
+
+
+# --- the shard join rule and pinned inputs (integrator r1 I1.1, I1.2) ------------------------
+
+
+def test_a_record_filed_under_another_shard_is_refused(tmp_path):
+    misfiled = [_record(0, shard_file="clean-00002-of-00411")]
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, shards={CLEAN_SHARD: misfiled})
+
+    assert _writes_nothing(tmp_path)
+    assert not (tmp_path / CLEAN_SHARD).exists()
+
+
+def test_a_shard_mixing_two_audio_shards_is_refused(tmp_path):
+    mixed = [_record(0), _record(1, shard_file="clean-00002-of-00411")]
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, shards={CLEAN_SHARD: mixed})
+
+    assert _writes_nothing(tmp_path)
+
+
+def test_the_loader_returns_one_audio_shards_rows_by_row(tmp_path):
+    manifest_path = _write(tmp_path)
+
+    rows = tl.load_label_shard(manifest_path, "clean", "clean-00002-of-00411")
+
+    assert rows == {record["key"]["row"]: record for record in _second_shard()}
+
+
+def test_the_manifest_pins_the_grading_fold_and_the_decode_protocol(tmp_path):
+    from tadabur.phoneme_vocab import GRADING_EQUIVALENTS
+
+    manifest = _manifest(_write(tmp_path))
+
+    assert manifest["grading_fold"] == dict(GRADING_EQUIVALENTS)
+    assert manifest["inputs"]["posteriors"]["protocol"] == "whole-item"
+
+
+@pytest.mark.parametrize("missing", tl.REQUIRED_INPUTS)
+def test_every_declared_input_is_required(tmp_path, missing):
+    inputs = {name: value for name, value in INPUTS.items() if name != missing}
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, inputs=inputs)
+
+    assert _writes_nothing(tmp_path)
+
+
+def test_a_non_hex_rows_digest_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        _write(tmp_path, inputs={**INPUTS, "rows_sha256": "not-a-digest"})
+
+    assert _writes_nothing(tmp_path)
+
+
+def test_a_window_pass_cannot_certify_whole_item_labels(tmp_path):
+    posteriors = {**INPUTS["posteriors"], "protocol": "window"}
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, inputs={**INPUTS, "posteriors": posteriors})
+
+    assert _writes_nothing(tmp_path)
+
+
+# --- the full seam: labeller -> set -> loader -> window -> loss (integrator r1 I1.5) --------
+
+
+def _end_to_end_frames():
+    import numpy as np
+    from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES
+
+    def frame(spec):
+        masses = {0 if char == "_" else PHONEME_CHAR_TO_ID[char]: mass
+                  for char, mass in ({spec: 0.97} if isinstance(spec, str) else spec).items()}
+        row = np.full(NUM_PHONEME_CLASSES,
+                      (1 - sum(masses.values())) / (NUM_PHONEME_CLASSES - len(masses)))
+        for class_id, mass in masses.items():
+            row[class_id] = mass
+        return np.log(row)
+
+    heard = ["ب", "َ", "ن", "_", "_", {"ك": 0.50, "ق": 0.45}, "َ", "_", "ن", "ُ", "_"]
+    return [frame("_") for _ in range(60)] + [frame(spec) for spec in heard]
+
+
+def test_labeller_to_window_to_loss_end_to_end(tmp_path):
+    torch = pytest.importorskip("torch")
+    import numpy as np
+    from tadabur.phoneme_vocab import NUM_STUDENT_CLASSES
+
+    from training import distill_loss
+    from training import tlog_labeller
+
+    reference, offsets = "بَن قَ نُ", [0, 4, 7, 9]
+    body = tlog_labeller.label_item(
+        np.stack(_end_to_end_frames()), reference, offsets, unsure_margin=1.0,
+        flipped=[False, False, False], max_sukun_frames=2)
+    assert [word["rule"] for word in body["words"]] == ["agree", "unsure", "agree"]
+    assert body["terms"]["sukun"] == [[63, 2, SUKUN_ID]]
+    assert body["terms"]["sub"] == [[65, 1, PHONEME_CHAR_TO_ID["ق"]]]
+
+    shard = tl.label_shard_path("clean", "clean-00001-of-00411")
+    record = tl.make_record(
+        {"split": "clean", "shard_file": "clean-00001-of-00411", "row": 0}, "ab" * 32, body,
+        reference=reference, offsets=offsets, pauses=[],
+        span={"surah": 1, "from": "1:1", "to": "1:3"}, samples=71 * 640)
+    manifest_path = tl.write_label_set(
+        tmp_path, {shard: [record]}, parents=[BASE],
+        parameters={**PARAMETERS, "flip_recipe": "none"},
+        inputs=INPUTS, code_commit=COMMIT)
+
+    assert tl.load_label_shard(manifest_path, "clean", "clean-00001-of-00411") == {0: record}
+    assert list(tl.read_label_set(manifest_path)) == [record]
+
+    windows = {
+        0: {"control": [], "labels": [65], "labels_sukun": [63, 64, 65]},
+        # the training hop is 62.5 frames: frame k of a 40,000-sample window is clip frame k+63
+        40_000: {"control": [], "labels": [2], "labels_sukun": [0, 1, 2]},
+    }
+    for start, expected in windows.items():
+        for arm, frames in expected.items():
+            _, mask = tl.window_labels(record, start, 125, tl.ARM_TERMS[arm])
+            assert np.flatnonzero(mask).tolist() == frames
+
+    labels, mask = tl.window_labels(record, 40_000, 125, tl.ARM_TERMS["labels_sukun"])
+    assert labels[:3].tolist() == [SUKUN_ID, SUKUN_ID, PHONEME_CHAR_TO_ID["ق"]]
+    logits = torch.randn(1, 125, NUM_STUDENT_CLASSES,
+                         generator=torch.Generator().manual_seed(0))
+    loss = distill_loss.sukun_frame_ce(
+        logits, torch.from_numpy(labels)[None], torch.from_numpy(mask)[None])
+    assert torch.isfinite(loss) and loss.item() > 0

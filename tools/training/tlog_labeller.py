@@ -46,35 +46,22 @@ from tadabur.phoneme_vocab import (
 from tadabur.sukun_reference import GEMINATE, QALQALA, SukunSite, sukun_sites
 from training.confidence_dial import (
     reference_label_positions,
-    viterbi_label_spans,
+    whole_item_alignment,
     word_char_spans,
     word_margins_from_spans,
     word_spans,
 )
 from training.tashkeel_eval import SHORT_VOWELS
+from training.tlog_labels import RULES, SKIP_REASONS, TERMS
 
 AGREE = "agree"
 INELIGIBLE = "ineligible"
 OMITTED = "omitted"
 UNSURE = "unsure"
 CONFIDENT = "confident"
-RULES = (AGREE, INELIGIBLE, OMITTED, UNSURE, CONFIDENT)
 
 SUB_OPS = frozenset({"sub_haraka", "sub_soft"})
 ELIGIBLE_OPS = SUB_OPS | {"omit_haraka"}
-
-#: Reasons an item is written but not labelled (the label set stays total over its rows).
-SKIP_REASONS = (
-    "phonetizer_fallback",
-    "no_reference_label",
-    "too_few_frames",
-    "nonfinite_margin",
-    "not_identified",
-    "sukun_char_in_reference",
-)
-
-#: The record body's term channels; ``omit`` is deliberately absent (ADR 0014 §5).
-TERMS = ("sub", "sukun", "blank")
 
 
 @dataclass(frozen=True)
@@ -142,12 +129,11 @@ def label_item(
     ]
     if any(not word for word in word_positions):
         return _skipped(frames, "no_reference_label")
-    labels = [[label_id for _, _, label_id in word] for word in word_positions]
-    flat = [label for word in labels for label in word]
+    flat = [label_id for _, _, label_id in positions]
     if frames < _ctc_minimum_frames(flat):
         return _skipped(frames, "too_few_frames")
     try:
-        label_spans = viterbi_label_spans(graded, flat)
+        labels, label_spans = whole_item_alignment(graded, reference, offsets)
     except ValueError:
         return _skipped(frames, "too_few_frames")
     spans = word_spans(label_spans, labels)

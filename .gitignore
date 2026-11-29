@@ -226,6 +226,10 @@ tools/tadabur/aug_readout/restricted/
 # with its group key, frozen label facts and stratum. The sealed tranches' rows are committed by
 # design — gating membership cannot be recomputed without them — but nobody inspects them.
 !tools/tadabur/tlog/tranches/*.jsonl
+# The tlog S1 fresh slice manifests (#337): one line per carved row of a slice plus its u' draw.
+# Written by `python -m tadabur.tlog_fresh manifests` in Phase 2; they are committed so a
+# re-slice and the v2 row set are recomputable from the closed files.
+!tools/tadabur/tlog/fresh/*.jsonl
 # The candidate inventory (#300): the per-word grades and per-clip word counts are the readout's
 # only per-word record, source-of-truth for the mistake dataset's candidates. Gzipped JSONL is
 # not matched by the ``*.jsonl`` rule above; named here so a later rule cannot swallow it.

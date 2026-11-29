@@ -143,7 +143,14 @@ NONPRO_EVALUATION = "nonpro.evaluation_only"
 #: ``python -m tadabur.tlog_tranches manifests``.
 TLOG_USES = frozenset({f"tlog.{role}" for role in
                        ("look", "confirm.1", "confirm.2", "confirm.3", "confirm.4")})
-CLIP_USES = frozenset({NONPRO_EVALUATION}) | TLOG_USES
+#: The fresh tlog slices (#337, S1): ``fresh.look`` and the two sealed ``fresh.confirm``
+#: slices, each a clip use of its carved rows. Drawn from the groups no earlier round's walk
+#: consumed, so they are evaluation only; their rows are committed in
+#: ``tlog/fresh/<short>.jsonl`` and written here by
+#: ``python -m tadabur.tlog_fresh manifests``.
+TLOG_FRESH_USES = frozenset({f"tlog.fresh.{role}" for role in
+                             ("look", "confirm.1", "confirm.2")})
+CLIP_USES = frozenset({NONPRO_EVALUATION}) | TLOG_USES | TLOG_FRESH_USES
 #: The tlog training pool (#193, S8): a **row-set use**, not a clip or shard use. tlog shards
 #: hold training and evaluation rows side by side, so this use names its rows exactly, by a
 #: predicate over the overlay at ``overlay_commit`` and the count and SHA-256 of their sorted
@@ -151,10 +158,14 @@ CLIP_USES = frozenset({NONPRO_EVALUATION}) | TLOG_USES
 #: use that may train; :func:`check_disjoint` still refuses it in every evaluation context and
 #: :func:`check_row_set_disjoint` checks it against every evaluation use.
 TLOG_TRAINING = "tlog.training"
-ROW_SET_USES = frozenset({TLOG_TRAINING})
-#: Every use of audio from outside Tadabur: evaluation only, except :data:`TLOG_TRAINING`, and
-#: none holds a Tadabur recording, so :func:`check_disjoint` refuses to certify anything with
-#: one.
+#: The fresh pool (#337, S1): the training pool minus the three fresh slices' rows, so a
+#: clean-tlog fine-tune trains no row the sealed slices reserved. The retired ``tlog.training``
+#: use stays committed as provenance; this one is what a run reads.
+TLOG_TRAINING_V2 = "tlog.training.v2"
+ROW_SET_USES = frozenset({TLOG_TRAINING, TLOG_TRAINING_V2})
+#: Every use of audio from outside Tadabur: evaluation only, except the two tlog row-set uses
+#: (:data:`TLOG_TRAINING`, :data:`TLOG_TRAINING_V2`), and none holds a Tadabur recording, so
+#: :func:`check_disjoint` refuses to certify anything with one.
 EXTERNAL_USES = QUD_USES | CLIP_USES | ROW_SET_USES
 #: The uses acceptance rules §6 names that no issue has made yet. Each has an empty file
 #: until its issue writes it, so "unused" is recorded rather than inferred from absence.
@@ -701,8 +712,8 @@ def check_disjoint(
                          "tlog tranches) is evaluation only and holds no Tadabur recording, so "
                          "it certifies no training use; its overlap with Tadabur is an audio "
                          "check's (qud_eval/overlap_results.json, nonpro_eval/overlap.json, "
-                         "tlog/overlap/). #193's tlog.training is a row-set use, checked by "
-                         "check_row_set_disjoint")
+                         "tlog/overlap/). The tlog row-set uses (tlog.training, "
+                         "tlog.training.v2) are checked by check_row_set_disjoint")
     for name in (use, *others):
         registry._require(name)
     problems = []
@@ -779,7 +790,8 @@ def check_row_set_disjoint(
       branch fires only on a pool bug and refuses it rather than training the audio twice;
     * ``group_key``: a row's ``group_key`` is one of a tlog evaluation use's
       (``eval_groups``, a ``use -> {group_key}`` map; by default the committed split tree's
-      groups of each ``tlog.<role>``, :func:`tadabur.tlog_tranches.split_groups`).
+      groups of each ``tlog.<role>`` (:func:`tadabur.tlog_tranches.split_groups`) plus the
+      fresh slices' committed groups (:func:`tadabur.tlog_fresh.fresh_groups`)).
 
     :data:`TRAINING_BARRED_USES` is the canonical barred vocabulary -- the frozen evalsets, the
     sealed panel, the truth sites, the human-label fixtures and both Ship A halves -- so a
@@ -841,10 +853,10 @@ def _row_key(row: Mapping[str, object]) -> tuple[str, str, int]:
 
 
 def _tlog_eval_groups() -> dict[str, set[str]]:
-    """Each tlog evaluation use's group keys, from the committed split tree."""
-    from .tlog_tranches import split_groups
+    """Each tlog evaluation use's group keys: the old roles' and the fresh slices'."""
+    from . import tlog_fresh, tlog_tranches
 
-    return split_groups()
+    return {**tlog_tranches.split_groups(), **tlog_fresh.fresh_groups()}
 
 
 # --- duplicate recordings --------------------------------------------------------------

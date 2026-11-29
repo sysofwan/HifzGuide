@@ -74,6 +74,7 @@ from . import tlog_fresh, tlog_ident, tlog_pool
 from .listening_session import TASHKEEL_MODE, word_limits
 from .sukun_reference import MID_WORD, sukun_sites
 from .tlog_index import read_jsonl, sha256_file, write_json, write_jsonl
+from .tlog_pass1 import read_jsonl_gz
 from .truth_panel_worklist import SITE, WORD, blind_row
 from .truth_sites import CONSONANTS, HARAKA_CHARS, SUKUN
 from .word_sample import WORD_MODE
@@ -317,9 +318,6 @@ def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
 # --- the gate -----------------------------------------------------------------------------------
 
 
-_TEST_LABEL = re.compile(r"\b(test|synthetic|fixture)\b", re.IGNORECASE)
-
-
 def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
                      allow_synthetic: bool) -> str:
     """The amendment SHA-256 the slice records, once a real run's gate has passed.
@@ -345,13 +343,33 @@ def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
             f"{meta_path} is bound to amendment {recorded}, not the approved {approved}: a "
             "synthetic or test-salt slice draws only behind allow_synthetic")
     salt, bounds = meta.get("salt"), meta.get("bounds")
-    if not isinstance(salt, str) or not salt or _TEST_LABEL.search(salt):
-        raise ValueError(f"{meta_path} records no real carve salt ({salt!r}); a test-salt "
-                         "slice draws only behind allow_synthetic")
+    if not isinstance(salt, str) or not salt:
+        raise ValueError(f"{meta_path} records no real carve salt; a test-salt slice draws "
+                         "only behind allow_synthetic")
     if not isinstance(bounds, list) or len(bounds) != len(tlog_fresh.FRESH_ROLES):
         raise ValueError(f"{meta_path} records no fresh carve bounds")
     _require_producer(fresh_dir, approved, salt, bounds, repo)
+    _require_draws(fresh_dir, salt, bounds)
     return recorded
+
+
+def _require_draws(fresh_dir: Path, salt: str, bounds: list) -> None:
+    """Refuse a look manifest whose rows are not the carve's own draws.
+
+    Every row's ``u`` must be ``u'`` of its group under the recorded salt, and every group
+    must lie in the look interval. An invented or renamed record cannot produce these rows."""
+    from fractions import Fraction
+
+    look = Path(fresh_dir) / "look.jsonl"
+    cut = tlog_fresh._cuts([Fraction(bound) for bound in bounds])[0]
+    for row in read_jsonl(look):
+        drawn = tlog_fresh.u_prime(salt, row["group_key"])
+        if row.get("u") != drawn:
+            raise ValueError(f"{look}: {row['group_key']} records u {row.get('u')}, not its "
+                             f"salted draw {drawn}; a test-salt slice draws only behind "
+                             "allow_synthetic")
+        if drawn >= cut:
+            raise ValueError(f"{look}: {row['group_key']} is outside the look interval")
 
 
 def _provenance_look_file(record: Mapping, fresh_dir: Path, repo: Path) -> str | None:
@@ -394,31 +412,70 @@ def _require_producer(fresh_dir: Path, approved: str, salt: str, bounds: list,
     carve = carves[0]
     if carve.get("salt") != salt or list(carve.get("bounds") or ()) != list(bounds):
         raise ValueError(f"{path}: the carve salt or bounds are not the meta's")
+    training = carve.get("training_v2")
+    if (not isinstance(training, Mapping) or not isinstance(training.get("count"), int)
+            or not _SHA256.fullmatch(str(training.get("rows_sha256")))):
+        raise ValueError(f"{path}: the carve records no tlog.training.v2 facts")
 
 
-def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str) -> list[dict]:
-    """Refuse unchecked decode/ident producers, and cite the inputs' checked digests.
+def _bound_label_files(fresh_dir: Path, repo: Path) -> dict[str, str]:
+    """The fresh producer's label files by resolved path: the only trees a draw may read."""
+    record = json.loads((Path(fresh_dir) / lineage.FILENAME).read_text(encoding="utf-8"))
+    bound = {}
+    for entry in record.get("label_files") or ():
+        path = Path(entry["path"])
+        if not path.is_absolute():
+            path = repo / path
+        bound[str(path.resolve())] = entry["sha256"]
+    return bound
 
-    The decode tree must name the pinned base teacher and the identification run's producer
-    record must bind its look tree files' digests, exactly as the fresh manifests require."""
+
+def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
+                    look_rows: Sequence[Mapping], bound: Mapping[str, str]) -> list[dict]:
+    """Refuse decode/ident inputs the fresh slice's producer does not bind, and cite them.
+
+    The ident tree's files must be among the fresh producer's label files with matching
+    digests; the identification run must bind the decode files it read; and the decode rows
+    must be exactly the look manifest's rows, with the same clip digests."""
     tlog_fresh._require_decode_producer(Path(decodes_dir), (role,))
-    _, digests = tlog_fresh._ident_producer(Path(ident_dir))
-    paths = sorted((Path(ident_dir) / role).glob("*.jsonl.gz"))
-    if not paths:
+    _, ident_digests = tlog_fresh._ident_producer(Path(ident_dir))
+    ident_paths = sorted((Path(ident_dir) / role).glob("*.jsonl.gz"))
+    if not ident_paths:
         raise ValueError(f"no {role} identification tree under {ident_dir}")
-    for tree in paths:
-        if digests.get(str(tree.resolve())) != sha256_file(tree):
-            raise ValueError(f"{tree}: the identification producer record does not bind "
-                             "this tree's digest")
+    for tree in ident_paths:
+        digest = sha256_file(tree)
+        if ident_digests.get(str(tree.resolve())) != digest:
+            raise ValueError(f"{tree}: the identification producer does not bind this tree")
+        if bound and bound.get(str(tree.resolve())) != digest:
+            raise ValueError(f"{tree}: the fresh slice's producer does not bind this "
+                             "identification tree")
+    record = json.loads((Path(ident_dir) / lineage.FILENAME).read_text(encoding="utf-8"))
+    bound_decodes = {str((Path(entry["path"]) if Path(entry["path"]).is_absolute()
+                          else Path(ident_dir) / entry["path"]).resolve()): entry["sha256"]
+                     for entry in record.get("data_slices") or ()
+                     if isinstance(entry, Mapping) and {"path", "sha256"} <= set(entry)}
+    decodes_paths = sorted((Path(decodes_dir) / role).glob("*.jsonl.gz"))
+    if not decodes_paths:
+        raise ValueError(f"no {role} decode tree under {decodes_dir}")
+    for tree in decodes_paths:
+        digest = sha256_file(tree)
+        if bound_decodes.get(str(tree.resolve())) != digest:
+            raise ValueError(f"{tree}: the identification producer does not bind this decode "
+                             "file; re-identify it (tlog_fresh.identify records its inputs)")
+    wanted = {tlog_pool.row_key(row): row["audio_sha256"] for row in look_rows}
+    for row in (row for tree in decodes_paths for row in read_jsonl_gz(tree)):
+        key = tlog_pool.row_key(row)
+        if wanted.get(key) != row.get("audio_sha256"):
+            raise ValueError(f"{key}: the decode tree is not the look manifest's row")
     decode_meta = Path(decodes_dir) / role / "meta.json"
     return [
-        {"role": f"{role}.decodes", "path": str(decode_meta), "sha256": sha256_file(decode_meta)},
-        {"role": f"{role}.ident", "path": str(Path(ident_dir) / lineage.FILENAME),
-         "sha256": sha256_file(Path(ident_dir) / lineage.FILENAME)},
+        *[{"role": f"{role}.decodes", "path": str(tree), "sha256": sha256_file(tree)}
+          for tree in decodes_paths],
+        *[{"role": f"{role}.ident", "path": str(tree), "sha256": sha256_file(tree)}
+          for tree in ident_paths],
+        {"role": f"{role}.decode-meta", "path": str(decode_meta),
+         "sha256": sha256_file(decode_meta)},
     ]
-
-
-# --- the run ------------------------------------------------------------------------------------
 
 
 def _draw_slice(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
@@ -498,7 +555,10 @@ def _flag_rule(spec: str) -> Callable[[dict], bool]:
     return rule
 
 
-def _look_inputs(decodes_dir: Path, ident_dir: Path
+
+
+def _look_inputs(decodes_dir: Path, ident_dir: Path, look_rows: Sequence[Mapping],
+                 bound: Mapping[str, str]
                  ) -> tuple[dict[tuple, str], Callable[[Mapping], tuple], list[dict]]:
     """The fresh look slice's teacher decodes, its clip reference provider and the checked
     inputs' citations.
@@ -511,7 +571,7 @@ def _look_inputs(decodes_dir: Path, ident_dir: Path
     from .waqf_segments import hafs_segment_reference, uthmani_words
 
     role = tlog_fresh.FRESH_ROLES[0]
-    citations = _checked_inputs(decodes_dir, ident_dir, role)
+    citations = _checked_inputs(decodes_dir, ident_dir, role, look_rows, bound)
     decoded = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(decodes_dir)),
                           "fresh decode tree")
     ident = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(ident_dir)),
@@ -603,7 +663,11 @@ def main(argv: list[str] | None = None) -> int:
     if not args.allow_synthetic and args.flag_rule == MISMATCH_RULE:
         parser.error(f"{MISMATCH_RULE} flags every item of a clip for one difference; a real "
                      "draw needs #338's thresholded rule as --flag-rule module:function")
-    decodes, reference_of, citations = _look_inputs(args.decodes_dir, args.ident_dir)
+    look_rows = read_jsonl(Path(args.fresh_dir) / "look.jsonl")
+    provenance = Path(args.fresh_dir) / lineage.FILENAME
+    bound = _bound_label_files(args.fresh_dir, ROOT) if provenance.is_file() else {}
+    decodes, reference_of, citations = _look_inputs(args.decodes_dir, args.ident_dir,
+                                                    look_rows, bound)
     _draw_slice(args.out_dir, fresh_dir=args.fresh_dir, decodes=decodes,
                 reference_of=reference_of, seed=args.seed, sizes=sizes,
                 is_flagged=_flag_rule(args.flag_rule), amendment_sha256=amendment_sha256,

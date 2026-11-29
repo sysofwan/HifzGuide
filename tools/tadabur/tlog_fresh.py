@@ -321,10 +321,14 @@ def identify(*, carve_dir: Path, decodes_dir: Path, out_dir: Path,
     counts = tlog_pool.write_trees(out_dir, trees, base)
     label_files = [Path(out_dir) / role / f"{split}.jsonl.gz"
                    for role in roles for split in ("clean", "unclean")]
+    decode_files = [Path(decodes_dir) / role / f"{split}.jsonl.gz"
+                    for role in roles for split in ("clean", "unclean")]
     lineage.write_provenance(
         Path(out_dir), kind="label", source="tlog",
         parents=[lineage.base_parent(tlog_ident.BASE_REVISION)],
-        data_slices=[{"role": role, "rows": len(carved[role])} for role in roles],
+        data_slices=[{"role": role, "rows": len(carved[role])} for role in roles]
+        + [{"path": repo_relative(path), "sha256": sha256_file(path)}
+           for path in decode_files],
         label_files=label_files)
     print(f"fresh identify: {json.dumps(counts, sort_keys=True)}", flush=True)
     return counts

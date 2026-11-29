@@ -313,7 +313,7 @@ def test_a_slice_recording_another_amendment_than_the_approved_one_is_refused(tm
 
 def test_a_slice_bound_to_the_approved_amendment_draws_and_is_not_marked_synthetic(tmp_path):
     repo, doc = _amendment_repo(tmp_path)
-    fresh = fx.write_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
+    fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
 
     manifest = _run(tmp_path, fresh, amendment=doc, repo=repo)
 
@@ -421,7 +421,8 @@ def test_the_draw_never_opens_a_sealed_confirm_manifest(tmp_path, monkeypatch):
 # --- the CLI's real inputs: the fresh decode tree joined to the ident tree ---------------------
 
 
-def _write_tree(directory: Path, rows: list[dict], *, decoded: bool = False) -> Path:
+def _write_tree(directory: Path, rows: list[dict], *, decoded: bool = False,
+                data_slices: list[dict] | None = None) -> Path:
     """A fresh role's tree the way ``tlog_pool.write_trees`` lays it out."""
     import gzip
 
@@ -440,12 +441,14 @@ def _write_tree(directory: Path, rows: list[dict], *, decoded: bool = False) -> 
     else:
         lineage.write_provenance(
             Path(directory), kind="label", source="tlog",
-            parents=[lineage.base_parent(tlog_ident.BASE_REVISION)], label_files=[path])
+            parents=[lineage.base_parent(tlog_ident.BASE_REVISION)], label_files=[path],
+            data_slices=data_slices or [])
     return Path(directory)
 
 
 def _keyed(row: dict, **fields) -> dict:
-    return {"split": row["split"], "shard_file": row["shard_file"], "row": row["row"], **fields}
+    return {"split": row["split"], "shard_file": row["shard_file"], "row": row["row"],
+            "audio_sha256": row["audio_sha256"], **fields}
 
 
 def _stub_phonetizer(monkeypatch) -> None:
@@ -477,7 +480,9 @@ def test_the_cli_draws_from_the_fresh_decode_tree_joined_to_the_ident_tree(tmp_p
         _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()], decoded=True)
     ident_dir = _write_tree(tmp_path / "ident", [
         _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
-               straddles=False) for row in fx.look_rows()])
+               straddles=False) for row in fx.look_rows()],
+        data_slices=[{"path": str(decodes_dir / "fresh.look" / "clean.jsonl.gz"),
+                      "sha256": sha256_file(decodes_dir / "fresh.look" / "clean.jsonl.gz")}])
 
     manifest = _cli_draw(tmp_path, fresh, decodes_dir, ident_dir)
 
@@ -506,7 +511,9 @@ def test_the_cli_skips_the_rows_the_panel_cannot_phrase_and_counts_them(tmp_path
         _keyed(row, spans=decodes.get(fx.key(row))) for row in rows], decoded=True)
     ident_dir = _write_tree(tmp_path / "ident", [
         _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
-               straddles=row["straddles"]) for row in rows])
+               straddles=row["straddles"]) for row in rows],
+        data_slices=[{"path": str(decodes_dir / "fresh.look" / "clean.jsonl.gz"),
+                      "sha256": sha256_file(decodes_dir / "fresh.look" / "clean.jsonl.gz")}])
 
     manifest = _cli_draw(tmp_path, fresh, decodes_dir, ident_dir)
 
@@ -535,23 +542,35 @@ def test_a_frame_with_no_items_is_refused():
 def test_a_copied_approved_hash_without_the_slice_producer_is_refused(tmp_path):
     repo, doc = _amendment_repo(tmp_path)
     fresh = fx.write_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
-    (fresh / lineage.FILENAME).unlink()  # the hash alone is not a slice
-
+    # the test-salt fixture writes no producer record: the hash alone is not a slice
     with pytest.raises(ValueError, match="producer"):
         _run(tmp_path, fresh, amendment=doc, repo=repo)
     assert not (tmp_path / "panel").exists()
 
 
-def test_a_slice_that_calls_itself_a_test_salt_is_refused_as_a_real_draw(tmp_path):
+def test_a_renamed_salt_does_not_make_a_test_slice_real(tmp_path):
     repo, doc = _amendment_repo(tmp_path)
-    fresh = fx.write_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
+    fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
     meta = json.loads((fresh / "meta.json").read_text(encoding="utf-8"))
-    meta["salt"] = "test-salt-not-a-real-salt"
+    meta["salt"] = "test-salt-not-a-real-salt"  # the provenance still records the carve's own
     (fresh / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
     with pytest.raises(ValueError, match="salt"):
         _run(tmp_path, fresh, amendment=doc, repo=repo)
     assert not (tmp_path / "panel").exists()
+
+
+def test_a_slice_whose_look_rows_are_not_the_carve_s_draws_is_refused(tmp_path):
+    repo, doc = _amendment_repo(tmp_path)
+    fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
+    rows = [json.loads(line) for line in
+            (fresh / "look.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows[0]["u"] = rows[0]["u"] + 1
+    (fresh / "look.jsonl").write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="digest|salted draw"):
+        _run(tmp_path, fresh, amendment=doc, repo=repo)
 
 
 # --- the supplied trees must be the pinned base teacher's --------------------------------------
@@ -566,12 +585,17 @@ def _cli_args(tmp_path: Path, fresh: Path, decodes_dir: Path, ident_dir: Path,
 
 
 def _trees(tmp_path: Path) -> tuple[Path, Path]:
+    from tadabur import tlog_fresh
+    from tadabur.tlog_index import sha256_file
+
     decodes = fx.decodes()
     decodes_dir = _write_tree(tmp_path / "decodes", [
         _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()], decoded=True)
+    tree = decodes_dir / tlog_fresh.FRESH_ROLES[0] / "clean.jsonl.gz"
     ident_dir = _write_tree(tmp_path / "ident", [
         _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
-               straddles=False) for row in fx.look_rows()])
+               straddles=False) for row in fx.look_rows()],
+        data_slices=[{"path": str(tree), "sha256": sha256_file(tree)}])
     return decodes_dir, ident_dir
 
 
@@ -626,3 +650,40 @@ def test_a_plugin_flag_rule_partitions_one_clips_items(tmp_path, monkeypatch):
     assert flagged and all(item["reference_index"] == 5 for item in flagged)
     assert any(item["row"] in {flagged_item["row"] for flagged_item in flagged}
                for item in passed)  # the same clip holds passed items too
+
+
+# --- the supplied trees must be bound to the fresh slice, file by file -------------------------
+
+
+def _rewrite_tree(path: Path, rows: list[dict]) -> None:
+    import gzip
+
+    with gzip.open(path, "wt", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def test_a_substituted_decode_file_is_refused(tmp_path):
+    decodes_dir, ident_dir = _trees(tmp_path)
+    tree = decodes_dir / "fresh.look" / "clean.jsonl.gz"
+    import gzip
+
+    with gzip.open(tree, "rt", encoding="utf-8") as handle:
+        rows = [json.loads(line) for line in handle]
+    rows[0]["spans"] = fx.TEACHER_SENTINEL
+    _rewrite_tree(tree, rows)
+
+    with pytest.raises(ValueError, match="decode file"):
+        truth_panel._look_inputs(decodes_dir, ident_dir, fx.look_rows(), {})
+
+
+def test_a_clean_ident_tree_the_fresh_producer_does_not_bind_is_refused(tmp_path):
+    repo, doc = _amendment_repo(tmp_path)
+    fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
+    decodes_dir, ident_dir = _trees(tmp_path)
+    look_rows = [json.loads(line) for line in
+                 (fresh / "look.jsonl").read_text(encoding="utf-8").splitlines()]
+    bound = truth_panel._bound_label_files(fresh, repo)
+
+    with pytest.raises(ValueError, match="fresh slice's producer"):
+        truth_panel._look_inputs(decodes_dir, ident_dir, look_rows, bound)

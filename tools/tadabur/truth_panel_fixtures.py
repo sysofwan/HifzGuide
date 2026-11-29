@@ -23,10 +23,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from tadabur import tlog_ident
-from tadabur.tlog_index import sha256_file
 from tadabur.tlog_tranches import MANIFEST_FIELDS
-from training import lineage
 
 CLIPS = 40
 #: The synthetic amendment SHA-256 a synthetic ``meta.json`` records: bound to no committed document.
@@ -36,8 +33,6 @@ OFFSETS = [0, 3, 9]
 TANWEEN = [False, False]
 TEACHER_SENTINEL = "TEACHERSECRET"
 CONFIRM_SENTINEL = "SEALEDCONFIRM"
-SALT = "fresh-look-panel"
-BOUNDS = ["1/5", "1/2", "4/5"]
 SHARD = "clean-00000-of-00411"
 
 
@@ -87,11 +82,6 @@ def is_flagged(item) -> bool:
     return item["teacher"] != item["reference"]
 
 
-def is_flagged_site(item) -> bool:
-    """A per-item rule: the site on the sukun carrier, wherever its clip's decode stands."""
-    return item["kind"] == "site" and item["reference_index"] == 5
-
-
 def write_fresh_dir(fresh_dir: Path, *, amendment_sha256: str = SYNTHETIC_AMENDMENT_SHA256) -> Path:
     """A ``tlog/fresh``-shaped directory: ``look.jsonl``, ``meta.json`` and, sealed, the confirm manifests."""
     fresh_dir.mkdir(parents=True)
@@ -99,17 +89,8 @@ def write_fresh_dir(fresh_dir: Path, *, amendment_sha256: str = SYNTHETIC_AMENDM
         "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in look_rows()),
         encoding="utf-8")
     (fresh_dir / "meta.json").write_text(json.dumps(
-        {"salt": SALT, "bounds": BOUNDS, "amendment_sha256": amendment_sha256}),
-        encoding="utf-8")
-    carve = {"salt": SALT, "bounds": BOUNDS, "amendment_sha256": amendment_sha256,
-             "training_v2": {"count": 0, "rows_sha256": "0" * 64}}
-    look = fresh_dir / "look.jsonl"
-    (fresh_dir / lineage.FILENAME).write_text(json.dumps({
-        "kind": "label", "source": "tlog",
-        "parents": [lineage.base_parent(tlog_ident.BASE_REVISION)],
-        "data_slices": [carve],
-        "label_files": [{"path": str(look.resolve()), "sha256": sha256_file(look)}],
-    }, ensure_ascii=False, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+        {"salt": "test-salt-not-a-real-salt", "bounds": ["1/5", "1/2", "4/5"],
+         "amendment_sha256": amendment_sha256}), encoding="utf-8")
     for name in ("confirm.1.jsonl", "confirm.2.jsonl"):
         (fresh_dir / name).write_text(CONFIRM_SENTINEL + "\n", encoding="utf-8")
     return fresh_dir
@@ -121,3 +102,58 @@ def write_clip_cache(cache: Path) -> Path:
     for n, row in enumerate(look_rows()):
         (cache / f"{row['audio_sha256']}.audio").write_bytes(clip_bytes(n))
     return cache
+
+
+# --- a real #337-shaped carve on the synthetic pool (phase 1's positive gate case) -------------
+
+#: The carve's salt and bounds for the synthetic pool: a real carve's shape, not a test marker.
+CARVE_SALT = "panel-carve-2026-12"
+CARVE_BOUNDS = ("1/5", "1/2", "4/5")
+
+
+def is_flagged_site(item) -> bool:
+    """A per-item rule: the site on the sukun carrier, wherever its clip's decode stands."""
+    return item["kind"] == "site" and item["reference_index"] == 5
+
+
+def write_carved_fresh_dir(fresh_dir: Path, *, amendment_sha256: str) -> Path:
+    """A fresh slice produced by :func:`tadabur.tlog_fresh.carve` on the synthetic pool.
+
+    The groups are drawn by the carve's own ``u'`` rule under :data:`CARVE_SALT` and
+    :data:`CARVE_BOUNDS`, so every look row's ``u`` is its real draw and lies in the look
+    interval; the provenance is the carve's record for this look file.
+    """
+    from fractions import Fraction
+
+    from tadabur import tlog_fresh, tlog_ident
+    from tadabur.tlog_index import sha256_file
+    from training import lineage
+
+    bounds = [Fraction(bound) for bound in CARVE_BOUNDS]
+    pool = []
+    for row in look_rows():
+        pool.append({**row, "role": "train", "usable": True, "duration_s": 1.0})
+    carved = tlog_fresh.carve(pool, [], salt=CARVE_SALT, bounds=bounds)
+    look_groups = {row["group_key"] for row in carved[tlog_fresh.FRESH_ROLES[0]]}
+    draws = {row["group_key"]: row["u"] for row in carved[tlog_fresh.FRESH_ROLES[0]]}
+    rows = [dict(row, u=draws[row["group_key"]]) for row in look_rows()
+            if row["group_key"] in look_groups]
+    if not rows:
+        raise ValueError(f"{CARVE_SALT} puts no synthetic group in the look slice")
+    fresh_dir.mkdir(parents=True)
+    (fresh_dir / "look.jsonl").write_text(
+        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8")
+    carve = {"salt": CARVE_SALT, "bounds": list(CARVE_BOUNDS),
+             "amendment_sha256": amendment_sha256,
+             "training_v2": {"count": len(pool) - sum(len(found) for found in carved.values()),
+                             "rows_sha256": "0" * 64}}
+    (fresh_dir / "meta.json").write_text(json.dumps(carve), encoding="utf-8")
+    (fresh_dir / lineage.FILENAME).write_text(json.dumps({
+        "kind": "label", "source": "tlog",
+        "parents": [lineage.base_parent(tlog_ident.BASE_REVISION)],
+        "data_slices": [carve],
+        "label_files": [{"path": str((fresh_dir / "look.jsonl").resolve()),
+                         "sha256": sha256_file(fresh_dir / "look.jsonl")}],
+    }, ensure_ascii=False, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    return fresh_dir

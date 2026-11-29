@@ -23,10 +23,11 @@ barred from every training stream (:data:`tadabur.exposure.TRAINING_BARRED_USES`
 **The blind page.** :func:`blind_check` writes the owner's listen as truth-site skeletons
 (``blind_check.jsonl``) plus the words of their references (``words.json``), which
 ``python -m tadabur.listening_session fetch --edit-check ... --edit-words ...`` copies and
-``tadabur.tashkeel_audit_ui --edit-check`` serves. A row names the opaque output file and the
-source's reference, carrier, mark and prescription — never the role, pair or source clip — and
-a plant and its decoy sit half a list apart. The owner's verdicts are committed after the
-sitting, not here.
+``tadabur.tashkeel_audit_ui --edit-check --keep-edit-order`` serves. A row names the opaque
+output file and the source's reference, carrier, mark and prescription — never the role, pair
+or source clip — and a plant and its decoy sit half a list apart; the page must keep the
+worklist's order (:func:`tadabur.edit_check.check_page_order` refuses it otherwise) or its
+seeded shuffle would undo that. The owner's verdicts are committed after the sitting, not here.
 
 Usage (from ``tools/``; ``stage`` and ``decode`` need the shard store and the GPU, and run on
 ``cuda-dev`` or NAS scratch, never the Mac's disk)::
@@ -54,12 +55,14 @@ import numpy as np
 
 from training.tashkeel_eval import write_text_atomically
 
+from .edit_check import PLANTED_BLIND_CHECK
 from .exposure import (
     PLANTED_EDIT_EVAL,
     PLANTED_EDIT_TRAIN,
     TRAINING_BARRED_USES,
     barred_recordings,
     load_registry,
+    unseen_barred_sources,
 )
 from .plant_sites import (
     PlantPair,
@@ -370,29 +373,38 @@ def check_split(items: list[dict]) -> None:
 def check_unused_eval_sources(
     items: list[dict], staged: Mapping[str, StagedClip] | None = None
 ) -> None:
-    """Fail if an eval plant sits on a recording another use has: staged for another use, or
-    listed by an evaluation use of the exposure registry.
+    """Fail if an eval plant sits on a recording another use has, or on audio ``h448``
+    trained on.
 
     The eval half must measure the model on audio no training or evaluation stream has taken:
     a recording of the frozen ``decode_evalset``, the sealed panel, a truth site or a mining
-    pool clip would inflate or double-count it.
+    pool clip would inflate or double-count it, and one of ``h448``'s shards -- or a row the
+    registry ties to one, by a checksum alias or a probable copy -- is audio the warm start
+    already trained on, whatever use lists it. Every comparison goes through the registry's
+    recording relations (:meth:`tadabur.exposure.ExposureRegistry.same_recording`), so a
+    re-staged recording under another row is the same audio.
     """
     staged = staged if staged is not None else load_staged_clips()
-    elsewhere = [clip for clip in staged.values() if PLANTED_EDIT not in clip.uses]
-    rows = {(clip.shard, clip.row_index) for clip in elsewhere}
-    checksums = {clip.audio_sha256 for clip in elsewhere}
     registry = load_registry()
+    elsewhere = [clip for clip in staged.values() if PLANTED_EDIT not in clip.uses]
+    rows: set[tuple[int, int]] = set()
+    for clip in elsewhere:
+        rows |= registry.same_recording((clip.shard, clip.row_index))
+    checksums = {clip.audio_sha256 for clip in elsewhere}
     barred_uses = [use for use in TRAINING_BARRED_USES if use != PLANTED_EDIT_EVAL]
     rows |= set(barred_recordings(barred_uses, registry))
     checksums |= {row.audio_sha256 for use in barred_uses
                   for row in registry.recordings.get(use, ()) if row.audio_sha256}
+    trained, trained_shards = unseen_barred_sources(registry)
     for item in items:
+        if item["split"] != EVAL:
+            continue
         source = item["source"]
-        if item["split"] == EVAL and (
-            (source["shard"], source["row_index"]) in rows
-                or source["audio_sha256"] in checksums
-        ):
+        if (source["shard"], source["row_index"]) in rows \
+                or source["audio_sha256"] in checksums:
             raise ValueError(f"{item['item_id']}: its recording is another use's")
+        if source["shard"] in trained_shards or (source["shard"], source["row_index"]) in trained:
+            raise ValueError(f"{item['item_id']}: its recording is audio h448 trained on")
 
 
 # --- the exposure registry -------------------------------------------------------------
@@ -421,8 +433,6 @@ def exposure_rows(items: list[dict]) -> dict[str, list[dict]]:
 
 # --- the blind check -------------------------------------------------------------------
 
-BLIND_CHECK_STRATUM = "planted_edit:blind_check"
-
 
 def _first_role(pair_id: str) -> str:
     """The role a pair's first item has: a salted hash of the pair id, which never reaches
@@ -432,14 +442,19 @@ def _first_role(pair_id: str) -> str:
 
 def _blind_order(items: list[dict]) -> list[dict]:
     """The worklist order: the pairs' first items in salted order, then their second items in
-    the same order, so a plant and its decoy are ``len(pairs)`` apart and never tellable apart
-    by adjacency. Three pairs is the fewest that holds a two-item gap."""
+    the same order, so a plant and its decoy are ``len(pairs)`` items apart and never tellable
+    apart by adjacency. Three pairs are the fewest that keep two items between a pair, so a
+    smaller manifest is refused rather than served with the two side by side."""
     by_pair: dict[str, dict[str, dict]] = {}
     for item in items:
         by_pair.setdefault(item["pair_id"], {})[item["role"]] = item
     for pair_id, roles in by_pair.items():
         if set(roles) != {EDIT, DECOY}:
             raise ValueError(f"{pair_id}: has {sorted(roles)}, not one plant and one decoy")
+    if len(by_pair) < 3:
+        raise ValueError(f"{len(by_pair)} pairs: a plant and its decoy would be "
+                         f"{len(by_pair)} items apart, and three pairs is the fewest that "
+                         "keeps two items between them")
     ordered = sorted(by_pair, key=lambda pair_id: rank(pair_id, SALT))
     halves = ([], [])
     for pair_id in ordered:
@@ -479,7 +494,7 @@ def blind_check(items: list[dict]) -> list[TruthSite]:
             mark=mark,
             prescribed=mark,
             heard=PENDING,
-            stratum=BLIND_CHECK_STRATUM,
+            stratum=PLANTED_BLIND_CHECK,
             stratum_population=len(items),
         ))
     return sites

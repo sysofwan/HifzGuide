@@ -85,8 +85,10 @@ Rows carry the source clip's `audio_filename`, `shard`, `row_index`, `reciter_id
 
 `check_split` refuses a reciter, a recording (audio checksum) or a shard row on both sides, a
 pair split apart, an eval plant on a trained shard, a train plant on an unseen shard, and an
-empty half. `planted_edit.eval` is in
-[`TRAINING_BARRED_USES`](../exposure.py): no training or tuning stream may hold its
+empty half. `check_unused_eval_sources` refuses an eval source another use has, and any source
+on a shard `h448` trained on or on a row the registry ties to one (a checksum alias or a
+probable copy): the unseen shards alone do not make a recording unseen. `planted_edit.eval` is
+in [`TRAINING_BARRED_USES`](../exposure.py): no training or tuning stream may hold its
 recordings, not even as an alias or a probable copy. `planted_edit.train` is a
 training use of this PRD.
 
@@ -108,8 +110,13 @@ python -m tadabur.listening_session fetch --audio-dir <local dir> \
 python -m tadabur.tashkeel_audit_ui --audio-dir <the same local dir> \
     --edit-check tadabur/planted_edits/blind_check.jsonl \
     --edit-words tadabur/planted_edits/words.json \
+    --keep-edit-order \
     --verdicts tadabur/planted_edits/verdicts.jsonl
 ```
+
+`--keep-edit-order` is not optional here: the page queues #88's items in a seeded shuffle,
+which would put a plant beside its decoy, so it serves these in the worklist's own order and
+refuses a planted worklist without the flag (`edit_check.check_page_order`).
 
 `--verdicts` is `tadabur/planted_edits/verdicts.jsonl` (the one tracked verdicts file for
 this work, whitelisted in `.gitignore`): the page's default is #88's synthetic-edit verdicts
@@ -119,8 +126,10 @@ after the sitting, not before.
 Each row names the item's opaque audio file and the **source's** reference, carrier, mark and
 prescription — a plant and its decoy read identically — and never the pair, the role or the
 source clip. The worklist order is the pairs' first items in salted hash order, then their
-second items in the same order, so a plant and its decoy are `len(pairs)` apart; the first role
-of each pair is a hash of a pair id that never reaches the page. The listener answers what was
+second items in the same order, so a plant and its decoy are `len(pairs)` apart, and the page
+serves that order unchanged under `--keep-edit-order`; the first role of each pair is a hash of
+a pair id that never reaches the page. A manifest of fewer than three pairs is refused: it
+cannot keep two items between a pair. The listener answers what was
 said at the carrier (the page offers the four marks, sukun included, and `unclear`) and whether
 it sounds natural. The verdicts are committed to a later file, after the sitting.
 

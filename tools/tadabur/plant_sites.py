@@ -17,9 +17,11 @@ What the window excludes, and why:
   makes a heavy syllable), or no vowel can be dropped;
 * C2 not a consonant, or C2 the same letter as C1 — the drop would make a geminate, whose
   hold is read differently from a dropped vowel;
-* a doubled consonant beside the window — a geminate is written doubled, so C1 with a vowel
-  after it and C0 with a vowel before it cannot be half of one, and C2 followed by V2 cannot
-  be either: the vowel checks are the whole of this rule;
+* a doubled consonant beside the window — a geminate is written doubled and its second half
+  carries the vowel, so C1 (with a vowel after it) and C2 (with V2 after it) cannot be half of
+  one, but C0 can: its first half lies before the window, so C0 must be
+  :func:`tadabur.synthetic_edit_plan.single` too, its neighbour before it checked across a
+  word space;
 * the window crossing a word boundary, or C1 word-initial or word-final — a dropped
   word-final haraka in wasl is confusable with a legitimate pause, which Muraja exempts.
 
@@ -41,6 +43,7 @@ from .synthetic_edit_plan import (
     JOIN_CONTEXT,
     MADD_LETTERS,
     TimedClip,
+    single,
     syllable,
 )
 from .truth_sites import CONSONANTS
@@ -107,8 +110,8 @@ def plant_sites(reference: str, offsets: Sequence[int]) -> list[PlantSite]:
         c0, v0, v1, c2, v2 = (reference[j] for j in (i - 2, i - 1, i + 1, i + 2, i + 3))
         if (reference[i] not in CONSONANTS or c0 not in CONSONANTS or v0 not in VOWELS
                 or v1 not in HARAKAT or c2 not in CONSONANTS or c2 == reference[i]
-                or v2 not in VOWELS | MADD_LETTERS or not _one_word(offsets, i - 2, 5)
-                or i in already_sakin):
+                or v2 not in VOWELS | MADD_LETTERS or not single(reference, i - 2)
+                or not _one_word(offsets, i - 2, 5) or i in already_sakin):
             continue
         site = PlantSite(i)
         planted, planted_offsets = planted_reference(reference, offsets, site)

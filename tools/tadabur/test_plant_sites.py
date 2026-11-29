@@ -45,6 +45,8 @@ SITE_TABLE = [
      "كَتَببَرَ", [0, 9], []),
     ("C2 is C1's own letter: the drop would make a geminate",
      "مَتَتَرَ", [0, 8], [4]),
+    ("C0 is the second half of a geminate: C1 is next to one",
+     "مَتتَبَرَ", [0, 9], []),
     ("C2 has no vowel after it: the waqf form of a word end",
      "كَتَب", [0, 5], []),
 ]

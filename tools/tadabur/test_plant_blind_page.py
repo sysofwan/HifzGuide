@@ -12,12 +12,14 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 
-from tadabur import listening_session
+import pytest
+
+from tadabur import listening_session, tashkeel_audit_ui
 from tadabur.edit_check import EDIT_AUDIO_REMOTE, load_edit_check
 from tadabur.listening_session import TASHKEEL_MODE
 from tadabur.planted_edits import blind_check, blind_check_words
 from tadabur.planted_fixtures import FATHA, REFERENCE, plant_items
-from tadabur.tashkeel_audit_ui import choices
+from tadabur.tashkeel_audit_ui import SessionState, choices
 from tadabur.truth_sites import HARAKA_CHARS, PENDING, SYNTHETIC_EDIT, load_truth_sites, write_truth_sites
 
 #: Four clips of two plants each: sixteen items in the worklist.
@@ -105,6 +107,58 @@ def test_the_words_of_the_references_let_the_session_load_the_worklist(tmp_path)
     assert {row.mode for row in rows} == {TASHKEEL_MODE}
     assert {row.word_offsets for row in rows} == {(0, len(REFERENCE))}
     assert choices(rows[0]) == ("fatha", "damma", "kasra", "sukun", "unclear")
+
+
+# --- the page's queue: the worklist's gap must survive it ------------------------------------
+
+
+def _written(tmp_path, items) -> tuple:
+    worklist = tmp_path / "blind_check.jsonl"
+    write_truth_sites(blind_check(items), worklist)
+    words = tmp_path / "words.json"
+    words.write_text(json.dumps({"ayahs": blind_check_words(items)}), encoding="utf-8")
+    (tmp_path / "session.jsonl").write_text("", encoding="utf-8")
+    return worklist, words
+
+
+def _served(tmp_path, items, keep_item_order: bool):
+    """The queue the page actually serves for a planted worklist, audio left unverified."""
+    worklist, words = _written(tmp_path, items)
+    return SessionState.load(tmp_path / "session.jsonl", tmp_path / "verdicts.jsonl",
+                             tmp_path, {}, edit_check=worklist, edit_words=words,
+                             keep_item_order=keep_item_order)
+
+
+def test_the_page_serves_the_worklists_own_order(tmp_path, monkeypatch):
+    """The page's seeded shuffle would put a plant beside its decoy wherever it liked; told to
+    keep the order, the served queue is the worklist's, and every pair stays two items apart."""
+    monkeypatch.setattr(tashkeel_audit_ui, "verify_edit_check_audio", lambda *_: None)
+    items = _all_items()
+    served = _served(tmp_path, items, keep_item_order=True)
+    assert [row.site.site_id for row in served.rows] == [
+        site.site_id for site in blind_check(items)]
+    by_output = _by_output(items)
+    positions: dict[str, list[int]] = {}
+    for position, row in enumerate(served.rows):
+        positions.setdefault(by_output[row.site.audio_filename]["pair_id"], []).append(position)
+    assert len(positions) == 8
+    assert all(abs(first - second) >= 3 for first, second in positions.values())
+
+
+def test_the_page_refuses_a_planted_worklist_it_would_reshuffle(tmp_path, monkeypatch):
+    """Without the opt-in the items are shuffled, and the owner's admission would be blind in
+    name only: the page refuses instead of serving it."""
+    monkeypatch.setattr(tashkeel_audit_ui, "verify_edit_check_audio", lambda *_: None)
+    with pytest.raises(ValueError, match="worklist order"):
+        _served(tmp_path, _all_items(), keep_item_order=False)
+
+
+def test_a_worklist_of_fewer_than_three_pairs_is_refused_for_its_gap():
+    two_pairs = (plant_items("a.wav", reciter=7, site=2)
+                 + plant_items("a.wav", reciter=7, site=4))
+    assert len({item["pair_id"] for item in two_pairs}) == 2
+    with pytest.raises(ValueError, match="three pairs"):
+        blind_check(two_pairs)
 
 
 # --- fetching the items from where they were rendered -----------------------------------------

@@ -17,7 +17,18 @@ import pytest
 import soundfile as sf
 
 from tadabur import planted_edits
-from tadabur.exposure import EVALSET_TEST, Exposure, load_registry, write_empty, write_use
+from tadabur.exposure import (
+    EVALSET_TEST,
+    H448_TRAINING,
+    Exposure,
+    ShardExposure,
+    load_registry,
+    write_empty,
+    write_probable_copies,
+    write_recording_aliases,
+    write_shard_use,
+    write_use,
+)
 from tadabur.phoneme_vocab import PHONEME_ID_TO_CHAR
 from tadabur.planted_edits import check_unused_eval_sources, read_items
 from tadabur.planted_fixtures import (
@@ -148,3 +159,34 @@ def test_an_eval_plant_on_a_recording_no_use_has_passes(tmp_path, monkeypatch):
     monkeypatch.setattr(planted_edits, "load_registry", lambda: _registry_with(
         tmp_path, _barred([(5, 1, hexdigest("barred.wav"))])))
     check_unused_eval_sources(plant_items("eval6.wav", "eval", reciter=9, shard=6), {})
+
+
+def test_an_eval_plant_the_registry_ties_to_a_shard_h448_trained_on_is_refused(
+        tmp_path, monkeypatch):
+    """The unseen guard: the eval row is on an unseen shard, in no other use and in neither
+    half of the planted split, but a checksum alias ties its recording to a row of a shard
+    ``h448`` trained on -- that is the warm start's audio, not evaluation audio."""
+    tied = hexdigest("tied.wav")
+    write_shard_use(H448_TRAINING, ShardExposure(
+        shards=(TRAINED_SHARD,), rows_per_reciter={3: 1}, index_sha256=hexdigest("index"),
+        membership="exact", shared_baseline=True, note="this test's h448 frame"), tmp_path)
+    write_recording_aliases([
+        Exposure("trained.wav", TRAINED_SHARD, 99, 3, None, None, tied),
+        Exposure("eval.wav", UNSEEN_SHARD, 1, 9, None, None, tied),
+    ], tmp_path)
+    monkeypatch.setattr(planted_edits, "load_registry", lambda: _registry_with(tmp_path, []))
+    with pytest.raises(ValueError, match="h448"):
+        check_unused_eval_sources(
+            plant_items("eval.wav", "eval", reciter=9, shard=UNSEEN_SHARD, sha=tied), {})
+
+
+def test_an_eval_plant_on_a_probable_copy_of_another_uses_clip_is_refused(tmp_path, monkeypatch):
+    """Another use's staged clip is compared through the registry's recording relations: a row
+    the screen calls the same recording is that use's audio, whatever its checksum."""
+    write_probable_copies([((7, 1), (7, 99))], hexdigest("index"), tmp_path)
+    monkeypatch.setattr(planted_edits, "load_registry", lambda: _registry_with(tmp_path, []))
+    staged = {"other.wav": _staged("other.wav", 7, hexdigest("other.wav"))}
+    items = [{**item, "source": {**item["source"], "row_index": 99}}
+             for item in plant_items("eval7.wav", "eval", reciter=9, shard=7)]
+    with pytest.raises(ValueError, match="another use"):
+        check_unused_eval_sources(items, staged)

@@ -255,7 +255,7 @@ def _neighbour(ref: str, i: int, step: int) -> str:
     return ref[i] if 0 <= i < len(ref) else ""
 
 
-def _single(ref: str, i: int) -> bool:
+def single(ref: str, i: int) -> bool:
     """``ref[i]`` is not half of a doubled consonant, across a word space included."""
     return ref[i] not in (_neighbour(ref, i, -1), _neighbour(ref, i, 1))
 
@@ -284,7 +284,7 @@ def stretchable_holds(clip: TimedClip) -> dict[int, tuple[int, int]]:
     """Each anchored single voiceless fricative between two harakat, and its hold."""
     ref, holds = clip.reference, {}
     for i in range(1, len(ref) - 1):
-        if (ref[i] in STRETCHABLE and _single(ref, i) and ref[i - 1] in HARAKAT
+        if (ref[i] in STRETCHABLE and single(ref, i) and ref[i - 1] in HARAKAT
                 and ref[i + 1] in HARAKAT and _anchored(clip, i)):
             token = clip.token(i)
             holds[i] = (token.start, token.end)
@@ -313,7 +313,7 @@ def splice_carriers(clip: TimedClip, letters: Iterable[str]) -> dict[int, tuple[
     cell (module docstring), where both joins' crossfades fall between emissions."""
     ref, letters, cells = clip.reference, frozenset(letters), {}
     for i in range(1, len(ref) - 1):
-        if not (ref[i] in letters and _single(ref, i) and ref[i + 1] in HARAKAT
+        if not (ref[i] in letters and single(ref, i) and ref[i + 1] in HARAKAT
                 and _anchored(clip, i, i + 1)):
             continue
         s = syllable(clip, i)

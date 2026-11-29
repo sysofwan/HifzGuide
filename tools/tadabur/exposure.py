@@ -1074,6 +1074,18 @@ def linked_sources(uses: Iterable[str], registry: ExposureRegistry) -> frozenset
     return frozenset(linked)
 
 
+def unseen_barred_sources(
+    registry: ExposureRegistry,
+) -> tuple[frozenset[Source], frozenset[int]]:
+    """What an ``h448``-unseen population must leave out: the ``(shard, row)`` rows that are,
+    or are tied to (an alias or a probable copy), a recording of
+    :data:`UNSEEN_BARRED_USES`, and the whole shards of its shard uses (``h448.training``,
+    whose rows are known only by their shards)."""
+    shards = frozenset(shard for use in UNSEEN_BARRED_USES if use in registry.shard_uses
+                       for shard in registry.shard_uses[use].shards)
+    return linked_sources(UNSEEN_BARRED_USES, registry), shards
+
+
 def unseen_violations(
     staged: Mapping[str, StagedClip], registry: ExposureRegistry | None = None
 ) -> frozenset[str]:
@@ -1081,9 +1093,7 @@ def unseen_violations(
     recording is, or is tied to, a recording of :data:`UNSEEN_BARRED_USES`: a row a recording
     use lists, any row of a shard use's shards (``h448.training``), or a relative of either."""
     registry = registry or load_registry()
-    linked = linked_sources(UNSEEN_BARRED_USES, registry)
-    shards = {shard for use in UNSEEN_BARRED_USES if use in registry.shard_uses
-              for shard in registry.shard_uses[use].shards}
+    linked, shards = unseen_barred_sources(registry)
     return frozenset(name for name, clip in staged.items()
                      if clip.shard in shards or (clip.shard, clip.row_index) in linked)
 

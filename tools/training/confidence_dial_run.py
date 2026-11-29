@@ -1,28 +1,39 @@
 """Run the confidence dial's τ sweep for one clean baseline (#338).
 
-The runner is decode-agnostic: a slice manifest carries, per item, the Muraja checks and every
-word's dial margin (:func:`training.confidence_dial.word_margins` on that item's posteriors),
-plus the words whose verdict is known. It grades them through the harness at
-:data:`training.muraja_policy.CURRENT_COMMIT` and writes the τ tables
-(:mod:`training.confidence_dial_sweep`) and the readout page. The fresh-look carve (#337) that
-produces the real manifest does not exist yet, so no readout is committed here.
+A slice manifest carries, per item, the Muraja checks, every word's dial margin
+(:func:`training.confidence_dial.word_margins` on that item's posteriors) and the words whose
+verdict is known, plus the producer record of the decode that measured them
+(:func:`training.confidence_dial_produce.produce`). The runner refuses a producer for another
+baseline, reference, decode fingerprint or missing audio digest before the harness opens, grades
+the items through the harness at :data:`training.muraja_policy.CURRENT_COMMIT`, and writes the
+τ tables (:mod:`training.confidence_dial_sweep`), the readout page, and the producer and audio
+digests with them. The fresh-look carve (#337) that produces the real manifest does not exist
+yet, so no readout is committed here.
 
-The manifest is checked by :func:`training.lineage.require_clean` before the harness opens: item
-keys and label sources are text this run reads from disk, so excluded lineage is refused there
-rather than only in the report. A word's margin can be negative, so the first default τ is
-``-inf`` (written as JSON ``null``: the harness's own baseline); any other τ may be a finite
-number or ``-inf``, never NaN or ``+inf``.
+The manifest is checked by :func:`training.lineage.require_clean` before the producer record and
+the harness: item keys and label sources are text this run reads from disk, so excluded lineage
+is refused there rather than only in the report. A word's margin can be negative, so the first
+default τ is ``-inf`` (written as JSON ``null``: the harness's own baseline); any other τ may be
+a finite number or ``-inf``, never NaN or ``+inf``.
 
 Manifest (JSON)::
 
     {
+      "producer": {
+        "model": "base",
+        "model_ref": "obadx/muaalem-model-v3_2",
+        "identity": {"model_ref": "obadx/muaalem-model-v3_2", "hub_revision": "…"},
+        "fingerprints": {"checks": {…}, "posteriors": {…}}
+      },
       "items": [
         {
           "key": "<audio file name>",
           "surah": 2, "ayah": 80, "start_word": 1,
           "checks": [{"hop": "…", "overlap": "", "flush": false}, …],
           "margins": {"1": 0.2, "2": 3.1, …},
-          "labels": [{"word": 3, "label": "mistake", "source": "planted", "weight": 1.0}]
+          "labels": [{"word": 3, "label": "mistake", "source": "planted", "weight": 1.0}],
+          "audio_sha256": "<the item audio's SHA-256>",
+          "audio_samples": 80000
         }
       ]
     }
@@ -43,6 +54,7 @@ from pathlib import Path
 
 from training import lineage
 from training import muraja_policy as mp
+from training.confidence_dial_produce import require_producer
 from training.confidence_dial_sweep import (
     dial_words,
     manifest_items,
@@ -62,9 +74,13 @@ def run(manifest: Path, *, model: str, out: Path, taus: tuple[float, ...] = DEFA
     require_baseline_model(model)
     raw = json.loads(Path(manifest).read_text(encoding="utf-8"))
     lineage.require_clean(raw)
+    producer = require_producer(raw, model)
     harness = mp.require_harness(mp.CURRENT_COMMIT)
-    report = sweep_report(dial_words(manifest_items(raw), harness, model=model), taus,
-                          model=model, commit=mp.CURRENT_COMMIT)
+    report = sweep_report(
+        dial_words(manifest_items(raw), harness, model=model), taus,
+        model=model, commit=mp.CURRENT_COMMIT, producer=producer,
+        audio={str(entry["key"]): str(entry["audio_sha256"]) for entry in raw["items"]},
+    )
     write_report(report, out)
     Path(out).with_suffix(".md").write_text(render_markdown(report), encoding="utf-8")
     return report

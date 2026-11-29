@@ -16,6 +16,9 @@ The report has one row per model, scoring, FT fold set and τ:
   planted mistake, a hard case, or ``none``; #345 chooses the headline source.
 * ``false_flags`` -- per **label source**, the words a verdict calls correct that a gated flag
   shows anyway. Exact for the labelled words; unlabelled words are not counted as anything.
+* ``false_flags_weighted`` -- the same per source, HT-weighted: ``flagged_weight`` over the
+  pages the group read is the estimated false flags per page for the population the source
+  samples (``false_flags_weighted`` is ``false_flags`` plus that estimate).
 
 ``strict`` is the headline scoring and ``shipped_default`` the secondary; the FT fold test runs
 each of :data:`training.muraja_policy.FT_FOLD_GROUPS` alone and all together beside no fold.
@@ -48,6 +51,7 @@ FOLD_LABELS = (NO_FOLD, *mp.FT_FOLD_GROUPS, ALL_FOLDS)
 #: A word label's verdict: a mistake to catch, or a word that is known correct.
 MISTAKE = "mistake"
 CORRECT = "correct"
+VERDICTS = (MISTAKE, CORRECT)
 NO_LABEL = "none"
 NO_SOURCE = "none"
 #: The scoring names the tables lead with.
@@ -62,14 +66,44 @@ def require_baseline_model(model: str) -> str:
     return model
 
 
+def measured_margin(item: str, word: int, margin: float) -> float:
+    """``margin`` if it is a finite number; ``ValueError`` naming the item and word otherwise.
+
+    A measured margin is a difference of two finite log-likelihoods. NaN would make ``m > τ``
+    false at every threshold, including the harness baseline, so a numerical failure would read
+    as a cleanly suppressed flag; an infinity is not a measurement either.
+    """
+    if not math.isfinite(margin):
+        raise ValueError(
+            f"{item!r} word {word}: margin {margin!r} is not a finite number, so it cannot be "
+            "gated; fix the posteriors or the reference rather than reporting a flag"
+        )
+    return margin
+
+
 @dataclass(frozen=True)
 class WordLabel:
-    """One word's label: its verdict, the source that gives it, and the panel's weight."""
+    """One word's label: its verdict, the source that gives it, and the panel's weight.
+
+    ``weight`` is the label's HT weight: how many words of the population it stands for (1 for a
+    planted mistake). Both are validated here, at the label's own boundary, so a typo cannot
+    quietly leave the catch denominator.
+    """
 
     word: int
     label: str
     source: str = NO_SOURCE
     weight: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.label not in VERDICTS:
+            raise ValueError(
+                f"word {self.word}: {self.label!r} is not a verdict; expected one of {VERDICTS}"
+            )
+        if not math.isfinite(self.weight) or self.weight <= 0:
+            raise ValueError(
+                f"word {self.word}: HT weight must be a positive finite number, got {self.weight!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -106,6 +140,22 @@ class DialWord:
     label: str = NO_LABEL
     label_source: str = NO_SOURCE
     weight: float = 1.0
+
+
+def labels_by_word(item: DialItem) -> dict[int, WordLabel]:
+    """The item's one authoritative verdict per word; a repeated word is refused.
+
+    The sweep reports each source separately, so a word labelled twice would otherwise lose
+    one verdict to the dictionary and its catch would vanish from the denominator.
+    """
+    labels: dict[int, WordLabel] = {}
+    for label in item.labels:
+        if label.word in labels:
+            raise ValueError(
+                f"{item.key!r} word {label.word}: more than one label; a word has one verdict"
+            )
+        labels[label.word] = label
+    return labels
 
 
 def _fold_label(folds: Sequence[str]) -> str:
@@ -150,7 +200,7 @@ def dial_words(items: Sequence[DialItem], harness: mp.Harness | None, *, model: 
     by_engine = {(result["item"], result["scoring"]): result for result in results}
     words: list[DialWord] = []
     for item in items:
-        labels = {label.word: label for label in item.labels}
+        labels = labels_by_word(item)
         for base_name, scoring in graded:
             result = by_engine[(item.key, scoring.engine_name)]
             kept = {grade["word"]: grade for grade in result["final"]}
@@ -204,10 +254,35 @@ def _false_flags(group: Sequence[DialWord], tau: float) -> dict[str, dict]:
     }
 
 
+def _weighted_false_flags(group: Sequence[DialWord], tau: float, pages: int) -> dict[str, dict]:
+    """Per label source, the HT-weighted false flags over the ``pages`` the group read.
+
+    A label's ``weight`` is how many words of the population it stands for, so the sum over the
+    flagged correct words estimates the false flags among that population. Dividing by the
+    pages the group read is the estimate per page; the denominator is the row's ``pages``.
+    """
+    by_source: dict[str, list[DialWord]] = defaultdict(list)
+    for word in group:
+        if word.label == CORRECT:
+            by_source[word.label_source].append(word)
+    return {
+        source: {
+            "correct_weight": math.fsum(word.weight for word in words),
+            "flagged_weight": math.fsum(word.weight for word in words if _gated(word, tau)),
+            "false_flags_per_page": (
+                math.fsum(word.weight for word in words if _gated(word, tau)) / pages
+                if pages else 0.0
+            ),
+        }
+        for source, words in sorted(by_source.items())
+    }
+
+
 def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
     """One row per model, scoring, fold set and τ; sorted, independent of the words' order."""
     groups: dict[tuple[str, str, str], list[DialWord]] = defaultdict(list)
     for word in words:
+        measured_margin(word.item, word.word, word.margin)
         groups[(word.model, word.scoring, word.fold)].append(word)
     rows = []
     for (model, scoring, fold), group in sorted(groups.items()):
@@ -224,18 +299,23 @@ def sweep_rows(words: Iterable[DialWord], taus: Iterable[float]) -> list[dict]:
                 "flags_per_page": flags / pages if pages else 0.0,
                 "catches": _catches(group, tau),
                 "false_flags": _false_flags(group, tau),
+                "false_flags_weighted": _weighted_false_flags(group, tau, pages),
             })
     rows.sort(key=lambda row: (row["model"], row["scoring"], row["fold"], row["tau"]))
     return rows
 
 
 def sweep_report(
-    words: Iterable[DialWord], taus: Sequence[float], *, model: str, commit: str
+    words: Iterable[DialWord], taus: Sequence[float], *, model: str, commit: str,
+    producer: Mapping | None = None, audio: Mapping[str, str] | None = None,
 ) -> dict:
     """The report of one model at one Muraja commit, guarded by :func:`training.lineage.require_clean`.
 
     ``-inf`` is the harness baseline and is written as JSON ``null`` (no floor); a NaN or
-    ``+inf`` τ is refused, because no gate means either.
+    ``+inf`` τ is refused, because no gate means either. ``producer`` is the record the
+    manifest's weights and decode protocol were measured under (``confidence_dial_run``); it
+    and ``audio`` (item key → the audio's SHA-256) are persisted with the report so the
+    numbers stay bound to the thing that produced them.
     """
     require_baseline_model(model)
     taus = list(taus)
@@ -258,6 +338,10 @@ def sweep_report(
         "taus": [None if tau == -math.inf else tau for tau in taus],
         "rows": rows,
     }
+    if producer is not None:
+        report["producer"] = dict(producer)
+    if audio is not None:
+        report["audio_sha256"] = dict(sorted(audio.items()))
     lineage.require_clean(report)
     return report
 
@@ -283,13 +367,23 @@ def _catches_cell(catches: Mapping[str, Mapping]) -> str:
     )
 
 
-def _false_cell(false_flags: Mapping[str, Mapping]) -> str:
+def _false_cell(false_flags: Mapping[str, Mapping], weighted: Mapping[str, Mapping]) -> str:
     if not false_flags:
         return "—"
     return "; ".join(
-        f"{source} {entry['flagged']}/{entry['correct']}"
+        f"{source} {entry['flagged']}/{entry['correct']} "
+        f"(est. {weighted[source]['false_flags_per_page']:.3f}/page)"
         for source, entry in false_flags.items()
     )
+
+
+def _identity_cell(identity: Mapping) -> str:
+    """The weights identity: a checkpoint's SHA-256 or a hub model's revision."""
+    if digest := identity.get("checkpoint_sha256"):
+        return f"checkpoint {digest}"
+    if revision := identity.get("hub_revision"):
+        return f"hub revision {revision}"
+    return "no weights identity"
 
 
 def _tau_cell(tau: float | None) -> str:
@@ -306,8 +400,14 @@ def render_markdown(report: Mapping) -> str:
         f"Graded through the Muraja harness at `{commit}`. A flag is a harness flag the dial "
         "keeps (`m > τ`), so the dial only removes flags; τ = −∞ (the first row) is exactly "
         "the harness.",
-        "Catches and false flags are reported per label source, never pooled.",
+        "Catches and false flags are reported per label source, never pooled. A source's "
+        "`est.` false flags/page is its HT-weighted false-flag total over the row's pages.",
         "",
+    ]
+    if producer := report.get("producer"):
+        lines += [f"Produced by `{producer['model_ref']}` "
+                  f"(`{_identity_cell(producer['identity'])}`).", ""]
+    lines += [
         "FYI for the owner: v1.0.28 already grades madd length the same way, so the madd "
         "collapse group's expected change is about zero; it is measured, not assumed.",
         "",
@@ -328,7 +428,7 @@ def render_markdown(report: Mapping) -> str:
         lines += [
             f"| {_tau_cell(row['tau'])} | {row['fold']} | {row['flags']} | {row['pages']} "
             f"| {row['flags_per_page']:.3f} | {_catches_cell(row['catches'])} "
-            f"| {_false_cell(row['false_flags'])} |"
+            f"| {_false_cell(row['false_flags'], row['false_flags_weighted'])} |"
             for row in rows
         ]
         if index < len(scorings) - 1:
@@ -336,19 +436,23 @@ def render_markdown(report: Mapping) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _margins(raw: Mapping) -> dict[int, float]:
-    return {int(word): float(margin) for word, margin in raw.items()}
+def _margins(entry: Mapping) -> dict[int, float]:
+    return {
+        int(word): measured_margin(str(entry.get("key")), int(word), float(margin))
+        for word, margin in entry["margins"].items()
+    }
 
 
 def manifest_items(manifest: Mapping) -> list[DialItem]:
     """The dial items a slice manifest describes (the format ``confidence_dial_run`` documents).
 
-    Raises ``ValueError`` for a label on a word with no margin: such a label would never be
-    counted, and a manifest typo would then read as a clean result.
+    Raises ``ValueError`` for a label on a word with no margin (such a label would never be
+    counted, and a manifest typo would then read as a clean result), a word labelled twice (its
+    verdicts would fight for one slot), and a NaN or infinite margin (it cannot be gated).
     """
     items = []
     for entry in manifest["items"]:
-        margins = _margins(entry["margins"])
+        margins = _margins(entry)
         labels = tuple(WordLabel(**label) for label in entry.get("labels", ()))
         unmeasured = sorted({label.word for label in labels} - set(margins))
         if unmeasured:
@@ -356,7 +460,7 @@ def manifest_items(manifest: Mapping) -> list[DialItem]:
                 f"{entry.get('key')!r} labels words {unmeasured} that have no margin; "
                 "every labelled word needs an entry in margins"
             )
-        items.append(DialItem(
+        item = DialItem(
             key=str(entry["key"]),
             surah=int(entry["surah"]),
             ayah=int(entry["ayah"]),
@@ -364,5 +468,7 @@ def manifest_items(manifest: Mapping) -> list[DialItem]:
             checks=tuple(entry["checks"]),
             margins=margins,
             labels=labels,
-        ))
+        )
+        labels_by_word(item)
+        items.append(item)
     return items

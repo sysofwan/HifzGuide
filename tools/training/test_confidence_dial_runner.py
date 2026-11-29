@@ -17,23 +17,41 @@ import pytest
 from muraja_harness.make_parity_fixtures import recited, words
 from training import lineage
 from training import muraja_policy as mp
+from training import truth_baseline
 from training.confidence_dial_run import DEFAULT_TAUS, main, run
 from training.confidence_dial_sweep import manifest_items, sweep_report
+from training.decoding import APP_CHECKS, SPANS, DecodeFingerprint
 
 HARNESS = mp.Harness.locate(commit=mp.CURRENT_COMMIT)
 needs_harness = pytest.mark.skipif(HARNESS is None, reason="the Muraja harness is not built here")
+BASE_REF = truth_baseline.DEFAULT_MODELS["base"]
+
+
+def _producer(model: str = "base") -> dict:
+    """A base producer record, as ``training.confidence_dial_produce.produce`` writes one."""
+    return {
+        "model": model,
+        "model_ref": BASE_REF,
+        "identity": {"model_ref": BASE_REF, "hub_revision": "0123456789abcdef"},
+        "fingerprints": {
+            "checks": DecodeFingerprint(BASE_REF, APP_CHECKS, "bf16", 1, "cuda", True).as_dict(),
+            "posteriors": DecodeFingerprint(BASE_REF, SPANS, "bf16", 1, "cuda", True).as_dict(),
+        },
+    }
 
 
 def _manifest() -> dict:
     """The sweep's fixture items as the documented manifest: one clean, one planted mistake."""
-    return {"items": [
+    return {"producer": _producer(), "items": [
         {"key": "clean", "surah": 2, "ayah": 80, "start_word": 1,
          "checks": recited(words(1, 7)),
          "margins": {str(n): 0.1 for n in range(1, 8)},
+         "audio_sha256": "0" * 64,
          "labels": [{"word": 3, "label": "correct", "source": "owner_panel", "weight": 2.0}]},
         {"key": "planted", "surah": 2, "ayah": 80, "start_word": 1,
          "checks": recited(words(1, 7, w3="تَمَسسنَ")),
          "margins": {**{str(n): 0.1 for n in range(1, 8)}, "3": 6.0},
+         "audio_sha256": "1" * 64,
          "labels": [{"word": 3, "label": "mistake", "source": "planted", "weight": 1.0}]},
     ]}
 

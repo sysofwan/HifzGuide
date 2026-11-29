@@ -463,3 +463,44 @@ def test_every_skip_reason_the_engine_gives_is_a_declared_one():
     ]
 
     assert {body["skip_reason"] for body in bodies} <= set(tlog_labels.SKIP_REASONS)
+
+
+# --- regressions: a sukun site belongs to its word's character span (selfcheck r1 S1.1) ------
+
+
+def test_a_site_survives_leading_blank_frames():
+    # three lead-in blanks push word 0's frame span to 3-7, past the site's character index
+    body = _label(["_", "_", "_"] + SUKUN_FRAMES, SUKUN_REFERENCE, SUKUN_OFFSETS)
+
+    assert body["words"][0]["sites"] == [[NOON_SITE, "wasl_final", "labelled"]]
+    assert body["terms"] == {"sub": [], "sukun": [[8, 2, SUKUN_ID]],
+                             "blank": [[5, 1, 0], [10, 1, 0]]}
+
+
+def test_a_site_is_reported_under_the_word_that_owns_its_character():
+    # word 0 sits at frames 3-4, so its frame span also holds the ن character index (3) that
+    # belongs to word 1; the site must follow the character, not the frame
+    body = _label(["_", "_", "_", Q, FATHA, N, "_", "_", "_"], "قَ ن", (0, 2, 4))
+
+    assert body["words"][0]["sites"] == []
+    assert body["words"][1]["sites"] == [[3, "waqf_final", "labelled"]]
+    assert body["terms"] == {"sub": [], "sukun": [[6, 2, SUKUN_ID]], "blank": [[8, 1, 0]]}
+
+
+def test_a_labelled_body_validates_as_a_record():
+    from training import tlog_labels
+
+    body = _label(["_", "_", "_", Q, FATHA, N, "_", "_", "_"], "قَ ن", (0, 2, 4))
+
+    record = tlog_labels.make_record(
+        {"split": "clean", "shard_file": "s", "row": 1}, "ab" * 32, body,
+        reference="قَ ن", offsets=[0, 2, 4], pauses=[],
+        span={"surah": 1, "from": "1:1", "to": "1:2"})
+    tlog_labels.validate_record(record)
+
+
+def test_a_zero_cap_labels_no_sukun_and_reports_the_site_unlabelled():
+    body = _label(SUKUN_FRAMES, SUKUN_REFERENCE, SUKUN_OFFSETS, cap=0)
+
+    assert body["words"][0]["sites"] == [[NOON_SITE, "wasl_final", "no_blank_frame"]]
+    assert body["terms"] == NO_TERMS

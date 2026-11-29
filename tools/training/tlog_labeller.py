@@ -155,12 +155,14 @@ def label_item(
     sites = sukun_sites(reference, offsets, pauses)
     term_frames: dict[str, list[tuple[int, int]]] = {term: [] for term in TERMS}
     word_records = []
-    for number, (word_position, span) in enumerate(zip(word_positions, spans)):
+    for number, (char_span, word_position, span) in enumerate(
+        zip(words, word_positions, spans)
+    ):
         start, end = span
         ops = _edit_ops(word_position, _decode(graded[start:end]))
         rule = _rule(ops, margins[number], flipped[number], unsure_margin)
         word_sites, sukun_frames, blank_frames = _sukun_frames(
-            span, rule, flipped[number], sites, alignment, max_sukun_frames
+            char_span, span, rule, flipped[number], sites, alignment, max_sukun_frames
         )
         if rule == UNSURE:
             _sub_frames(ops, alignment, term_frames["sub"])
@@ -290,20 +292,26 @@ def _sub_frames(
 
 
 def _sukun_frames(
-    span: tuple[int, int],
+    char_span: tuple[int, int],
+    frame_span: tuple[int, int],
     rule: str,
     is_flipped: bool,
     sites: Sequence[SukunSite],
     alignment: _Alignment,
     max_sukun_frames: int,
 ) -> tuple[list[list], set[int], set[int]]:
-    """One word's sukun sites with their outcomes, and the frames its ``sukun``/``blank`` terms take."""
-    start, end = span
+    """One word's sukun sites with their outcomes, and the frames its ``sukun``/``blank`` terms take.
+
+    A site is the word's when its **character** index lies in ``char_span``; its frames come
+    from the **frame** span, which the blank pass also covers.
+    """
+    char_start, char_end = char_span
+    start, end = frame_span
     outcomes = []
     sukun: set[int] = set()
     blank: set[int] = set()
     for site in sites:
-        if not start <= site.index < end:
+        if not char_start <= site.index < char_end:
             continue
         if site.case == GEMINATE:
             outcomes.append([site.index, site.case, "geminate"])
@@ -318,10 +326,11 @@ def _sukun_frames(
             outcomes.append([site.index, site.case, "flipped"])
             continue
         gap = [frame for frame in alignment.gap(site.index) if alignment.blank_argmax[frame]]
-        if not gap:
+        head = gap[:max_sukun_frames]
+        if not head:
             outcomes.append([site.index, site.case, "no_blank_frame"])
             continue
-        sukun.update(gap[:max_sukun_frames])
+        sukun.update(head)
         blank.update(gap[max_sukun_frames:])
         outcomes.append([site.index, site.case, "labelled"])
     if sukun:

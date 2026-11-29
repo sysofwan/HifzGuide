@@ -68,6 +68,16 @@ sidecar is given and the whole look clip on the "Whole" control (``whole=1``) ei
 ``--snips`` is the sidecar ``python -m tadabur.word_snips build`` writes beside the worklist
 from the committed word times; without it an item plays its whole clip, exactly as before.
 With it a verdict records whether the whole clip played (:func:`SessionState.audio`).
+
+The owner truth panel (#339) is the third single-worklist mode: its draw's blind worklist is
+served from the same look clip cache, each item playing its whole clip, and a site asks which
+mark was heard while a word item asks the word question. The page is told nothing the draw
+knows, and each answer is saved under the item's id::
+
+  python -m tadabur.tashkeel_audit_ui --panel tadabur/truth_panel/worklist.jsonl \\
+      --clip-cache /root/scratch/tlog/fresh-clips --host 0.0.0.0
+
+``tadabur/truth_panel/README.md`` carries the cuda-dev sitting and the draw's launch.
 """
 
 from __future__ import annotations
@@ -93,7 +103,12 @@ from .audio import (
     read_audio_bytes,
 )
 from .audit_http import AuditHandler, serve
-from .catch_loss_worklist import CatchLossRow, read_catch_loss_worklist, verify_clips
+from .catch_loss_worklist import (
+    CatchLossRow,
+    read_catch_loss_worklist,
+    verify_clip_digests,
+    verify_clips,
+)
 from .edit_check import BLIND_CHECK_PATH, WORDS_PATH, EditCheckSite, check_page_order
 from .edit_check import load_edit_check
 from .edit_check import verify_audio as verify_edit_check_audio
@@ -119,6 +134,7 @@ from .listening_session import (
 from .staged_audio import StagedClip, load_staged_clips, verify_staged
 from .sukun_reference import QALQALA
 from .truth_sites import CONSONANTS, HARAKA_CHARS, HELD, NOT_HELD, SUKUN, UNCLEAR
+from .truth_panel_worklist import PanelRow, read_panel_worklist
 from .word_sample import WORD_MODE, WORD_VERDICTS, WordSite, load_words
 from .word_snips import ALIGNMENT, WHOLE_CLIP, Snip, read_snips
 
@@ -139,13 +155,14 @@ _TASHKEEL_CHOICES = (*HARAKA_CHARS, SUKUN, UNCLEAR)  # fatha, damma, kasra
 _SHADDAH_CHOICES = (HELD, NOT_HELD, UNCLEAR)
 
 #: A row of the queue: a session site, a synthetic-edit check item (which also asks
-#: whether it sounds natural), a sampled word or a catch-loss audit word (both asked
-#: whether the word was recited correctly).
-Row = SessionSite | EditCheckSite | WordSite | CatchLossRow
+#: whether it sounds natural), a sampled word, a catch-loss audit word, or an owner
+#: truth-panel item (both asked whether the word was recited correctly).
+Row = SessionSite | EditCheckSite | WordSite | CatchLossRow | PanelRow
 
 
 def judges_word(row: Row) -> bool:
-    """Whether the row asks about a whole word: Ship A's word sample or the catch-loss audit."""
+    """Whether the row asks about a whole word: the word samples, the catch-loss audit and the
+    owner truth panel's word items."""
     return row.mode == WORD_MODE
 
 
@@ -246,11 +263,20 @@ def _hide_word(text: str, shown: list[str], start: int) -> None:
             shown[start + k] = ""
 
 
+def _blank_marks(shown: list[str], text: str, start: int) -> None:
+    """Blank every mark in one word, leaving its letters and spaces: a panel site's word is
+    shown unvocalized, so no mark of the reference word is on the page."""
+    for k, char in enumerate(text):
+        if char not in CONSONANTS and not char.isspace():
+            shown[start + k] = ""
+
+
 def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
     """The row's reference as the page shows it, character by character, with the answer of
     every target in any of its words hidden, whichever realization of the word the target
     was found in (:func:`mapped_offset`). A target that cannot be placed in this row's
-    realization hides the whole word."""
+    realization hides the whole word. A panel site's word is blanked of every mark, not only
+    its carrier's: the page never shows the reference word's vocalization."""
     reference = row.site.reference
     shown = list(reference)
     for word, text, start in _words(row):
@@ -260,6 +286,9 @@ def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
                 _hide_word(text, shown, start)
             else:
                 _hide(reference, shown, start + offset, target.mode)
+        if (isinstance(row, PanelRow) and not judges_word(row)
+                and start <= row.site.reference_index < start + len(text)):
+            _blank_marks(shown, text, start)
     return shown
 
 
@@ -298,6 +327,13 @@ def queue(
     if keep_item_order:
         return [*shuffled(rows), *items, *shuffled(words)]
     return [*shuffled([*rows, *items]), *shuffled(words)]
+
+
+def queue_panel(rows: list[PanelRow]) -> list[PanelRow]:
+    """The truth panel's one queue: the site questions in a seeded order of their ids, then the
+    word questions. The worklist's own order says nothing (and a re-draw may change it)."""
+    words = [row for row in rows if judges_word(row)]
+    return [*shuffled([row for row in rows if not judges_word(row)]), *shuffled(words)]
 
 
 def page_key(site_id: str) -> str:
@@ -454,6 +490,22 @@ class SessionState:
                    verdicts=read_verdicts(verdicts), review_path=review,
                    review={} if review is None else read_review(review), snips=sidecar)
 
+    @classmethod
+    def load_panel(
+        cls, worklist: Path, verdicts: Path, clip_cache: Path, review: Path | None = None,
+    ) -> "SessionState":
+        """The owner truth panel's worklist (#339) in its one seeded queue, once every look
+        clip is verified against the SHA-256 its row records.
+
+        A site asks which mark was heard; a word item asks whether it was recited correctly.
+        The page never sees a stratum, a weight, the teacher's output or the prescribed mark:
+        the worklist carries none of them (:mod:`tadabur.truth_panel_worklist`)."""
+        rows = read_panel_worklist(worklist)
+        verify_clip_digests((row.site.audio_sha256 for row in rows), clip_cache)
+        return cls(rows=queue_panel(rows), verdicts_path=verdicts, audio_dir=clip_cache,
+                   verdicts=read_verdicts(verdicts), review_path=review,
+                   review={} if review is None else read_review(review))
+
     def row(self, key: str) -> Row:
         return self._by_key[key]
 
@@ -573,6 +625,10 @@ class SessionState:
         sidecar an item plays its snip instead, unless ``whole`` asks for the clip; serving
         the whole clip is remembered for the item's verdict (:meth:`_whole_played`)."""
         row = self.row(key)
+        if isinstance(row, PanelRow):
+            source = self.audio_dir / f"{row.site.audio_sha256}.audio"
+            samples, _, _ = decode_to_mono_16k_with_rate_and_decoder(read_audio_bytes(source))
+            return encode_wav(samples)
         if isinstance(row, CatchLossRow):
             source = self.audio_dir / f"{row.site.audio_sha256}.audio"
             samples, _, _ = decode_to_mono_16k_with_rate_and_decoder(read_audio_bytes(source))
@@ -683,9 +739,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--catch-loss", type=Path, default=None,
                         help="the catch-loss audit's worklist (#225, #257): its items are "
                              "the queue, not this worklist")
+    parser.add_argument("--panel", type=Path, default=None,
+                        help="the owner truth panel's blind worklist (#339): its items are "
+                             "the queue, served from --clip-cache")
     parser.add_argument("--clip-cache", type=Path, default=None,
-                        help="the box's look clip cache (tlog/r2/clips), needed with "
-                             "--catch-loss")
+                        help="the box's look clip cache (<audio_sha256>.audio), needed with "
+                             "--catch-loss or --panel")
     parser.add_argument("--snips", type=Path, default=None,
                         help="a snip sidecar (tadabur.word_snips build) keyed by the "
                              "catch-loss worklist's ids: each item plays its word's excerpt "
@@ -705,12 +764,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verdicts", type=Path, default=None,
                         help="the tracked verdicts JSONL; resumed if present (default: "
                              "listening_session/verdicts.jsonl, or verdicts.jsonl beside "
-                             "--catch-loss's worklist)")
+                             "--catch-loss's or --panel's worklist)")
     parser.add_argument("--review", type=Path, default=None,
                         help="the sites queued for another listen, with a note each; "
                              "created when the listener first queues one (default: "
                              "listening_session/review.jsonl, or review.jsonl beside "
-                             "--catch-loss's worklist)")
+                             "--catch-loss's or --panel's worklist)")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--host", default="127.0.0.1",
                         help="bind address; 0.0.0.0 to answer from a phone on the LAN")
@@ -723,6 +782,8 @@ def main() -> None:
     if args.catch_loss is not None:
         if args.clip_cache is None:
             parser.error("--catch-loss needs --clip-cache")
+        if args.panel is not None:
+            parser.error("--catch-loss and --panel serve different worklists; give one")
         if args.audio_dir or args.worklist or args.words or args.edit_check or args.edit_words:
             parser.error("--catch-loss serves the audit's worklist from --clip-cache alone; "
                          "--audio-dir, --worklist, --words, --edit-check, --edit-words and "
@@ -733,11 +794,23 @@ def main() -> None:
         state = SessionState.load_catch_loss(
             args.catch_loss, args.verdicts or directory / "verdicts.jsonl", args.clip_cache,
             uthmani_words, args.review or directory / "review.jsonl", snips=args.snips)
+    elif args.panel is not None:
+        if args.clip_cache is None:
+            parser.error("--panel needs --clip-cache")
+        if (args.audio_dir or args.worklist or args.words or args.edit_check
+                or args.edit_words or args.snips or args.keep_edit_order):
+            parser.error("--panel serves the panel's worklist from --clip-cache alone; "
+                         "--audio-dir, --worklist, --words, --edit-check, --edit-words, "
+                         "--snips and --keep-edit-order do not apply")
+        directory = args.panel.parent
+        state = SessionState.load_panel(
+            args.panel, args.verdicts or directory / "verdicts.jsonl", args.clip_cache,
+            args.review or directory / "review.jsonl")
     else:
         if args.snips is not None:
             parser.error("--snips needs --catch-loss")
         if args.audio_dir is None:
-            parser.error("--audio-dir is required unless --catch-loss is given")
+            parser.error("--audio-dir is required unless --catch-loss or --panel is given")
         state = SessionState.load(args.worklist or WORKLIST_PATH,
                                   args.verdicts or VERDICTS_PATH, args.audio_dir,
                                   load_staged_clips(),

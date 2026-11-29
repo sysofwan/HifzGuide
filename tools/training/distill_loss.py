@@ -9,6 +9,13 @@ student-vs-reference.
 **The objective is a single term: frame-weighted KL on the logits.** It arrived there by
 subtraction, and the removals are the useful part of the story.
 
+**The clean-tlog student widens its head to 44 classes** (class 43 = sukun, #336) while the
+base teacher stays at 43. The KL is therefore taken on *folded* posteriors --
+:func:`folded_weighted_kl`, which merges sukun's mass into blank, so the teacher is
+indifferent to how the student splits "blank or sukun" -- and the pair is separated instead
+by :func:`sukun_frame_ce`, a cross-entropy over all 44 classes on the frames the labeller
+(#342) could call. A 43-class student takes the plain KL, unchanged.
+
 A tapped hidden-state matching term and a CTC anchor against the teacher's decoded sequence
 were both tried and both removed. :func:`feature_matching_loss` and :func:`ctc_anchor_loss`
 survive as flags so the ablations stay reproducible; neither should be switched on again
@@ -52,9 +59,20 @@ import torch.nn.functional as F
 # The timesteps of each window that become the user-visible transcript: owned by the
 # streaming protocol, and up-weighted by this loss.
 from training.decoding import CONFIRM_TIMESTEPS
+from tadabur.phoneme_vocab import (
+    NUM_PHONEME_CLASSES,
+    NUM_STUDENT_CLASSES,
+    PHONEME_PAD_ID,
+    SUKUN_ID,
+)
 
-# Blank/pad class of the phoneme head (``tadabur.phoneme_vocab.PHONEME_PAD_ID``).
-BLANK_ID = 0
+# Blank/pad class of the phoneme head. Same id in both vocabularies.
+BLANK_ID = PHONEME_PAD_ID
+
+# The labeller's "no label here" sentinel (torch's ``ignore_index`` convention). A frame
+# under a False ``label_mask`` bit may hold anything; ``sukun_frame_ce`` rejects this value
+# under a True bit, so a stale label can never be read as class 0 (blank).
+IGNORE_INDEX = -100
 
 # Defaults chosen so neither weighting dominates: with ~50% non-blank during speech, a 3x
 # non-blank boost moves the effective mass to roughly 3:1 toward the frames that carry
@@ -128,6 +146,16 @@ def weighted_kl(
 
     teacher_log_probs = F.log_softmax(teacher / temperature, dim=-1)
     student_log_probs = F.log_softmax(student / temperature, dim=-1)
+    return _weighted_frame_kl(student_log_probs, teacher_log_probs, weights, temperature)
+
+
+def _weighted_frame_kl(
+    student_log_probs: torch.Tensor,
+    teacher_log_probs: torch.Tensor,
+    weights: torch.Tensor | None,
+    temperature: float,
+) -> torch.Tensor:
+    """The tail of both KLs: per-frame KL, frame weighting, ``T^2``. Distributions in."""
     per_frame = (
         teacher_log_probs.exp() * (teacher_log_probs - student_log_probs)
     ).sum(dim=-1)
@@ -143,6 +171,87 @@ def weighted_kl(
         loss = (per_frame * weights).sum() / weights.sum().clamp_min(1e-8)
 
     return loss * (temperature**2)
+
+
+def fold_to_teacher_log_probs(
+    logits: torch.Tensor, temperature: float = 1.0
+) -> torch.Tensor:
+    """Fold ``[..., 44]`` student logits into the 43-class teacher space.
+
+    The differentiable twin of ``tadabur.phoneme_vocab.fold_to_teacher`` (numpy, used by
+    the decode): ``log_softmax`` over the student classes, then sukun's log-probability
+    joins blank's by log-sum-exp. Column 0 therefore means "blank or sukun" and columns
+    1-42 are the teacher's letters, unchanged. Scaling happens before the softmax, so
+    ``fold(z, T) == fold(z / T, 1)``.
+
+    Returns **log-probabilities**: the teacher side of the KL is already a log-softmax, and
+    a log-probability distribution is its own log-softmax, so folding here cannot double
+    normalise.
+    """
+    if logits.shape[-1] != NUM_STUDENT_CLASSES:
+        raise ValueError(
+            f"student logits must be {NUM_STUDENT_CLASSES}-way, got {tuple(logits.shape)}"
+        )
+    if temperature <= 0:
+        raise ValueError(f"temperature must be positive, got {temperature}")
+
+    log_probs = F.log_softmax(logits.float() / temperature, dim=-1)
+    folded = log_probs[..., :NUM_PHONEME_CLASSES].clone()
+    folded[..., BLANK_ID] = torch.logaddexp(
+        log_probs[..., BLANK_ID], log_probs[..., SUKUN_ID]
+    )
+    return folded
+
+
+def folded_weighted_kl(
+    student_logits: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    weights: torch.Tensor | None = None,
+    temperature: float = DEFAULT_TEMPERATURE,
+) -> torch.Tensor:
+    """Frame-weighted KL between the folded 44-way student and the 43-class teacher.
+
+    The teacher has no sukun, so blank and sukun are one class to it: the loss depends on
+    the pair only through ``exp(z_blank / T) + exp(z_sukun / T)``. The gradient therefore
+    moves their combined mass and has no component that re-splits it -- supervising the
+    split is :func:`sukun_frame_ce`'s job alone.
+
+    Same weighting, ``T^2`` scaling and float32 computation as :func:`weighted_kl`.
+    """
+    if teacher_logits.shape[-1] != NUM_PHONEME_CLASSES:
+        raise ValueError(
+            f"teacher logits must be {NUM_PHONEME_CLASSES}-way, "
+            f"got {tuple(teacher_logits.shape)}"
+        )
+    if student_logits.shape[:-1] != teacher_logits.shape[:-1]:
+        raise ValueError(
+            f"shape mismatch: student {tuple(student_logits.shape)} vs "
+            f"teacher {tuple(teacher_logits.shape)}"
+        )
+    if temperature <= 0:
+        raise ValueError(f"temperature must be positive, got {temperature}")
+
+    teacher_log_probs = F.log_softmax(teacher_logits.float() / temperature, dim=-1)
+    student_log_probs = fold_to_teacher_log_probs(student_logits, temperature)
+    return _weighted_frame_kl(student_log_probs, teacher_log_probs, weights, temperature)
+
+
+def _kl_to_teacher(
+    student_logits: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    weights: torch.Tensor,
+    temperature: float,
+) -> torch.Tensor:
+    """The KL for whichever head the student has: 44 classes fold, 43 do not."""
+    student_classes = student_logits.shape[-1]
+    if student_classes == NUM_STUDENT_CLASSES:
+        return folded_weighted_kl(student_logits, teacher_logits, weights, temperature)
+    if student_classes == NUM_PHONEME_CLASSES:
+        return weighted_kl(student_logits, teacher_logits, weights, temperature)
+    raise ValueError(
+        f"student logits must be {NUM_PHONEME_CLASSES} classes (teacher vocabulary) or "
+        f"{NUM_STUDENT_CLASSES} (that plus sukun), got {tuple(student_logits.shape)}"
+    )
 
 
 class FeatureProjector(nn.Module):
@@ -238,6 +347,18 @@ class AgreementStats:
         }
 
 
+def _teacher_space_ids(logits: torch.Tensor) -> torch.Tensor:
+    """Per-frame class ids in the teacher's 43-class space.
+
+    A 44-way student's raw argmax can be sukun, which every teacher-space consumer must
+    read as blank: fold before taking it, or a frame the student calls "blank or sukun"
+    correctly still counts as a disagreement.
+    """
+    if logits.shape[-1] == NUM_PHONEME_CLASSES:
+        return logits.argmax(dim=-1)
+    return fold_to_teacher_log_probs(logits).argmax(dim=-1)
+
+
 @torch.no_grad()
 def agreement_stats(
     student_logits: torch.Tensor,
@@ -250,8 +371,11 @@ def agreement_stats(
     smoothly, which makes it usable as a training signal. The decoded-string agreement that
     actually gates a release is a separate, more expensive measurement over the deployed
     sliding-window protocol.
+
+    The student's ids are taken in the teacher's space (sukun folded into blank), so
+    ``student_blank_ratio`` counts both halves of the pair.
     """
-    student_ids = student_logits.argmax(dim=-1)
+    student_ids = _teacher_space_ids(student_logits)
     teacher_ids = teacher_logits.argmax(dim=-1)
     match = student_ids == teacher_ids
 
@@ -409,6 +533,56 @@ def hard_label_ce(
     return (per_frame * weights).sum() / weights.sum().clamp_min(1e-8)
 
 
+def sukun_frame_ce(
+    student_logits: torch.Tensor,
+    labels: torch.Tensor,
+    label_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Cross-entropy over all 44 classes, on the labeller's labelled frames only.
+
+    :func:`folded_weighted_kl` deliberately cannot see the blank/sukun split, so this is
+    the only term that can teach it. Both sides come from the labeller (#342): ``labels``
+    is an integer ``[B, T]`` of student class ids with ``IGNORE_INDEX`` at unlabelled
+    frames, and ``label_mask`` is a bool ``[B, T]``, True where the frame is labelled.
+
+    A word the labeller could not call is masked over its whole span of frames, which
+    therefore contribute neither loss nor gradient -- the labels under a False bit are never
+    read, whatever they hold. A label under a True bit must be a real class id: an
+    ``IGNORE_INDEX`` that slipped past the mask is a labeller bug and raises here rather
+    than as a device-side index error in ``cross_entropy``. The mean is over labelled
+    frames, so a window with nothing labelled is a finite 0.0 rather than NaN.
+    *Provisional* label format until #342 fixes the labeller output.
+    """
+    if student_logits.shape[-1] != NUM_STUDENT_CLASSES:
+        raise ValueError(
+            f"student logits must be {NUM_STUDENT_CLASSES}-way, "
+            f"got {tuple(student_logits.shape)}"
+        )
+    expected = student_logits.shape[:2]
+    if labels.shape != expected or label_mask.shape != expected:
+        raise ValueError(
+            f"labels {tuple(labels.shape)} and label_mask {tuple(label_mask.shape)} "
+            f"must match the frame grid {expected}"
+        )
+    if label_mask.dtype != torch.bool:
+        raise ValueError(f"label_mask must be bool, got {label_mask.dtype}")
+    if labels.dtype.is_floating_point:
+        raise ValueError(f"labels must hold class ids, got {labels.dtype}")
+
+    labelled = labels[label_mask]
+    if labelled.numel() == 0:
+        # Sum, not mean: an empty selection has no mean, and a zero that still reaches
+        # backward() keeps an all-masked batch from breaking the step.
+        return student_logits.float().sum() * 0.0
+    if bool((labelled < 0).any() | (labelled >= NUM_STUDENT_CLASSES).any()):
+        raise ValueError(
+            f"labels under the mask must be class ids in [0, {NUM_STUDENT_CLASSES}), "
+            f"got {int(labelled.min())}..{int(labelled.max())} -- {IGNORE_INDEX} belongs "
+            "only under a False mask bit"
+        )
+    return F.cross_entropy(student_logits.float()[label_mask], labelled)
+
+
 @dataclass(frozen=True)
 class BreakoutStats:
     """How far a blank-collapsed student is from emitting phonemes at all.
@@ -486,6 +660,10 @@ class DistillLossConfig:
     # directly but carries no distributional information, so it is a *finishing* objective
     # for a student that has already escaped the blank basin, not a from-scratch one.
     hard_weight: float = 0.0
+    # Frame CE against the labeller's 44-way labels (``sukun_frame_ce``). Off by default so
+    # existing configs and the control arm stay pure folded KL; the clean-tlog arms set it
+    # (#346). Setting it without labels is a config error and raises.
+    sukun_ce_weight: float = 0.0
     # OFF by default, and the reason is the most expensive finding in this work. This term
     # was added to escape a blank collapse at step 2000, when the real cause was the
     # SpecAugment/dropout determinism bug fixed later. It was never re-examined, and
@@ -508,11 +686,12 @@ class DistillLossConfig:
         # bit an ablation script that passed --logit-weight 0 --ctc-weight 0 and
         # relied on feature_weight still defaulting to 1.0, which it no longer does.
         if not any((self.logit_weight, self.feature_weight,
-                    self.hard_weight, self.ctc_weight)):
+                    self.hard_weight, self.ctc_weight, self.sukun_ce_weight)):
             raise ValueError(
                 "every loss weight is zero, so there is nothing to optimise. "
                 "Enable at least one of logit_weight, feature_weight, hard_weight, "
-                "ctc_weight -- note that only logit_weight defaults to 1.0."
+                "ctc_weight, sukun_ce_weight -- note that only logit_weight defaults "
+                "to 1.0."
             )
 
 
@@ -525,7 +704,7 @@ def fmt_term(value: float | None, digits: int = 3) -> str:
 
     Disabled terms are ``None``, and a ``:.3f`` spec raises ``TypeError`` on ``None``.
     Every consumer of these fields therefore needs this, not a format spec -- under the
-    default KL-only objective four of the five components are ``None`` on every step,
+    default KL-only objective five of the six components are ``None`` on every step,
     so the alternative is a training loop that dies at its first log line.
 
     Padded to the width the number would occupy, so the columns still line up.
@@ -541,6 +720,7 @@ class DistillLossOutput:
     logit_loss: float | None
     feature_loss: float | None
     hard_loss: float | None
+    sukun_ce_loss: float | None
     ctc_loss: float | None
     feature_cosine: float | None
     stats: AgreementStats
@@ -554,6 +734,7 @@ class DistillLossOutput:
             "logit_loss": _round_or_none(self.logit_loss, 5),
             "feature_loss": _round_or_none(self.feature_loss, 5),
             "hard_loss": _round_or_none(self.hard_loss, 5),
+            "sukun_ce_loss": _round_or_none(self.sukun_ce_loss, 5),
             "ctc_loss": _round_or_none(self.ctc_loss, 5),
             "feature_cosine": _round_or_none(self.feature_cosine, 4),
             **self.stats.as_dict(),
@@ -567,12 +748,24 @@ def distillation_loss(
     teacher_hidden: tuple[torch.Tensor, ...],
     projector: FeatureProjector,
     config: DistillLossConfig = DistillLossConfig(),
+    labels: torch.Tensor | None = None,
+    label_mask: torch.Tensor | None = None,
 ) -> DistillLossOutput:
     """The objective: frame-weighted logit KL, plus any ablation term switched on.
 
     Only the KL is enabled by default. Terms at weight 0 are skipped rather than multiplied
     by zero -- each costs a real forward -- and report ``None`` rather than 0.0.
+
+    A 44-class student's KL is taken on folded posteriors (sukun into blank); a 43-class
+    one takes the plain KL, byte for byte as before. ``labels`` and ``label_mask`` are the
+    labeller's frame labels, required exactly when ``config.sukun_ce_weight`` is non-zero.
     """
+    if config.sukun_ce_weight and (labels is None or label_mask is None):
+        raise ValueError(
+            "sukun_ce_weight is set but no frame labels were supplied: pass the labeller's "
+            "(labels, label_mask) -- see sukun_frame_ce for the format"
+        )
+
     weights = frame_weights(
         teacher_logits,
         nonblank_weight=config.nonblank_weight,
@@ -586,8 +779,8 @@ def distillation_loss(
     # hard-label objective is informative: it shows the student trading distributional
     # fidelity for the argmax the release gate actually reads.
     if config.logit_weight:
-        logit_loss = weighted_kl(
-            student_logits, teacher_logits, weights, temperature=config.temperature
+        logit_loss = _kl_to_teacher(
+            student_logits, teacher_logits, weights, config.temperature
         )
         logit_value = float(logit_loss.detach())
     else:
@@ -612,6 +805,13 @@ def distillation_loss(
     else:
         hard_value = None
 
+    if config.sukun_ce_weight:
+        sukun_ce = sukun_frame_ce(student_logits, labels, label_mask)
+        total = total + config.sukun_ce_weight * sukun_ce
+        sukun_ce_value = float(sukun_ce.detach())
+    else:
+        sukun_ce_value = None
+
     if config.ctc_weight:
         ctc = ctc_anchor_loss(student_logits, teacher_logits)
         total = total + config.ctc_weight * ctc
@@ -624,6 +824,7 @@ def distillation_loss(
         logit_loss=logit_value,
         feature_loss=feature_value,
         hard_loss=hard_value,
+        sukun_ce_loss=sukun_ce_value,
         ctc_loss=ctc_value,
         feature_cosine=cosine,
         stats=agreement_stats(student_logits, teacher_logits, config.confirm_timesteps),

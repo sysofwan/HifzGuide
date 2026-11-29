@@ -19,16 +19,18 @@ reduction is deliberately not offered as a preset -- it is the riskier axis and 
 presets already reach the latency budget.
 
 **The student carries one head.** The teacher computes 11 CTC heads (phonemes + 10 sifat);
-Muraja consumes only ``phonemes`` (43 classes). The students are built with
+Muraja consumes only ``phonemes``. The students are built with
 ``level_to_vocab_size={"phonemes": 43}`` alone, so the sifat heads cost no parameters, no
 compute, and take no gradient -- the same simplification
 :func:`training.whole_clip_phoneme.phoneme_forward` makes when it never invokes them.
+The clean-tlog student widens that one head to **44** classes (sukun, id 43) via
+``num_classes``; nothing else about the architecture changes.
 
 **The adapter is preserved.** The teacher's single stride-2 adapter conv is what maps the
 250-frame 20 ms feature lattice to the 125-frame 40 ms CTC lattice. Muraja's decode, the
 hop/overlap split, and every downstream fixture assume 125 timesteps, so students keep
 ``add_adapter=True`` with the teacher's ``num_adapter_layers=1``, ``adapter_kernel_size=3``,
-``adapter_stride=2``. A student is a drop-in only if it is exactly
+``adapter_stride=2``. A 43-class student is a drop-in only if it is exactly
 ``(1, 250, 160) -> (1, 125, 43)``; :func:`build_student` is the only place that shape
 contract is constructed, and :func:`verify_shape_contract` asserts it.
 
@@ -50,6 +52,9 @@ import argparse
 import json
 from dataclasses import dataclass, replace
 
+# The vocabulary count, not a second literal: the head size is the model's output contract.
+from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES
+
 # The teacher this student is distilled from. Its shape contract -- feature dim, adapter
 # geometry, head size -- is what every student must reproduce.
 TEACHER_MODEL_ID = "obadx/muaalem-model-v3_2"
@@ -58,11 +63,11 @@ TEACHER_NUM_LAYERS = 24
 TEACHER_INTERMEDIATE_SIZE = 4096
 TEACHER_NUM_HEADS = 16
 
-# Phoneme head only: 43 classes (``tadabur.phoneme_vocab.NUM_PHONEME_CLASSES``). Duplicated
-# as a literal rather than imported because this module must stay importable without the
-# tadabur package (and therefore without torch/soundfile) for the analytic sizing path.
+# Phoneme head only, by default: the teacher's 43 classes, counted by
+# ``tadabur.phoneme_vocab`` (numpy only, so the analytic sizing path stays torch-free).
+# The clean-tlog student asks for one more class (sukun, id 43); see
+# :func:`build_student`.
 PHONEME_LEVEL = "phonemes"
-NUM_PHONEME_CLASSES = 43
 
 # The frozen deployed shape contract (``ml-model-transformation.md``, ``convert_to_coreml.py``).
 # Fixed by the ANE, which requires fully static shapes.
@@ -308,15 +313,19 @@ def teacher_sizing() -> Sizing:
     return size_student(spec)
 
 
-def build_student_config(spec: StudentSpec):
+def build_student_config(spec: StudentSpec, num_classes: int = NUM_PHONEME_CLASSES):
     """The vendored Muaalem config for a student -- phoneme head only, teacher adapter.
+
+    ``num_classes`` is the phoneme head width: the teacher's 43 by default, 44 for the
+    clean-tlog student (``tadabur.phoneme_vocab.NUM_STUDENT_CLASSES``, sukun as class 43).
+    The adapter is unchanged, so a 44-class student is ``(1, 250, 160) -> (1, 125, 44)``.
 
     Imported lazily so the analytic sizing path stays torch-free.
     """
     from tadabur.muaalem import Wav2Vec2BertForMultilevelCTCConfig
 
     return Wav2Vec2BertForMultilevelCTCConfig(
-        level_to_vocab_size={PHONEME_LEVEL: NUM_PHONEME_CLASSES},
+        level_to_vocab_size={PHONEME_LEVEL: num_classes},
         level_to_loss_weight={PHONEME_LEVEL: 1.0},
         hidden_size=spec.hidden_size,
         num_hidden_layers=spec.num_hidden_layers,
@@ -362,11 +371,11 @@ def build_student_config(spec: StudentSpec):
     )
 
 
-def build_student(spec: StudentSpec):
+def build_student(spec: StudentSpec, num_classes: int = NUM_PHONEME_CLASSES):
     """Instantiate a randomly-initialised thin student. Lazily imports torch."""
     from tadabur.muaalem import Wav2Vec2BertForMultilevelCTC
 
-    return Wav2Vec2BertForMultilevelCTC(build_student_config(spec))
+    return Wav2Vec2BertForMultilevelCTC(build_student_config(spec, num_classes))
 
 
 def count_parameters(model) -> int:

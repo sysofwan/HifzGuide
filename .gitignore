@@ -95,6 +95,12 @@ wandb/
 # blind-check worklist (truth-site skeletons) the listening session answers.
 !tools/tadabur/synthetic_edits/edits.jsonl
 !tools/tadabur/synthetic_edits/blind_check.jsonl
+# Planted dropped-vowel edits (#343): every plant's and decoy's provenance and label, the
+# owner's blind-check worklist (truth-site skeletons) and the verdicts of that sitting. Audio
+# stays in scratch.
+!tools/tadabur/planted_edits/plants.jsonl
+!tools/tadabur/planted_edits/blind_check.jsonl
+!tools/tadabur/planted_edits/verdicts.jsonl
 # The exposure registry (#89, acceptance rules §6): one file per use, each written by the
 # issue that owns the use, so a new use needs no new entry here.
 !tools/tadabur/exposure/*.jsonl

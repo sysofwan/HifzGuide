@@ -551,7 +551,9 @@ def sukun_frame_ce(
     ``IGNORE_INDEX`` that slipped past the mask is a labeller bug and raises here rather
     than as a device-side index error in ``cross_entropy``. The mean is over labelled
     frames, so a window with nothing labelled is a finite 0.0 rather than NaN.
-    *Provisional* label format until #342 fixes the labeller output.
+    ``labels`` and ``label_mask`` are the in-memory view
+    :func:`training.tlog_labels.window_labels` cuts from a ``tlog-labels/1`` record; the
+    persisted format is that module's shard set, not this pair.
     """
     if student_logits.shape[-1] != NUM_STUDENT_CLASSES:
         raise ValueError(

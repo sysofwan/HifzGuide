@@ -8,10 +8,11 @@ The student has 44 classes (class 43 = sukun) and the base teacher 43. The loss 
 - adds a frame cross-entropy over all 44 classes against the labeller's frame labels, on the
   labelled frames only.
 
-Fixture label format (provisional until the labeller, #342, defines its output): per window,
-``labels`` is an int64 ``[B, T]`` of class ids 0-43 and ``label_mask`` a bool ``[B, T]``,
-True where the frame is labelled. ``labels`` at unlabelled frames is ignored whatever it holds
-(``dl.IGNORE_INDEX``, the conventional ``-100``, is what a labeller writes there).
+Fixture label format: per window, ``labels`` is an int64 ``[B, T]`` of class ids 0-43 and
+``label_mask`` a bool ``[B, T]``, True where the frame is labelled --
+``training.tlog_labels.window_labels`` cuts exactly this pair from a ``tlog-labels/1`` record.
+``labels`` at unlabelled frames is ignored whatever it holds (``dl.IGNORE_INDEX``, the
+conventional ``-100``, is what a labeller writes there).
 
 Everything is synthetic logits; the vocabulary sizes come from ``tadabur.phoneme_vocab``.
 """

@@ -1,0 +1,409 @@
+"""The ``tlog-labels/1`` format (#342): per-clip label records, shards, windows and the set.
+
+:mod:`training.tlog_labeller` produces one record body per clip; this module stores it. It
+replaces #355's provisional ``labels[T]`` + ``mask[T]`` fixture pair, which is now only the
+in-memory view :func:`window_labels` returns for the trainer.
+
+* A **record** is one clip on the clip's 40 ms lattice (frame ``f`` holds samples
+  ``[640f, 640f + 640)``): the tlog ``key``, the audio digest, ``status``/``skip_reason``,
+  ``frames``, the realized ``reference`` with its ``offsets`` and ``pauses``, the identified
+  ``span``, one dict per ``word`` and the ``terms`` channels. ``terms`` holds only ``sub``,
+  ``sukun`` and ``blank`` -- the owner's omission rule (ADR 0014 §5) is global, so there is no
+  ``omit`` channel. Runs are maximal ``[start_frame, n_frames, class_id]``, sorted and
+  non-overlapping across all three terms.
+* A **shard** is gzipped JSON lines, one record per clip in strictly increasing ``row``.
+* A **window** is cut by sample, not by frame index: the training hop is 2.5 s (62.5 frames),
+  so an odd window sits half a frame off the clip lattice. Window frame ``k`` takes the clip
+  frame holding its centre ``start_sample + 640k + 320``, and the ``IGNORE_INDEX`` under a
+  False mask bit otherwise.
+* A **label set** is the shard directory plus ``labels.manifest.json`` and
+  ``provenance.json`` (:func:`training.lineage.write_provenance`). The labeller's only legal
+  parent is the base teacher, and only ``tlog`` audio may be labelled.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from pathlib import Path
+
+import numpy as np
+
+from tadabur.phoneme_sifat import soft_pair_partner
+from tadabur.phoneme_vocab import (
+    NUM_STUDENT_CLASSES,
+    PHONEME_PAD_ID,
+    STUDENT_CHAR_TO_ID,
+    STUDENT_ID_TO_CHAR,
+    SUKUN_ID,
+)
+from tadabur.tlog_index import sha256_file, write_json, write_shard
+from training import lineage
+from training.tashkeel_eval import SHORT_VOWELS
+
+FORMAT = "tlog-labels/1"
+TERMS = ("sub", "sukun", "blank")
+
+#: What each arm trains: one constant #346 imports instead of restating the term sets.
+ARM_TERMS = {
+    "control": (),
+    "labels": ("sub",),
+    "labels_sukun": ("sub", "sukun", "blank"),
+}
+
+SKIP_REASONS = frozenset({
+    "phonetizer_fallback", "no_reference_label", "too_few_frames",
+    "nonfinite_margin", "not_identified", "sukun_char_in_reference",
+})
+
+RULES = ("agree", "ineligible", "omitted", "unsure", "confident")
+WORD_FIELDS = frozenset({"rule", "margin", "flipped", "ops", "sites"})
+RECORD_FIELDS = frozenset({
+    "key", "audio_sha256", "status", "skip_reason", "frames", "reference", "offsets",
+    "pauses", "span", "words", "terms",
+})
+
+#: Matches :data:`training.distill_loss.IGNORE_INDEX`; kept here because reading a label set
+#: must not import torch.
+IGNORE_INDEX = -100
+
+#: The lattice the labels live on: 16 kHz audio, one frame per 640 samples (40 ms).
+SAMPLE_RATE = 16_000
+SAMPLES_PER_FRAME = 640
+_HALF_FRAME = SAMPLES_PER_FRAME // 2
+
+#: The student classes a ``sub`` run may carry: the harakat and both letters of every soft pair.
+_SUB_IDS = frozenset(
+    STUDENT_CHAR_TO_ID[char]
+    for char in SHORT_VOWELS
+    | {char for char in STUDENT_ID_TO_CHAR if soft_pair_partner(char) is not None}
+)
+
+MANIFEST_NAME = "labels.manifest.json"
+PROVENANCE_SLICE = "tlog.training.v2"
+REQUIRED_PARAMETERS = ("unsure_margin", "max_sukun_frames", "flip_recipe")
+LABEL_SOURCE = "tlog"
+
+
+def make_record(
+    key: Mapping,
+    audio_sha256: str,
+    body: Mapping,
+    *,
+    reference: str,
+    offsets: Sequence[int],
+    pauses: Sequence[int],
+    span: Mapping | None,
+) -> dict:
+    """One clip's record from the labeller's body (:func:`training.tlog_labeller.label_item`)."""
+    return {
+        "key": dict(key),
+        "audio_sha256": audio_sha256,
+        "status": body["status"],
+        "skip_reason": body["skip_reason"],
+        "frames": body["frames"],
+        "reference": reference,
+        "offsets": list(offsets),
+        "pauses": list(pauses),
+        "span": span,
+        "words": list(body["words"]),
+        "terms": {term: [list(run) for run in body["terms"][term]] for term in TERMS},
+    }
+
+
+def skipped_record(
+    key: Mapping, audio_sha256: str, *, frames: int, reason: str
+) -> dict:
+    """A record for an item the engine never saw (``phonetizer_fallback``, ``not_identified``)."""
+    if reason not in SKIP_REASONS:
+        raise ValueError(f"{reason!r} is not a declared skip reason")
+    return {
+        "key": dict(key),
+        "audio_sha256": audio_sha256,
+        "status": "skipped",
+        "skip_reason": reason,
+        "frames": frames,
+        "reference": "",
+        "offsets": [],
+        "pauses": [],
+        "span": None,
+        "words": [],
+        "terms": {term: [] for term in TERMS},
+    }
+
+
+def validate_record(record: Mapping) -> None:
+    """Refuse a record that breaks the format: raises ``ValueError`` naming the field."""
+    if set(record) != RECORD_FIELDS:
+        missing = sorted(RECORD_FIELDS - set(record))
+        raise ValueError(f"a record needs exactly {sorted(RECORD_FIELDS)}"
+                         + (f"; missing {missing}" if missing else ""))
+    if set(record["key"]) != {"split", "shard_file", "row"}:
+        raise ValueError(f"a record key needs split, shard_file and row, got {set(record['key'])}")
+    frames = record["frames"]
+    if not isinstance(frames, int) or frames < 0:
+        raise ValueError(f"frames must be a non-negative int, got {frames!r}")
+    terms = record["terms"]
+    if set(terms) != set(TERMS):
+        raise ValueError(f"terms must be exactly {list(TERMS)}, got {sorted(terms)}")
+
+    status = record["status"]
+    if status == "labelled":
+        if record["skip_reason"] is not None:
+            raise ValueError("a labelled record cannot carry a skip reason")
+        _validate_words(record["words"])
+    elif status == "skipped":
+        if record["skip_reason"] not in SKIP_REASONS:
+            raise ValueError(f"{record['skip_reason']!r} is not a declared skip reason")
+        if record["words"] or any(terms[term] for term in TERMS):
+            raise ValueError("a skipped record carries no words and no terms")
+    else:
+        raise ValueError(f"status must be 'labelled' or 'skipped', got {status!r}")
+
+    occupied: list[tuple[int, int]] = []
+    for term in TERMS:
+        previous_end = 0
+        for run in terms[term]:
+            start, length, class_id = _validated_run(run, frames)
+            if start < previous_end:
+                raise ValueError(f"{term} runs must be sorted and not overlap: {run}")
+            previous_end = start + length
+            _validate_class(term, class_id)
+            occupied.append((start, start + length))
+    occupied.sort()
+    for (_, first_end), (second_start, _) in zip(occupied, occupied[1:]):
+        if second_start < first_end:
+            raise ValueError("term runs overlap across terms")
+
+
+def _validated_run(run: Sequence[int], frames: int) -> tuple[int, int, int]:
+    """``(start, length, class_id)``, refused unless it lies inside ``[0, frames)``."""
+    if not isinstance(run, (list, tuple)) or len(run) != 3:
+        raise ValueError(f"a term run is [start_frame, n_frames, class_id], got {run!r}")
+    if not all(isinstance(value, int) and not isinstance(value, bool) for value in run):
+        raise ValueError(f"a term run holds integers, got {run!r}")
+    start, length, class_id = run
+    if start < 0 or length <= 0 or start + length > frames:
+        raise ValueError(f"a term run must lie inside the clip's {frames} frames, got {run!r}")
+    return start, length, class_id
+
+
+def _validate_class(term: str, class_id: int) -> None:
+    """The term's own class: sukun is 43, blank 0, and ``sub`` only a haraka or soft letter."""
+    if not 0 <= class_id < NUM_STUDENT_CLASSES:
+        raise ValueError(f"class {class_id} is outside the student vocabulary")
+    if term == "sukun" and class_id != SUKUN_ID:
+        raise ValueError(f"a sukun run must carry class {SUKUN_ID}, got {class_id}")
+    if term == "blank" and class_id != PHONEME_PAD_ID:
+        raise ValueError(f"a blank run must carry class {PHONEME_PAD_ID}, got {class_id}")
+    if term == "sub" and class_id not in _SUB_IDS:
+        raise ValueError(f"a sub run must carry a haraka or soft-pair letter, got class {class_id}")
+
+
+def _validate_words(words: Sequence[Mapping]) -> None:
+    for word in words:
+        if not isinstance(word, Mapping) or set(word) != WORD_FIELDS:
+            raise ValueError(f"a word needs exactly {sorted(WORD_FIELDS)}, got {word!r}")
+        if word["rule"] not in RULES:
+            raise ValueError(f"{word['rule']!r} is not a word rule")
+
+
+def write_label_shard(records: Iterable[Mapping], path: Path) -> None:
+    """Write one shard as sorted-key, timestamp-free gzipped JSON lines in row order.
+
+    The shard is written only after every record validates, so a refused batch leaves no file.
+    """
+    write_shard(list(_validated(records)), Path(path))
+
+
+def _validated(records: Iterable[Mapping]) -> Iterator[Mapping]:
+    """Each record after validation, refused unless ``row`` strictly increases."""
+    previous_row = None
+    for record in records:
+        validate_record(record)
+        row = record["key"]["row"]
+        if previous_row is not None and row <= previous_row:
+            raise ValueError(f"shard rows must strictly increase, got {previous_row} then {row}")
+        previous_row = row
+        yield record
+
+
+def read_label_shard(path: Path) -> Iterator[dict]:
+    """Stream one shard's records, validating each; a corrupt record is an error."""
+    with gzip.open(Path(path), "rt", encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                record = json.loads(line)
+                validate_record(record)
+                yield record
+
+
+def window_labels(
+    record: Mapping,
+    start_sample: int,
+    n_frames: int,
+    terms: Sequence[str],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Cut one training window's ``(labels int64[n], mask bool[n])`` by sample.
+
+    Window frame ``k`` is centred at ``start_sample + 640k + 320`` and takes the clip frame
+    that holds the centre. A frame of a term not in ``terms``, an unlabelled frame and the
+    padding past the clip are ``IGNORE_INDEX`` under a False mask bit.
+    """
+    if start_sample < 0 or start_sample % _HALF_FRAME:
+        raise ValueError(
+            f"start_sample must be a non-negative multiple of {_HALF_FRAME}, got {start_sample}"
+        )
+    unknown = [term for term in terms if term not in TERMS]
+    if unknown:
+        raise ValueError(f"{unknown} are not label terms; the terms are {list(TERMS)}")
+
+    frame_term: dict[int, tuple[str, int]] = {}
+    for term, runs in record["terms"].items():
+        for start, length, class_id in runs:
+            for frame in range(start, start + length):
+                frame_term[frame] = (term, class_id)
+
+    labels = np.full(n_frames, IGNORE_INDEX, dtype=np.int64)
+    mask = np.zeros(n_frames, dtype=bool)
+    for window_frame in range(n_frames):
+        centre = start_sample + SAMPLES_PER_FRAME * window_frame + _HALF_FRAME
+        clip_frame = centre // SAMPLES_PER_FRAME
+        if clip_frame >= record["frames"]:
+            continue
+        labelled = frame_term.get(clip_frame)
+        if labelled is None or labelled[0] not in terms:
+            continue
+        labels[window_frame] = labelled[1]
+        mask[window_frame] = True
+    return labels, mask
+
+
+class _RuleCounts:
+    """The per-rule statistics accumulator: words, frames, sukun sites and skipped items."""
+
+    def __init__(self) -> None:
+        self.words: Counter[str] = Counter()
+        self.frames: Counter[str] = Counter()
+        self.sites: defaultdict[str, Counter[str]] = defaultdict(Counter)
+        self.skipped: Counter[str] = Counter()
+
+    def add(self, record: Mapping) -> None:
+        if record["status"] == "skipped":
+            self.skipped[record["skip_reason"]] += 1
+            return
+        for word in record["words"]:
+            self.words[word["rule"]] += 1
+            for _, case, outcome in word["sites"]:
+                self.sites[case][outcome] += 1
+        for term, runs in record["terms"].items():
+            self.frames[term] += sum(length for _, length, _ in runs)
+
+    def as_dict(self) -> dict:
+        return {
+            "words": dict(self.words),
+            "frames": dict(self.frames),
+            "sites": {case: dict(outcomes) for case, outcomes in self.sites.items()},
+            "skipped": dict(self.skipped),
+        }
+
+
+def rule_counts(records: Iterable[Mapping]) -> dict:
+    """What the real run reports: words per rule, frames per term, sukun sites, skipped items."""
+    counts = _RuleCounts()
+    for record in records:
+        counts.add(record)
+    return counts.as_dict()
+
+
+def write_label_set(
+    out_dir: Path,
+    shards: Mapping[str, Iterable[Mapping]],
+    *,
+    parents: Iterable[Mapping],
+    parameters: Mapping,
+    inputs: Mapping,
+    code_commit: str,
+    source: str = LABEL_SOURCE,
+) -> Path:
+    """Write a label set (shards, manifest, provenance); returns the manifest's path.
+
+    ``shards`` maps each shard's path relative to ``out_dir`` to its records; each iterable is
+    consumed once, in sorted path order, so the set streams shard by shard. The run's parents
+    must be the base teacher alone, ``source`` must be ``tlog``, and the three run parameters
+    are required: a persisted label set must say how it was made.
+    """
+    if source != LABEL_SOURCE:
+        raise ValueError(f"only {LABEL_SOURCE!r} audio may be labelled, got {source!r}")
+    parents = [dict(parent) for parent in parents]
+    if len(parents) != 1 or parents[0] != lineage.base_parent(parents[0].get("hub_revision", "")):
+        raise ValueError("a label set descends from the base teacher alone: h448 is a warm "
+                         "start, not a labeller")
+    missing = [name for name in REQUIRED_PARAMETERS if name not in parameters]
+    if missing:
+        raise ValueError(f"the manifest must record every run parameter; missing {missing}")
+    flip_recipe = parameters["flip_recipe"]
+
+    root = Path(out_dir)
+    counts = _RuleCounts()
+    any_flipped = False
+    shard_entries = []
+    for relative in sorted(shards):
+        records = list(_validated(shards[relative]))
+        write_shard(records, root / relative)
+        for record in records:
+            counts.add(record)
+            any_flipped = any_flipped or any(word["flipped"] for word in record["words"])
+        labelled = sum(record["status"] == "labelled" for record in records)
+        shard_entries.append({
+            "path": relative,
+            "sha256": sha256_file(root / relative),
+            "records": len(records),
+            "labelled": labelled,
+            "skipped": len(records) - labelled,
+        })
+    if flip_recipe == "none" and any_flipped:
+        raise ValueError("a run that recorded flip_recipe 'none' cannot have flipped words")
+    if flip_recipe != "none" and not any_flipped:
+        raise ValueError("a flip recipe that flipped nothing in the whole set cannot have run")
+
+    shard_paths = [root / entry["path"] for entry in shard_entries]
+    lineage.write_provenance(
+        root,
+        kind="label",
+        parents=parents,
+        data_slices=[PROVENANCE_SLICE],
+        label_files=shard_paths,
+        source=source,
+        repo=root.resolve(),
+    )
+    manifest = {
+        "format": FORMAT,
+        "lattice": {"sample_rate": SAMPLE_RATE, "samples_per_frame": SAMPLES_PER_FRAME},
+        "ignore_index": IGNORE_INDEX,
+        "vocabulary": list(STUDENT_ID_TO_CHAR),
+        "terms": list(TERMS),
+        "arm_terms": {arm: list(terms) for arm, terms in ARM_TERMS.items()},
+        "parameters": dict(parameters),
+        "inputs": dict(inputs),
+        "code_commit": code_commit,
+        "parents": parents,
+        "shards": shard_entries,
+        "statistics": counts.as_dict(),
+    }
+    path = root / MANIFEST_NAME
+    write_json(manifest, path)
+    return path
+
+
+def read_label_set(manifest_path: Path) -> Iterator[dict]:
+    """Stream every record of the shards the manifest names, refusing a changed shard."""
+    manifest_path = Path(manifest_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for shard in manifest["shards"]:
+        path = manifest_path.parent / shard["path"]
+        if sha256_file(path) != shard["sha256"]:
+            raise ValueError(f"{path} no longer matches the manifest's digest")
+        yield from read_label_shard(path)

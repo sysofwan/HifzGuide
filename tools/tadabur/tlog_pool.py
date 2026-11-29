@@ -417,6 +417,49 @@ def write_tree(directory: Path, splits: Mapping[str, Sequence[Mapping[str, Any]]
                Path(directory) / "meta.json")
 
 
+def write_trees(directory: Path, trees: Mapping[str, Mapping[str, Sequence[Mapping[str, Any]]]],
+                base: Mapping[str, Any]) -> dict[str, dict[str, int]]:
+    """Write one tree per population under ``directory``; return each one's rows per split."""
+    for population, splits in trees.items():
+        write_tree(Path(directory) / population, splits, base)
+    return {population: {split: len(rows) for split, rows in splits.items()}
+            for population, splits in trees.items()}
+
+
+def decoded_trees(rows: Iterable[Mapping[str, Any]], *, populations: Sequence[str],
+                  population_of: Mapping[tuple[str, str, int], str]
+                  ) -> dict[str, dict[str, list[dict]]]:
+    """Decode records grouped into one ``{split: rows}`` tree per population."""
+    trees = {population: {split: [] for split in ("clean", "unclean")}
+             for population in populations}
+    for row in rows:
+        trees[population_of[row_key(row)]][row["split"]].append(dict(row))
+    return trees
+
+
+def identified_trees(rows_by_population: Mapping[str, Iterable[Mapping[str, Any]]], *,
+                     decodes_dir: Path, d_max: float, database, bars, k: int
+                     ) -> dict[str, dict[str, list[dict]]]:
+    """One identified ``{split: rows}`` tree per population, holding every population row.
+
+    Each split's committed decodes are identified with S5's engine; a row above D_max was
+    never decoded and is written ``not_decoded:over_d_max`` with no label and no floor
+    verdict, so the tree covers the whole population.
+    """
+    trees = {}
+    for population, rows in rows_by_population.items():
+        splits = {}
+        for split in ("clean", "unclean"):
+            decoded = read_jsonl_gz(Path(decodes_dir) / population / f"{split}.jsonl.gz")
+            splits[split] = identify_rows(decoded, database=database, bars=bars, k=k)
+        for row in rows:
+            if row["duration_s"] > d_max:
+                splits[row["split"]].append(with_keys(
+                    not_decoded_record(row, d_max=d_max), row))
+        trees[population] = splits
+    return trees
+
+
 def tree_provenance(pull_request: int | None = None) -> dict:
     """The model, revision and commit a tree was written from, with its PR ref (I4.2).
 

@@ -68,13 +68,16 @@ SEALED_PANEL = "sealed_panel"
 #: The clip was staged by Ship A's mining extension (:mod:`tadabur.ship_a_mining`, #126):
 #: an h448-unseen clip where ``h448`` committed a target pair's partner letter.
 SHIP_A_MINING = "ship_a_mining"
+#: The clip was staged for the planted dropped-vowel edits (:mod:`tadabur.planted_edits`,
+#: #343): an h448-unseen clip of the evaluation half.
+PLANTED_EDIT = "planted_edit"
 #: Why a clip was staged: truth sites of one source, the mining pool, a synthetic-edit
 #: source or donor (:mod:`tadabur.synthetic_edits`, staged into a directory of its own),
-#: Ship A's mining extension, or the sealed panel.
+#: Ship A's mining extension, a planted-edit eval clip, or the sealed panel.
 USES = frozenset({WAQF_BOUNDARY, P35_FIXTURE, MINING_POOL, SYNTHETIC_EDIT, SHIP_A_MINING,
-                  SEALED_PANEL})
+                  PLANTED_EDIT, SEALED_PANEL})
 #: Uses whose clips their own tool stages; ``stage`` passes their rows through untouched.
-OWN_TOOL_USES = frozenset({SYNTHETIC_EDIT, SHIP_A_MINING})
+OWN_TOOL_USES = frozenset({SYNTHETIC_EDIT, SHIP_A_MINING, PLANTED_EDIT})
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 

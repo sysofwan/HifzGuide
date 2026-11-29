@@ -95,6 +95,12 @@ wandb/
 # blind-check worklist (truth-site skeletons) the listening session answers.
 !tools/tadabur/synthetic_edits/edits.jsonl
 !tools/tadabur/synthetic_edits/blind_check.jsonl
+# Planted dropped-vowel edits (#343): every plant's and decoy's provenance and label, the
+# owner's blind-check worklist (truth-site skeletons) and the verdicts of that sitting. Audio
+# stays in scratch.
+!tools/tadabur/planted_edits/plants.jsonl
+!tools/tadabur/planted_edits/blind_check.jsonl
+!tools/tadabur/planted_edits/verdicts.jsonl
 # The exposure registry (#89, acceptance rules §6): one file per use, each written by the
 # issue that owns the use, so a new use needs no new entry here.
 !tools/tadabur/exposure/*.jsonl
@@ -226,6 +232,10 @@ tools/tadabur/aug_readout/restricted/
 # with its group key, frozen label facts and stratum. The sealed tranches' rows are committed by
 # design — gating membership cannot be recomputed without them — but nobody inspects them.
 !tools/tadabur/tlog/tranches/*.jsonl
+# The tlog S1 fresh slice manifests (#337): one line per carved row of a slice plus its u' draw.
+# Written by `python -m tadabur.tlog_fresh manifests` in Phase 2; they are committed so a
+# re-slice and the v2 row set are recomputable from the closed files.
+!tools/tadabur/tlog/fresh/*.jsonl
 # The candidate inventory (#300): the per-word grades and per-clip word counts are the readout's
 # only per-word record, source-of-truth for the mistake dataset's candidates. Gzipped JSONL is
 # not matched by the ``*.jsonl`` rule above; named here so a later rule cannot swallow it.

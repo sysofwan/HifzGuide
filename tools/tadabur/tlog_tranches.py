@@ -424,18 +424,13 @@ def decode(*, cache_dir: Path, out_dir: Path = tlog_pool.DECODES_DIR,
     records = tlog_pool.decode_rows(rows, d_max=d_max, cache_dir=cache_dir, scratch=scratch,
                                     already=slice_records, teacher=teacher)
     full_pass_seconds = round(time.time() - full_started, 1)
-    trees = {role: {split: [] for split in ("clean", "unclean")} for role in roles}
-    for record in records:
-        trees[role_of[tlog_pool.row_key(record)]][record["split"]].append(record)
+    trees = tlog_pool.decoded_trees(records, populations=roles, population_of=role_of)
     base = {**tlog_pool.tree_provenance(pull_request), "schema_version": SCHEMA_VERSION}
-    for role, splits in trees.items():
-        tlog_pool.write_tree(out_dir / role, splits, base)
+    counts = tlog_pool.write_trees(out_dir, trees, base)
     # The run record: the slice's stage timing (it streams cold shards) and the full pass's
     # wall time, which the manifests' meta carries so S8 can budget from committed data.
     write_json({**slice_timing, "includes_shard_streaming": True,
                 "full_pass_seconds": full_pass_seconds}, out_dir / "slice_timing.json")
-    counts = {role: {split: len(split_rows) for split, split_rows in splits.items()}
-              for role, splits in trees.items()}
     print(f"full pass: {len(records)} rows in {full_pass_seconds} s", flush=True)
     return {"slice": {**slice_timing, "includes_shard_streaming": True,
                       "full_pass_seconds": full_pass_seconds}, "roles": counts}
@@ -453,18 +448,13 @@ def identify(*, decodes_dir: Path = tlog_pool.DECODES_DIR,
     d_max = float(tlog_pool.decode_limit()["d_max_seconds"] if d_max is None else d_max)
     database, bars, k = load_identifier()
     base = {**tlog_pool.tree_provenance(pull_request), "schema_version": SCHEMA_VERSION}
-    counts = {}
+    populations = {}
     for role in roles:
         selection = select(role, d_max=d_max)
-        splits: dict[str, list[dict]] = {split: tlog_pool.identify_rows(
-            read_jsonl_gz(decodes_dir / role / f"{split}.jsonl.gz"), database=database,
-            bars=bars, k=k) for split in ("clean", "unclean")}
-        for row in selection.over_d_max:
-            splits[row["split"]].append(tlog_pool.with_keys(
-                tlog_pool.not_decoded_record(row, d_max=d_max), row))
-        tlog_pool.write_tree(out_dir / role, splits, base)
-        counts[role] = {split: len(split_rows) for split, split_rows in splits.items()}
-    return counts
+        populations[role] = [*selection.selected, *selection.over_d_max]
+    trees = tlog_pool.identified_trees(populations, decodes_dir=decodes_dir, d_max=d_max,
+                                       database=database, bars=bars, k=k)
+    return tlog_pool.write_trees(out_dir, trees, base)
 
 
 def manifests(*, ident_dir: Path = tlog_pool.IDENT_DIR, tranches_dir: Path = TRANCHES_DIR,

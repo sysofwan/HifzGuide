@@ -69,7 +69,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from .staged_audio import (
@@ -122,6 +122,10 @@ MURAJA_REREAD_CORPUS = "muraja.reread_corpus"
 #: Synthetic edits (#88): the clip an edit was made on, and the clip a swap took audio from.
 SYNTHETIC_EDIT_SOURCE = "synthetic_edit.source"
 SYNTHETIC_EDIT_DONOR = "synthetic_edit.donor"
+#: Planted dropped-vowel edits (#343): the training half (from #88's frame) and the
+#: evaluation half (h448-unseen shards). Each lists its source clips whole.
+PLANTED_EDIT_TRAIN = "planted_edit.train"
+PLANTED_EDIT_EVAL = "planted_edit.eval"
 #: Ship A (#126): every recording its mining extension decoded (h448-unseen; hit or not),
 #: and the recordings of its verified-label halves (the reciter split, D11): the train half's
 #: sites (training labels) and the held-out half's sites and sampled words (evaluation).
@@ -143,18 +147,32 @@ NONPRO_EVALUATION = "nonpro.evaluation_only"
 #: ``python -m tadabur.tlog_tranches manifests``.
 TLOG_USES = frozenset({f"tlog.{role}" for role in
                        ("look", "confirm.1", "confirm.2", "confirm.3", "confirm.4")})
-CLIP_USES = frozenset({NONPRO_EVALUATION}) | TLOG_USES
+#: The fresh tlog slices (#337, S1): ``fresh.look`` and the two sealed ``fresh.confirm``
+#: slices, each a clip use of its carved rows. Drawn from the groups no earlier round's walk
+#: consumed, so they are evaluation only; their rows are committed in
+#: ``tlog/fresh/<short>.jsonl`` and written here by
+#: ``python -m tadabur.tlog_fresh manifests``.
+TLOG_FRESH_USES = frozenset({f"tlog.fresh.{role}" for role in
+                             ("look", "confirm.1", "confirm.2")})
+#: The sealed fresh confirms: a refusal that names one carries the row key and the use only,
+#: never an audio path, a group key (itself the group's smallest audio path) or a label.
+TLOG_FRESH_SEALED_USES = frozenset({f"tlog.fresh.confirm.{number}" for number in (1, 2)})
+CLIP_USES = frozenset({NONPRO_EVALUATION}) | TLOG_USES | TLOG_FRESH_USES
 #: The tlog training pool (#193, S8): a **row-set use**, not a clip or shard use. tlog shards
 #: hold training and evaluation rows side by side, so this use names its rows exactly, by a
 #: predicate over the overlay at ``overlay_commit`` and the count and SHA-256 of their sorted
-#: row keys (:class:`RowSetExposure`, ``exposure/<use>.rows.json``). It is the one external
-#: use that may train; :func:`check_disjoint` still refuses it in every evaluation context and
-#: :func:`check_row_set_disjoint` checks it against every evaluation use.
+#: row keys (:class:`RowSetExposure`, ``exposure/<use>.rows.json``). It is one of the two
+#: external uses that may train; :func:`check_disjoint` still refuses it in every evaluation
+#: context and :func:`check_row_set_disjoint` checks it against every evaluation use.
 TLOG_TRAINING = "tlog.training"
-ROW_SET_USES = frozenset({TLOG_TRAINING})
-#: Every use of audio from outside Tadabur: evaluation only, except :data:`TLOG_TRAINING`, and
-#: none holds a Tadabur recording, so :func:`check_disjoint` refuses to certify anything with
-#: one.
+#: The fresh pool (#337, S1): the training pool minus the three fresh slices' rows, so a
+#: clean-tlog fine-tune trains no row the sealed slices reserved. The retired ``tlog.training``
+#: use stays committed as provenance; this one is what a run reads.
+TLOG_TRAINING_V2 = "tlog.training.v2"
+ROW_SET_USES = frozenset({TLOG_TRAINING, TLOG_TRAINING_V2})
+#: Every use of audio from outside Tadabur: evaluation only, except the two tlog row-set uses
+#: (:data:`TLOG_TRAINING`, :data:`TLOG_TRAINING_V2`), and none holds a Tadabur recording, so
+#: :func:`check_disjoint` refuses to certify anything with one.
 EXTERNAL_USES = QUD_USES | CLIP_USES | ROW_SET_USES
 #: The uses acceptance rules §6 names that no issue has made yet. Each has an empty file
 #: until its issue writes it, so "unused" is recorded rather than inferred from absence.
@@ -195,7 +213,8 @@ USES = frozenset({
     LABEL_P35_FIXTURE, LABEL_REJECT_REREAD, LABEL_REJECT_BLEED, LABEL_WAQF_EVENTS,
     LABEL_TASHKEEL_COUNTERFACTUAL,
     MINING_POOL, EVALSET_DEV, EVALSET_TEST, EVALSET_LEGACY, H448_TRAINING, H448_INIT_VALIDATION,
-    MURAJA_REREAD_CORPUS, SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR, SEALED_PANEL,
+    MURAJA_REREAD_CORPUS, SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR,
+    PLANTED_EDIT_TRAIN, PLANTED_EDIT_EVAL, SEALED_PANEL,
     PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE, SHADDAH_PROBE_TUNING,
     SHIP_A_MINING, SHIP_A_TRAIN, SHIP_A_HELD_OUT, AUG_TRAINING, AUG_CONTROL,
     CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
@@ -544,7 +563,7 @@ def write_clip_use(use: str, rows: Iterable[ClipExposure], directory: Path = EXP
 
 def write_row_set_use(use: str, row_set: RowSetExposure,
                       directory: Path = EXPOSURE_DIR) -> None:
-    """Atomically write the one row-set use, validated first."""
+    """Atomically write one row-set use, validated first."""
     if use not in ROW_SET_USES:
         raise ValueError(f"unknown row-set use {use!r}; the vocabulary is ROW_SET_USES")
     data = asdict(row_set)
@@ -567,6 +586,10 @@ def write_empty(use: str, directory: Path = EXPOSURE_DIR) -> None:
         write_qud_use(use, [], directory)
     elif use in CLIP_USES:
         write_clip_use(use, [], directory)
+    elif use == TLOG_TRAINING_V2:
+        from .tlog_fresh import empty_training_v2_use
+
+        write_row_set_use(use, empty_training_v2_use(), directory)
     elif use in ROW_SET_USES:
         from .tlog_pool import empty_training_use
 
@@ -701,8 +724,8 @@ def check_disjoint(
                          "tlog tranches) is evaluation only and holds no Tadabur recording, so "
                          "it certifies no training use; its overlap with Tadabur is an audio "
                          "check's (qud_eval/overlap_results.json, nonpro_eval/overlap.json, "
-                         "tlog/overlap/). #193's tlog.training is a row-set use, checked by "
-                         "check_row_set_disjoint")
+                         "tlog/overlap/). The tlog row-set uses (tlog.training, "
+                         "tlog.training.v2) are checked by check_row_set_disjoint")
     for name in (use, *others):
         registry._require(name)
     problems = []
@@ -779,7 +802,8 @@ def check_row_set_disjoint(
       branch fires only on a pool bug and refuses it rather than training the audio twice;
     * ``group_key``: a row's ``group_key`` is one of a tlog evaluation use's
       (``eval_groups``, a ``use -> {group_key}`` map; by default the committed split tree's
-      groups of each ``tlog.<role>``, :func:`tadabur.tlog_tranches.split_groups`).
+      groups of each ``tlog.<role>`` (:func:`tadabur.tlog_tranches.split_groups`) plus the
+      fresh slices' committed groups (:func:`tadabur.tlog_fresh.fresh_groups`)).
 
     :data:`TRAINING_BARRED_USES` is the canonical barred vocabulary -- the frozen evalsets, the
     sealed panel, the truth sites, the human-label fixtures and both Ship A halves -- so a
@@ -816,10 +840,16 @@ def check_row_set_disjoint(
         key = _row_key(row)
         if (owner := paths.get(row["audio_path"])) is not None:
             kind, use = owner
+            if use in TLOG_FRESH_SEALED_USES:
+                raise ExposureOverlap(f"{key}: audio_path collides with the sealed fresh use "
+                                      f"{use}")
             raise ExposureOverlap(f"{key}: audio_path {row['audio_path']} is a {kind} of the "
                                   f"evaluation use {use}")
         if (owner := checksums.get(row["audio_sha256"])) is not None:
             kind, use = owner
+            if use in TLOG_FRESH_SEALED_USES:
+                raise ExposureOverlap(f"{key}: audio_sha256 collides with the sealed fresh use "
+                                      f"{use}")
             raise ExposureOverlap(f"{key}: audio_sha256 {row['audio_sha256']} is a {kind}'s, "
                                   f"in the evaluation use {use}")
         if row["eval_overlap"]:
@@ -832,6 +862,9 @@ def check_row_set_disjoint(
                                   "this training set")
         for use, members in sorted(groups.items()):
             if row["group_key"] in members:
+                if use in TLOG_FRESH_SEALED_USES:
+                    raise ExposureOverlap(f"{key}: group_key collides with the sealed fresh "
+                                          f"use {use}")
                 raise ExposureOverlap(f"{key}: group_key {row['group_key']} is in the tlog "
                                       f"evaluation use {use}")
 
@@ -841,10 +874,10 @@ def _row_key(row: Mapping[str, object]) -> tuple[str, str, int]:
 
 
 def _tlog_eval_groups() -> dict[str, set[str]]:
-    """Each tlog evaluation use's group keys, from the committed split tree."""
-    from .tlog_tranches import split_groups
+    """Each tlog evaluation use's group keys: the old roles' and the fresh slices'."""
+    from . import tlog_fresh, tlog_tranches
 
-    return split_groups()
+    return {**tlog_tranches.split_groups(), **tlog_fresh.fresh_groups()}
 
 
 # --- duplicate recordings --------------------------------------------------------------
@@ -1029,14 +1062,16 @@ def copies_across_uses(registry: ExposureRegistry) -> dict[tuple[str, str], int]
 #: reciter-disjoint from the sealed panel.
 PRD_USES = frozenset({
     *TRUTH_SITE_USES.values(), MINING_POOL, SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR,
-    PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE, SHADDAH_PROBE_TUNING,
+    PLANTED_EDIT_TRAIN, PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE,
+    SHADDAH_PROBE_TUNING,
     SHIP_A_MINING, SHIP_A_TRAIN, SHIP_A_HELD_OUT, AUG_TRAINING, AUG_CONTROL,
     CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
 })
 #: The PRD uses that train or tune; §6 also keeps the bias score half's reciters out of
 #: them, edit donors included.
 TRAINING_AND_TUNING_USES = frozenset({
-    SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR, PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE,
+    SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR, PLANTED_EDIT_TRAIN, PROBE_TRAINING,
+    PROBE_KL_CONTROL, BIAS_TUNE,
     SHADDAH_PROBE_TUNING, SHIP_A_TRAIN, AUG_TRAINING, AUG_CONTROL, CONSONANT_TRAINING,
     CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
 })
@@ -1067,6 +1102,18 @@ def linked_sources(uses: Iterable[str], registry: ExposureRegistry) -> frozenset
     return frozenset(linked)
 
 
+def unseen_barred_sources(
+    registry: ExposureRegistry,
+) -> tuple[frozenset[Source], frozenset[int]]:
+    """What an ``h448``-unseen population must leave out: the ``(shard, row)`` rows that are,
+    or are tied to (an alias or a probable copy), a recording of
+    :data:`UNSEEN_BARRED_USES`, and the whole shards of its shard uses (``h448.training``,
+    whose rows are known only by their shards)."""
+    shards = frozenset(shard for use in UNSEEN_BARRED_USES if use in registry.shard_uses
+                       for shard in registry.shard_uses[use].shards)
+    return linked_sources(UNSEEN_BARRED_USES, registry), shards
+
+
 def unseen_violations(
     staged: Mapping[str, StagedClip], registry: ExposureRegistry | None = None
 ) -> frozenset[str]:
@@ -1074,22 +1121,22 @@ def unseen_violations(
     recording is, or is tied to, a recording of :data:`UNSEEN_BARRED_USES`: a row a recording
     use lists, any row of a shard use's shards (``h448.training``), or a relative of either."""
     registry = registry or load_registry()
-    linked = linked_sources(UNSEEN_BARRED_USES, registry)
-    shards = {shard for use in UNSEEN_BARRED_USES if use in registry.shard_uses
-              for shard in registry.shard_uses[use].shards}
+    linked, shards = unseen_barred_sources(registry)
     return frozenset(name for name, clip in staged.items()
                      if clip.shard in shards or (clip.shard, clip.row_index) in linked)
 
 
 #: The uses a training or tuning stream may hold no recording of, not even as an alias or a
 #: probable copy (#94): every evaluation use -- the frozen ``decode_evalset`` (both halves and
-#: the legacy sample), the sealed panel, the truth sites, the human-label fixtures -- and both
-#: of Ship A's verified halves. ``nonpro.evaluation_only`` is not here: it holds no Tadabur
-#: recording, so the registry ties no shard row to it.
+#: the legacy sample), the sealed panel, the planted edits' evaluation half, the truth sites,
+#: the human-label fixtures -- and both of Ship A's verified halves.
+#: ``nonpro.evaluation_only`` is not here: it holds no Tadabur recording, so the registry
+#: ties no shard row to it.
 TRAINING_BARRED_USES = (
-    EVALSET_DEV, EVALSET_TEST, EVALSET_LEGACY, SEALED_PANEL, *sorted(TRUTH_SITE_USES.values()),
-    LABEL_P35_FIXTURE, LABEL_REJECT_REREAD, LABEL_REJECT_BLEED, LABEL_WAQF_EVENTS,
-    LABEL_TASHKEEL_COUNTERFACTUAL, SHIP_A_TRAIN, SHIP_A_HELD_OUT,
+    EVALSET_DEV, EVALSET_TEST, EVALSET_LEGACY, SEALED_PANEL, PLANTED_EDIT_EVAL,
+    *sorted(TRUTH_SITE_USES.values()), LABEL_P35_FIXTURE, LABEL_REJECT_REREAD,
+    LABEL_REJECT_BLEED, LABEL_WAQF_EVENTS, LABEL_TASHKEEL_COUNTERFACTUAL, SHIP_A_TRAIN,
+    SHIP_A_HELD_OUT,
 )
 
 
@@ -1381,9 +1428,9 @@ def main() -> None:
     commands.add_parser("describe", help="summarize the committed registry")
     commands.add_parser(
         "tlog-training-disjoint",
-        help="check tlog.training's rows against every evaluation use "
-             "(check_row_set_disjoint: the tlog training pool is a row-set use, which "
-             "check_disjoint refuses by design). A run's launch-time data assertion")
+        help="check the retired tlog.training pool (provenance only since #337) against the "
+             "pre-#337 evaluation uses: check_row_set_disjoint ignores the fresh slices carved "
+             "out of that pool, which a run reads as tlog.training.v2")
     copies = commands.add_parser(
         "copies", help="rewrite the probable-copy screen and the checksum aliases")
     copies.add_argument("--index", type=Path, required=True,
@@ -1434,18 +1481,23 @@ def main() -> None:
         print(describe(load_registry()))
         return
     if args.command == "tlog-training-disjoint":
-        # The training pool is a row-set use: check_disjoint refuses it by design, so this
-        # is the one certified check of it against every evaluation use. Failing loudly is
-        # the point -- it is a launch's data assertion, and a collision must stop the run.
+        # tlog.training is the retired pool: the fresh slices (#337) are carved out of it, so
+        # a run reads tlog.training.v2 and this keeps the old pool's own evidence against the
+        # pre-#337 evaluation uses. Without excluding the slices, the check would collide with
+        # the rows the pool now yields by design rather than with a leak.
         from .tlog_pool import load_training_rows
+        from .tlog_tranches import split_groups
 
+        registry = load_registry()
+        historical = replace(registry, clips={
+            use: clips for use, clips in registry.clips.items() if use not in TLOG_FRESH_USES})
         rows = load_training_rows()
         try:
-            check_row_set_disjoint(rows)
+            check_row_set_disjoint(rows, registry=historical, eval_groups=split_groups())
         except ExposureOverlap as overlap:
-            raise SystemExit(f"tlog.training is not disjoint from evaluation audio: "
-                             f"{overlap}") from None
-        print(f"tlog.training: {len(rows)} rows disjoint from every evaluation use")
+            raise SystemExit(f"tlog.training is not disjoint from the pre-#337 evaluation "
+                             f"audio: {overlap}") from None
+        print(f"tlog.training: {len(rows)} rows disjoint from the pre-#337 evaluation uses")
         return
     if args.command == "staged":
         for use, rows in sorted(staged_exposures(load_staged_clips()).items()):
@@ -1500,7 +1552,7 @@ def build_registry(index_path: Path, directory: Path = EXPOSURE_DIR) -> None:
         "clips_v2 corpus (the filter's passes over shards 0-19), lost with audit_run/: "
         "which rows is unknown, so every row of the shards counts",
     ), directory)
-    for use, rows in synthetic_edit_exposures().items():
+    for use, rows in {**synthetic_edit_exposures(), **planted_edit_exposures()}.items():
         write_use(use, rows, directory)
     for use in load_registry(directory).missing():
         write_empty(use, directory)
@@ -1532,6 +1584,21 @@ def synthetic_edit_exposures() -> dict[str, list[Exposure]]:
 
     return {use: [Exposure(**row) for row in rows]
             for use, rows in exposure_rows(read_items()).items()}
+
+
+def planted_edit_exposures() -> dict[str, list[Exposure]]:
+    """The planted edits' source clips (whole), per half, from #343's committed
+    ``planted_edits/plants.jsonl`` through its own
+    :func:`tadabur.planted_edits.exposure_rows`.
+
+    No manifest means no run yet: both uses are then derived empty, which is how the
+    registry records a declared use nothing has written."""
+    from . import planted_edits
+
+    if not planted_edits.PLANTS_PATH.exists():
+        return {use: [] for use in (PLANTED_EDIT_TRAIN, PLANTED_EDIT_EVAL)}
+    return {use: [Exposure(**row) for row in rows]
+            for use, rows in planted_edits.exposure_rows(planted_edits.read_items()).items()}
 
 
 if __name__ == "__main__":

@@ -94,7 +94,8 @@ from .audio import (
 )
 from .audit_http import AuditHandler, serve
 from .catch_loss_worklist import CatchLossRow, read_catch_loss_worklist, verify_clips
-from .edit_check import BLIND_CHECK_PATH, WORDS_PATH, EditCheckSite, load_edit_check
+from .edit_check import BLIND_CHECK_PATH, WORDS_PATH, EditCheckSite, check_page_order
+from .edit_check import load_edit_check
 from .edit_check import verify_audio as verify_edit_check_audio
 from .listening_session import (
     MADD,
@@ -282,11 +283,20 @@ def blind_reference(
 
 
 def queue(
-    rows: list[SessionSite], items: list[EditCheckSite], words: list[WordSite]
+    rows: list[SessionSite], items: list[EditCheckSite], words: list[WordSite],
+    keep_item_order: bool = False,
 ) -> list[Row]:
     """The order the page asks in: the sites and edit-check items in one seeded order of
     their ids, then the sampled words in theirs. A sampled word is shown whole, so it comes
-    after every row whose answer its text could show."""
+    after every row whose answer its text could show.
+
+    ``keep_item_order`` serves the edit-check items in the order their worklist lists them,
+    after the shuffled sites: the planted blind check (#343) orders them so a plant and its
+    decoy are never adjacent, and the seeded shuffle would undo that. A worklist that needs
+    the order is refused without it."""
+    check_page_order((item.site for item in items), keep_item_order)
+    if keep_item_order:
+        return [*shuffled(rows), *items, *shuffled(words)]
     return [*shuffled([*rows, *items]), *shuffled(words)]
 
 
@@ -406,16 +416,21 @@ class SessionState:
         cls, worklist: Path, verdicts: Path, audio_dir: Path, registry: dict[str, StagedClip],
         edit_check: Path | None = None, edit_words: Path = WORDS_PATH,
         words: Path | None = None, review: Path | None = None,
+        keep_item_order: bool = False,
     ) -> "SessionState":
         """The session's worklist and, with ``edit_check``, the synthetic-edit check and,
         with ``words``, the word sample, in one shuffled queue, once every clip and item
-        they play is verified; with ``review``, the sites queued for another listen."""
+        they play is verified; with ``review``, the sites queued for another listen.
+
+        ``keep_item_order`` queues the edit-check items in their worklist's order instead of
+        the seeded shuffle, and a worklist that needs it (the planted blind check, which
+        pairs items that must stay apart) is refused without it."""
         rows = load_worklist(worklist)
         sampled = [] if words is None else load_words(words)
         verify_audio([*rows, *sampled], registry, audio_dir)
         items = [] if edit_check is None else load_edit_check(edit_check, edit_words)
         verify_edit_check_audio(items, audio_dir)
-        return cls(rows=queue(rows, items, sampled), verdicts_path=verdicts,
+        return cls(rows=queue(rows, items, sampled, keep_item_order), verdicts_path=verdicts,
                    audio_dir=audio_dir, verdicts=read_verdicts(verdicts),
                    review_path=review, review={} if review is None else read_review(review))
 
@@ -680,6 +695,10 @@ def build_parser() -> argparse.ArgumentParser:
                              f"(default: {BLIND_CHECK_PATH.name})")
     parser.add_argument("--edit-words", type=Path, default=None,
                         help="the word offsets of the blind check's references")
+    parser.add_argument("--keep-edit-order", action="store_true",
+                        help="queue the blind check's items in their worklist's order instead "
+                             "of the seeded shuffle: the planted blind check (#343) needs it, "
+                             "its pairs must stay apart, and it is refused without it")
     parser.add_argument("--words", type=Path, default=None,
                         help="a word sample asked in the same queue (tadabur/ship_a/"
                              "word_sample.jsonl for Ship A's session)")
@@ -706,8 +725,8 @@ def main() -> None:
             parser.error("--catch-loss needs --clip-cache")
         if args.audio_dir or args.worklist or args.words or args.edit_check or args.edit_words:
             parser.error("--catch-loss serves the audit's worklist from --clip-cache alone; "
-                         "--audio-dir, --worklist, --words, --edit-check and --edit-words do "
-                         "not apply")
+                         "--audio-dir, --worklist, --words, --edit-check, --edit-words and "
+                         "--keep-edit-order do not apply")
         from .waqf_segments import uthmani_words
 
         directory = args.catch_loss.parent
@@ -724,7 +743,8 @@ def main() -> None:
                                   load_staged_clips(),
                                   args.edit_check or BLIND_CHECK_PATH,
                                   args.edit_words or WORDS_PATH, args.words,
-                                  args.review or REVIEW_PATH)
+                                  args.review or REVIEW_PATH,
+                                  keep_item_order=args.keep_edit_order)
     progress = state.progress()
     print(f"{progress['answered']} of {progress['total']} answered. "
           f"Serving on http://{args.host}:{args.port}/", flush=True)

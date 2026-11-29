@@ -255,7 +255,7 @@ def _neighbour(ref: str, i: int, step: int) -> str:
     return ref[i] if 0 <= i < len(ref) else ""
 
 
-def _single(ref: str, i: int) -> bool:
+def single(ref: str, i: int) -> bool:
     """``ref[i]`` is not half of a doubled consonant, across a word space included."""
     return ref[i] not in (_neighbour(ref, i, -1), _neighbour(ref, i, 1))
 
@@ -284,7 +284,7 @@ def stretchable_holds(clip: TimedClip) -> dict[int, tuple[int, int]]:
     """Each anchored single voiceless fricative between two harakat, and its hold."""
     ref, holds = clip.reference, {}
     for i in range(1, len(ref) - 1):
-        if (ref[i] in STRETCHABLE and _single(ref, i) and ref[i - 1] in HARAKAT
+        if (ref[i] in STRETCHABLE and single(ref, i) and ref[i - 1] in HARAKAT
                 and ref[i + 1] in HARAKAT and _anchored(clip, i)):
             token = clip.token(i)
             holds[i] = (token.start, token.end)
@@ -292,7 +292,7 @@ def stretchable_holds(clip: TimedClip) -> dict[int, tuple[int, int]]:
 
 
 @dataclass(frozen=True)
-class _Syllable:
+class Syllable:
     """The emissions around a carrier: the one before it (anchoring makes that the
     previous letter's), its own, its haraka's, and where the next one starts."""
 
@@ -302,10 +302,10 @@ class _Syllable:
     next_start: int
 
 
-def _syllable(clip: TimedClip, i: int) -> _Syllable:
+def syllable(clip: TimedClip, i: int) -> Syllable:
     j = clip.anchors[i]
     after = clip.tokens[j + 2].start if j + 2 < len(clip.tokens) else clip.num_samples
-    return _Syllable(clip.tokens[j - 1], clip.tokens[j], clip.tokens[j + 1], after)
+    return Syllable(clip.tokens[j - 1], clip.tokens[j], clip.tokens[j + 1], after)
 
 
 def splice_carriers(clip: TimedClip, letters: Iterable[str]) -> dict[int, tuple[int, int]]:
@@ -313,10 +313,10 @@ def splice_carriers(clip: TimedClip, letters: Iterable[str]) -> dict[int, tuple[
     cell (module docstring), where both joins' crossfades fall between emissions."""
     ref, letters, cells = clip.reference, frozenset(letters), {}
     for i in range(1, len(ref) - 1):
-        if not (ref[i] in letters and _single(ref, i) and ref[i + 1] in HARAKAT
+        if not (ref[i] in letters and single(ref, i) and ref[i + 1] in HARAKAT
                 and _anchored(clip, i, i + 1)):
             continue
-        s = _syllable(clip, i)
+        s = syllable(clip, i)
         start, end = (s.before.end + s.carrier.start) // 2, s.haraka.end
         if start - JOIN_CONTEXT >= s.before.end and end + JOIN_CONTEXT <= s.next_start:
             cells[i] = (start, end)
@@ -425,7 +425,7 @@ def _donor_span(target: _Occurrence, cell: tuple[int, int], donor: _Occurrence) 
     its haraka's emission and before its next one. Anything else would bring in another
     phoneme or leave the haraka out."""
     centre = target.clip.token(target.index).centre
-    s = _syllable(donor.clip, donor.index)
+    s = syllable(donor.clip, donor.index)
     start = s.carrier.centre - (centre - cell[0])
     end = s.carrier.centre + (cell[1] - centre)
     if (start - JOIN_CONTEXT < s.before.end or start > s.carrier.start

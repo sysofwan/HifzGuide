@@ -737,13 +737,13 @@ def _train_with_doubles(tmp_path, monkeypatch, seen: list[int]) -> None:
     """The hub model, CUDA and the corpus replaced by the smallest stand-ins `train` needs."""
     monkeypatch.setattr(dt, "torch", _CPUTorch())
     monkeypatch.setattr(dt, "load_run_teacher", lambda *a, **k: torch.nn.Linear(1, 1))
-    monkeypatch.setattr(dt, "build_student", lambda spec: torch.nn.Linear(1, 1))
+    monkeypatch.setattr(dt, "build_student", lambda spec, num_classes=43: torch.nn.Linear(1, 1))
     monkeypatch.setattr(dt, "FeatureProjector", lambda *a, **k: torch.nn.Linear(1, 1))
     loader = _LabelledBatches()
     monkeypatch.setattr(dt, "build_dataloaders", lambda config: (loader, loader))
     monkeypatch.setattr(dt, "evaluate", lambda *a, **k: {})
 
-    def forward(teacher_in, student_in, teacher, student, projector, loss_config):
+    def forward(teacher_in, student_in, teacher, student, projector, loss_config, **labels):
         seen.append(int(teacher_in.reshape(-1)[0]))
         return _PlainOutput(sum(p.sum() for p in student.parameters()) * 0.0)
 

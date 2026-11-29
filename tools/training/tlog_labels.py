@@ -44,6 +44,7 @@ from tadabur.phoneme_vocab import (
 from tadabur.tlog_index import sha256_file, write_json, write_shard
 from training import lineage
 from training.tashkeel_eval import SHORT_VOWELS
+from training.windowing import feature_frames_for_samples, muaalem_lattice_length
 
 FORMAT = "tlog-labels/1"
 TERMS = ("sub", "sukun", "blank")
@@ -94,10 +95,16 @@ REQUIRED_INPUTS = (
     "row_set", "rows_sha256", "identification_sha256", "phonetizer_version", "posteriors",
 )
 _POSTERIORS_PROTOCOL = "whole-item"
-_POSTERIORS_FIELDS = (
-    "protocol", "model_ref", "weights_dtype", "device_type", "autocast", "batch_size",
-)
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def lattice_frames(samples: int) -> int:
+    """A clip's 40 ms lattice length from its sample count, on the teacher's own geometry.
+
+    The extractor drops a fixed sample offset before stacking, so this is not
+    ``ceil(samples / 640)``; :mod:`training.windowing` owns the relation the decoder uses.
+    """
+    return muaalem_lattice_length(feature_frames_for_samples(samples))
 
 # A label shard's one location, mirroring the tlog audio walk (#337): the trainer opens
 # ``(split, shard_file)`` and the label shard is beside it by this rule.
@@ -106,8 +113,15 @@ def label_shard_path(split: str, shard_file: str) -> str:
     return f"labels/{split}/{shard_file}.jsonl.gz"
 
 
-def _validate_inputs(inputs: Mapping) -> None:
-    """Refuse a set whose declared inputs cannot tie its labels to the run that made them."""
+def _validate_inputs(inputs: Mapping, parent: Mapping) -> None:
+    """Refuse a set whose declared inputs cannot tie its labels to the run that made them.
+
+    The posteriors block names the whole-item protocol, binds its producer to the sole base
+    parent, and carries a :class:`training.decoding.DecodeFingerprint`-shaped record (policy
+    included) so ``unsure_margin`` cannot be read under a different dtype, device or batching.
+    """
+    from training.decoding import INFERENCE_POLICY, SPANS, WEIGHTS_DTYPES
+
     missing = [name for name in REQUIRED_INPUTS if name not in inputs]
     if missing:
         raise ValueError(f"the manifest must record its inputs; missing {missing}")
@@ -117,17 +131,46 @@ def _validate_inputs(inputs: Mapping) -> None:
     for name in ("row_set", "phonetizer_version"):
         if not str(inputs[name]).strip():
             raise ValueError(f"inputs.{name} must not be empty")
+
     posteriors = inputs["posteriors"]
     if not isinstance(posteriors, Mapping):
         raise ValueError("inputs.posteriors must record the labeller's decode protocol")
-    missing = [name for name in _POSTERIORS_FIELDS
-               if name not in posteriors or not str(posteriors[name]).strip()]
-    if missing:
-        raise ValueError(f"inputs.posteriors must record {list(_POSTERIORS_FIELDS)}; "
-                         f"missing {missing}")
-    if posteriors["protocol"] != _POSTERIORS_PROTOCOL:
+    if posteriors.get("protocol") != _POSTERIORS_PROTOCOL:
         raise ValueError(f"the labeller reads {_POSTERIORS_PROTOCOL} posteriors, "
-                         f"not {posteriors['protocol']!r}")
+                         f"not {posteriors.get('protocol')!r}")
+    declared = posteriors.get("model_ref")
+    if declared != parent.get("path"):
+        raise ValueError(f"inputs.posteriors.model_ref names {declared!r}, not the base "
+                         f"teacher at {parent.get('path')!r}: h448 is a warm start, not a "
+                         "labeller")
+
+    fingerprint = posteriors.get("fingerprint")
+    if not isinstance(fingerprint, Mapping):
+        raise ValueError("inputs.posteriors must carry the producer's decode fingerprint")
+    expected = {"model", "mode", "weights_dtype", "batch_size", "device_type", "autocast",
+                "policy"}
+    if set(fingerprint) != expected:
+        raise ValueError(f"the posteriors fingerprint needs exactly {sorted(expected)}, "
+                         f"got {sorted(fingerprint)}")
+    model, mode, policy = fingerprint["model"], fingerprint["mode"], fingerprint["policy"]
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("the posteriors fingerprint must name its model")
+    if mode != SPANS:
+        raise ValueError(f"the labeller reads {SPANS} posteriors, not {mode!r}")
+    if policy != INFERENCE_POLICY:
+        raise ValueError(f"the posteriors fingerprint records policy {policy!r}, "
+                         f"not {INFERENCE_POLICY!r}")
+    if fingerprint["weights_dtype"] not in WEIGHTS_DTYPES:
+        raise ValueError(f"the posteriors fingerprint records weights dtype "
+                         f"{fingerprint['weights_dtype']!r}, not one of {sorted(WEIGHTS_DTYPES)}")
+    if not isinstance(fingerprint["device_type"], str) or not fingerprint["device_type"].strip():
+        raise ValueError("the posteriors fingerprint must name a device type")
+    if not isinstance(fingerprint["autocast"], bool):
+        raise ValueError("the posteriors fingerprint must record autocast as a bool")
+    batch_size = fingerprint["batch_size"]
+    if not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size <= 0:
+        raise ValueError(f"the posteriors fingerprint must record a positive batch size, "
+                         f"got {batch_size!r}")
 
 #: The one legal parent's identity: its name and hub path. A weights digest may ride along.
 _BASE_TEACHER = lineage.base_parent()
@@ -203,9 +246,9 @@ def validate_record(record: Mapping) -> None:
     samples = record["samples"]
     if not isinstance(samples, int) or samples < 0:
         raise ValueError(f"samples must be a non-negative int, got {samples!r}")
-    if frames != -(-samples // SAMPLES_PER_FRAME):
-        raise ValueError(f"{frames} frames do not cover {samples} samples at "
-                         f"{SAMPLES_PER_FRAME} samples per frame")
+    if frames != lattice_frames(samples):
+        raise ValueError(f"{frames} frames do not match the {lattice_frames(samples)}-frame "
+                         f"lattice of {samples} samples")
     terms = record["terms"]
     if set(terms) != set(TERMS):
         raise ValueError(f"terms must be exactly {list(TERMS)}, got {sorted(terms)}")
@@ -424,7 +467,7 @@ def write_label_set(
         "inputs": dict(inputs),
         "code_commit": code_commit,
     })
-    _validate_inputs(inputs)
+    _validate_inputs(inputs, parents[0])
     if inputs["row_set"] != PROVENANCE_SLICE:
         raise ValueError(f"a label set labels {PROVENANCE_SLICE}, "
                          f"not {inputs['row_set']!r}")

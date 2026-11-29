@@ -408,5 +408,23 @@ def test_a_window_with_nothing_labelled_gives_the_loss_a_finite_zero():
     logits = torch.randn(1, 125, NUM_STUDENT_CLASSES)
 
     loss = dl.sukun_frame_ce(logits, torch.from_numpy(labels)[None], torch.from_numpy(mask)[None])
-
     assert loss.item() == 0.0
+
+
+# --- regressions: the lattice is the extractor's, not ceil(samples / 640) (reviewer r4 R4.1) --
+
+
+def test_a_whole_item_clip_uses_the_extractors_lattice_length(tmp_path):
+    assert tl.lattice_frames(66_287) == 103
+
+    body = {"status": "labelled", "skip_reason": None, "frames": 103, "words": [],
+            "terms": _terms()}
+    record = tl.make_record(
+        {"split": "clean", "shard_file": "s", "row": 1}, "ef" * 32, body,
+        reference="بَن", offsets=[0, 3], pauses=[], span=None, samples=66_287)
+    tl.validate_record(record)
+    tl.write_label_shard([record], tmp_path / "s.jsonl.gz")
+    assert list(tl.read_label_shard(tmp_path / "s.jsonl.gz")) == [record]
+
+    with pytest.raises(ValueError):
+        tl.validate_record(dict(record, frames=104))

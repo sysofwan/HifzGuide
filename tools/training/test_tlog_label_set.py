@@ -46,8 +46,13 @@ INPUTS = {
     "identification_sha256": "34" * 32,
     "phonetizer_version": "1.0.0",
     "posteriors": {
-        "protocol": "whole-item", "model_ref": "obadx/muaalem-model-v3_2",
-        "weights_dtype": "float16", "device_type": "cuda", "autocast": "off", "batch_size": 8,
+        "protocol": "whole-item",
+        "model_ref": BASE["path"],
+        "fingerprint": {
+            "model": BASE["name"], "mode": "whole-spans", "weights_dtype": "bf16",
+            "batch_size": 8, "device_type": "cuda", "autocast": False,
+            "policy": "fp32-features-v1",
+        },
     },
 }
 COMMIT = "a" * 40
@@ -452,6 +457,36 @@ def test_a_window_pass_cannot_certify_whole_item_labels(tmp_path):
         _write(tmp_path, inputs={**INPUTS, "posteriors": posteriors})
 
     assert _writes_nothing(tmp_path)
+
+
+@pytest.mark.parametrize("field", ["model", "mode", "weights_dtype", "batch_size",
+                                   "device_type", "autocast", "policy"])
+def test_every_posterior_fingerprint_field_must_be_meaningful(tmp_path, field):
+    fingerprint = {**INPUTS["posteriors"]["fingerprint"], field: None}
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, inputs={
+            **INPUTS, "posteriors": {**INPUTS["posteriors"], "fingerprint": fingerprint}})
+
+    assert _writes_nothing(tmp_path)
+
+
+def test_a_posterior_producer_other_than_the_base_teacher_is_refused(tmp_path):
+    posteriors = {**INPUTS["posteriors"], "model_ref": H448["path"]}
+
+    with pytest.raises(ValueError):
+        _write(tmp_path, inputs={**INPUTS, "posteriors": posteriors})
+
+    assert _writes_nothing(tmp_path)
+
+
+def test_the_posterior_fingerprint_matches_the_dial_producer_contract():
+    from training.decoding import INFERENCE_POLICY, SPANS
+
+    fingerprint = INPUTS["posteriors"]["fingerprint"]
+
+    assert fingerprint["mode"] == SPANS
+    assert fingerprint["policy"] == INFERENCE_POLICY
 
 
 # --- the full seam: labeller -> set -> loader -> window -> loss (integrator r1 I1.5) --------

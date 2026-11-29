@@ -671,7 +671,16 @@ class DecodeFingerprint:
     tau_s: float | None = None
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        """The stored record: ``tau_s`` only when the decode had a gate.
+
+        A 43-class decode has none, and every artifact stored before the arms has no field
+        for one; omitting it keeps those records' key set, so a frozen-protocol check still
+        matches. Every reader treats a missing ``tau_s`` as None.
+        """
+        record = asdict(self)
+        if self.tau_s is None:
+            del record["tau_s"]
+        return record
 
     @classmethod
     def from_dict(cls, record: dict | None, source: str) -> "DecodeFingerprint":

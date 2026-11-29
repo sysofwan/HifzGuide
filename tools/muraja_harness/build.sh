@@ -26,7 +26,10 @@
 #      transcribe_checks instead takes the transcriber's own sources plus the `+iOS` model files
 #      verbatim (the linux_sources filter drops those), as Muraja's tools/run_transcribe.sh does;
 #   4. rename ScoringParameters.forMode to shippedForMode and isSoftMismatch to
-#      shippedIsSoftMismatch in each grading scratch copy (scoring.swift replaces both); in the
+#      shippedIsSoftMismatch in each grading scratch copy (scoring.swift replaces both); the FT
+#      folds (#338) rename QuranDatabase.phonemes (reference) and cleanTranscription and
+#      transcription(ofQuery:) (heard) to shipped*, so each side's folds land on its raw text and
+#      Muraja's normalization stays untouched; in the
 #      log replay's, drop replay_log.swift's @main (log_replay.swift is the entry point) and point
 #      the word scorer's logger at log_replay.swift's GradeLineLogger, which keeps the grade lines
 #      a device log holds; each edit must happen exactly once; transcribe_checks takes no edit;
@@ -93,6 +96,21 @@ build_binary() {
     'func isSoftMismatch(_ a: Unicode.Scalar, _ b: Unicode.Scalar, softPairsEnabled: Bool) -> Bool {' \
     's/^func isSoftMismatch(/func shippedIsSoftMismatch(/'
   test "$(cat "$src"/*.swift | grep -c 'func isSoftMismatch(')" = 0
+  # The FT folds (#338) land on the raw text of each side: the word scorer reads a group's
+  # expected haraka off the raw reference, and the heard cleaning drops ؙ as noise before any
+  # normalization. scoring.swift wraps these three entry points; normalization is Muraja's own.
+  edit_once "$src/QuranDatabase.swift" \
+    '  func phonemes(surah: Int, ayah: Int) -> String? {' \
+    's/^  func phonemes(surah: Int, ayah: Int)/  func shippedPhonemes(surah: Int, ayah: Int)/'
+  edit_once "$src/TranscriptionCleaning.swift" \
+    '  static func cleanTranscription(_ text: String) -> String {' \
+    's/^  static func cleanTranscription(/  static func shippedCleanTranscription(/'
+  edit_once "$src/TranscriptionCleaning.swift" \
+    '  static func transcription(ofQuery raw: String) -> HeardText {' \
+    's/^  static func transcription(ofQuery raw: String)/  static func shippedTranscription(ofQuery raw: String)/'
+  test "$(cat "$src"/*.swift | grep -c 'func phonemes(surah: Int, ayah: Int) -> String?')" = 0
+  test "$(cat "$src"/*.swift | grep -c 'func cleanTranscription(')" = 0
+  test "$(cat "$src"/*.swift | grep -c 'func transcription(ofQuery')" = 0
   if [ -f "$src/replay_log.swift" ]; then
     edit_once "$src/replay_log.swift" '@main' 's/^@main$//'
     edit_once "$src/QuranFollowAlong+WordScoring.swift" 'private let scoringLogger = Logger(' \

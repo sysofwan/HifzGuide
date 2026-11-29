@@ -27,9 +27,9 @@
 #      verbatim (the linux_sources filter drops those), as Muraja's tools/run_transcribe.sh does;
 #   4. rename ScoringParameters.forMode to shippedForMode and isSoftMismatch to
 #      shippedIsSoftMismatch in each grading scratch copy (scoring.swift replaces both); the FT
-#      folds (#338) rename normalizePhonemes, QuranDatabase.phonemes, cleanTranscription and
-#      transcription(ofQuery:) to shipped* there too, because the folds must reach the raw
-#      reference and heard text, not only the normalized strings; in the
+#      folds (#338) rename QuranDatabase.phonemes (reference) and cleanTranscription and
+#      transcription(ofQuery:) (heard) to shipped*, so each side's folds land on its raw text and
+#      Muraja's normalization stays untouched; in the
 #      log replay's, drop replay_log.swift's @main (log_replay.swift is the entry point) and point
 #      the word scorer's logger at log_replay.swift's GradeLineLogger, which keeps the grade lines
 #      a device log holds; each edit must happen exactly once; transcribe_checks takes no edit;
@@ -96,14 +96,9 @@ build_binary() {
     'func isSoftMismatch(_ a: Unicode.Scalar, _ b: Unicode.Scalar, softPairsEnabled: Bool) -> Bool {' \
     's/^func isSoftMismatch(/func shippedIsSoftMismatch(/'
   test "$(cat "$src"/*.swift | grep -c 'func isSoftMismatch(')" = 0
-  # scoring.swift wraps Muraja's normalization with the scoring's FT folds (#338).
-  edit_once "$src/PhonemeNormalization.swift" \
-    'func normalizePhonemes(_ text: String, keepingHaraka: Bool = false) -> PhonemeNormalization {' \
-    's/^func normalizePhonemes(/func shippedNormalizePhonemes(/'
-  test "$(cat "$src"/*.swift | grep -c 'func normalizePhonemes(')" = 0
-  # The rare-mark fold must also reach the raw reference and heard text: the word scorer reads a
-  # group's expected haraka off the raw character, and the cleaning drops ؙ as noise before
-  # normalization. scoring.swift wraps these three entry points with shipped* counterparts.
+  # The FT folds (#338) land on the raw text of each side: the word scorer reads a group's
+  # expected haraka off the raw reference, and the heard cleaning drops ؙ as noise before any
+  # normalization. scoring.swift wraps these three entry points; normalization is Muraja's own.
   edit_once "$src/QuranDatabase.swift" \
     '  func phonemes(surah: Int, ayah: Int) -> String? {' \
     's/^  func phonemes(surah: Int, ayah: Int)/  func shippedPhonemes(surah: Int, ayah: Int)/'

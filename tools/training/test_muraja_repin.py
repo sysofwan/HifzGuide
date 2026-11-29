@@ -95,11 +95,11 @@ def test_the_build_script_compiles_the_replay_session_and_edits_only_the_known_s
     # replay_log.swift at 028bc51 calls makeReplaySession (tools/replay_session.swift); a checkout
     # at 99c326f has no such file, and its build must not change
     assert re.search(r'(-f|-e)\s+"?\$CHECKOUT/tools/replay_session\.swift"?', script)
-    # The scratch copy's edits are exactly these: the two scoring hooks, the FT folds' four text
-    # entry points (#338), and the log replay's @main and logger. A new edit must be reviewed here.
+    # The scratch copy's edits are exactly these: the two scoring hooks, the FT folds' three raw
+    # text entry points (#338), and the log replay's @main and logger. A new edit must be reviewed.
     assert sorted(re.findall(r'edit_once "\$src/([^"]+)"', script)) == sorted([
-        "FollowAlongTypes.swift", "PhonemeSifat.swift", "PhonemeNormalization.swift",
-        "QuranDatabase.swift", "TranscriptionCleaning.swift", "TranscriptionCleaning.swift",
+        "FollowAlongTypes.swift", "PhonemeSifat.swift", "QuranDatabase.swift",
+        "TranscriptionCleaning.swift", "TranscriptionCleaning.swift",
         "replay_log.swift", "QuranFollowAlong+WordScoring.swift",
     ])
 

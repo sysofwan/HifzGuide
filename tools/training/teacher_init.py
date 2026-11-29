@@ -75,6 +75,7 @@ from pathlib import Path
 
 import torch
 
+from training import lineage
 from training.distill_student import (
     PRESETS,
     TEACHER_HIDDEN_SIZE,
@@ -898,6 +899,13 @@ def main() -> None:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
+    # the initialised checkpoint is a sub-network of the base teacher and nothing else (#334,
+    # ADR-0014): assemble and check the record before any GPU work, and write it before the
+    # checkpoint it describes, so an excluded input leaves neither artifact behind
+    parents = [lineage.base_parent()]
+    data_slices = [{"name": "audio_root", "path": str(args.audio_root)}]
+    lineage.require_clean({"parents": parents, "data_slices": data_slices})
+
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is required")
     device = torch.device("cuda")
@@ -956,6 +964,12 @@ def main() -> None:
         report["random_init"] = initial_agreement(random_student, teacher, batches)
         del random_student
 
+    # the manifest sits beside the checkpoint for the run that consumes it with --init-from,
+    # named for this step so a training run in the same directory keeps its own record, and
+    # written first: it must never describe a checkpoint that was already published (#334)
+    lineage.write_provenance(
+        args.out.parent, kind="train", parents=parents, data_slices=data_slices,
+        source="audio-root", filename="provenance.init.json")
     write_checkpoint(args.out, student, spec, report)
 
     if args.json:

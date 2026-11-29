@@ -383,8 +383,10 @@ number this work is accountable for. See ADR-0010.
   40 ms frames (`--hop-seconds 2.56` = 64 frames), so a label frame maps onto exactly one
   window frame; a scheduled tlog row with no label record refuses the run. Run
   `--time-steps 200` first: it writes `timing.json` (steps/s and the projected wall time) and
-  no checkpoint. A 44-class checkpoint decodes through `Decoder.load(..., tau_s=...)`, the
-  sukun gate the arm chose.
+  no checkpoint. Give the gate its own scratch `--out-dir` — the timed prefix also writes the
+  run's provenance, `run_config.json` and `metrics.jsonl`, which a real run must not share. A
+  44-class checkpoint decodes through `Decoder.load(..., tau_s=...)`, the sukun gate the arm
+  chose.
 
 - **`distill_train`** — frozen bf16 teacher online, the `whole_clip_phoneme` VRAM preflight,
   and a resume guard that refuses a config differing from the checkpoint's. Defaults are

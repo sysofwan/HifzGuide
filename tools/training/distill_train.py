@@ -206,6 +206,11 @@ class TrainConfig:
                 f"the {self.arm!r} arm trains the labeller's frame labels, so "
                 "label_ce_weight is required: #345 pre-registers it"
             )
+        if not self.label_terms and self.label_ce_weight is not None:
+            raise ValueError(
+                f"label_ce_weight is set but the {self.arm or 'no'} arm trains no label "
+                "terms: the run would record a CE weight it never applied"
+            )
         if self.label_terms:
             hop_samples = int(tl.SAMPLE_RATE * self.hop_seconds)
             if hop_samples % tl.SAMPLES_PER_FRAME:
@@ -1565,7 +1570,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="run this many steps and report steps/s plus the projected wall time in "
         "timing.json, then stop: the 200-step timing gate (#346). No checkpoint, no eval. "
-        "0 (the default) runs the whole way.",
+        "Use a scratch --out-dir: the timed prefix writes the run's provenance, run_config "
+        "and metrics.jsonl there, and a real run must not share them. 0 (the default) runs "
+        "the whole way.",
     )
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--budget-gib", type=float, default=DEFAULT_VRAM_BUDGET_GIB)
@@ -1620,12 +1627,15 @@ def main() -> None:
         augment = recipe_record()
 
     label_terms = tl.ARM_TERMS.get(args.arm, ())
+    if args.arm and args.init_from is None:
+        raise SystemExit(
+            f"--arm {args.arm} is warm-started from h448 and needs --init-from: an arm "
+            "trained from scratch is a different experiment"
+        )
     if label_terms:
         missing = []
         if not args.label_set:
             missing.append("--label-set")
-        if args.init_from is None:
-            missing.append("--init-from")
         if args.label_ce_weight is None:
             missing.append("--label-ce-weight")
         if not args.mix:
@@ -1635,10 +1645,10 @@ def main() -> None:
                 f"--arm {args.arm} trains the labeller's frame labels and needs "
                 f"{', '.join(missing)}"
             )
-    elif args.label_set:
+    elif args.label_set or args.label_ce_weight is not None:
         label_arms = ", ".join(arm for arm, terms in tl.ARM_TERMS.items() if terms)
         raise SystemExit(
-            f"--label-set needs a label-training --arm ({label_arms}); "
+            f"--label-set and --label-ce-weight need a label-training --arm ({label_arms}); "
             f"--arm {args.arm or 'none'} trains no label CE"
         )
 

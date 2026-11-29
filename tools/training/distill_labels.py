@@ -6,10 +6,13 @@ the row that produced them -- ``(split, shard_file, row)``. The mixed stream
 (:class:`training.distill_mixed.MixedWindowDataset`) already walks exactly those rows, so the
 join is a lookup by that key at the window's start sample.
 
-**A shard is read once, on first use**, and kept for the run: the schedule replays a shard's
-rows together, so one read per shard is the whole cost, and no caller ever holds the set in
-memory. ``load_label_shard`` verifies the shard against the manifest's digest, so a label file
-that changed after the set was published refuses the run rather than training on it.
+**A shard is read once, on first use, and the cache is bounded.** The schedule streams
+``interleave_width`` shards at once (8 in the committed schedule), one row each per round, so
+a window asks for one of only a few shards and a shard is re-touched until it is exhausted and
+never again. The cache keeps a small multiple of that width (least recently used first out),
+so the label set is read lazily and never held in memory whole. ``load_label_shard`` verifies
+the shard against the manifest's digest, so a label file that changed after the set was
+published refuses the run rather than training on it.
 
 **A scheduled row with no record raises.** The schedule and the label set must name the same
 row set -- ``tlog.training.v2`` for both -- and a row the labeller never saw means the two were
@@ -22,12 +25,18 @@ Tadabur windows carry no labels at all; :meth:`LabelJoin.none` is the pair they 
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
 
 import torch
 
 from training import tlog_labels as tl
 from training.distill_student import DEPLOYED_LOGIT_FRAMES
+
+#: The reader interleaves ``interleave_width`` shards (8 in the committed schedule), so a
+#: window only ever asks for one of those few and the working set is small; the cache is a
+#: small multiple of it so a round-robin pass never evicts a shard it reads again.
+SHARD_CACHE_SIZE = 32
 
 
 class LabelJoin:
@@ -47,15 +56,19 @@ class LabelJoin:
         self.terms = tuple(terms)
         # The format and term channels are checked once, here, before any audio is decoded.
         tl.read_label_manifest(self.manifest_path)
-        self._shards: dict[tuple[str, str], dict[int, dict]] = {}
+        self._shards: OrderedDict[tuple[str, str], dict[int, dict]] = OrderedDict()
 
     def _records(self, split: str, shard_file: str) -> dict[int, dict]:
         key = (split, shard_file)
         records = self._shards.get(key)
-        if records is None:
-            records = self._shards[key] = tl.load_label_shard(
-                self.manifest_path, split, shard_file
-            )
+        if records is not None:
+            self._shards.move_to_end(key)
+            return records
+        if len(self._shards) >= SHARD_CACHE_SIZE:
+            self._shards.popitem(last=False)
+        records = self._shards[key] = tl.load_label_shard(
+            self.manifest_path, split, shard_file
+        )
         return records
 
     def window(

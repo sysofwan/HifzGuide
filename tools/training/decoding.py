@@ -664,6 +664,11 @@ class DecodeFingerprint:
     device_type: str
     autocast: bool
     policy: str = INFERENCE_POLICY
+    # The sukun gate a 44-class student's decode used: it decides every frame the fold calls
+    # blank, i.e. the whole string, so two decodes at different gates are not comparable. A
+    # 43-class decode has no gate (None). Stored records written before #346 lack the field
+    # and are read as None, which is what they were.
+    tau_s: float | None = None
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -678,10 +683,15 @@ class DecodeFingerprint:
                 "against. Regenerate it with the current tools."
             )
         expected = {f.name for f in fields(cls)}
-        if set(record) != expected:
+        unknown = sorted(set(record) - expected)
+        # `tau_s` arrived with the 44-class arms (#346); every artifact stored before it is
+        # a 43-class decode and carries no gate, so a missing field is that None, not a
+        # malformed record.
+        missing = sorted(expected - set(record) - {"tau_s"})
+        if unknown or missing:
             raise ValueError(
-                f"{source} has a malformed decode fingerprint: fields {sorted(record)}, "
-                f"expected {sorted(expected)}."
+                f"{source} has a malformed decode fingerprint: unknown fields {unknown}, "
+                f"missing {missing}."
             )
         return cls(**record)
 
@@ -690,7 +700,8 @@ class DecodeFingerprint:
         mismatched = [
             f"{name}: {getattr(self, name)!r} vs {getattr(other, name)!r}"
             for name in (
-                "policy", "mode", "weights_dtype", "batch_size", "device_type", "autocast"
+                "policy", "mode", "weights_dtype", "batch_size", "device_type", "autocast",
+                "tau_s",
             )
             if getattr(self, name) != getattr(other, name)
         ]
@@ -894,6 +905,7 @@ class Decoder:
             batch_size=self.batch_size,
             device_type=self.device.type,
             autocast=self.autocast,
+            tau_s=self.tau_s,
         )
 
     @classmethod

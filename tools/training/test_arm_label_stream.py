@@ -171,8 +171,8 @@ def test_the_64_frame_hop_maps_clip_frames_onto_window_frames_exactly(
     items = list(_dataset(tmp_path, fake, _write_set(tmp_path, fake), arm, mix=SMALL_MIX))
 
     found = {}
-    for teacher, _, _, _, mask in items:
-        if _clip_of(teacher, fake) == ("clean", CLEAN_A, 0):
+    for teacher, _, source, _, mask in items:
+        if int(source) == dm.SOURCE_TLOG and _clip_of(teacher, fake) == ("clean", CLEAN_A, 0):
             found[_start_of(teacher, fake)] = np.flatnonzero(mask.numpy()).tolist()
     assert found == frames
 

@@ -405,7 +405,8 @@ def _arm_flags(tmp_path, arm: str = "labels", *, omit: tuple[str, ...] = ()) -> 
         "--hop-seconds": "2.56",
     }
     if tl.ARM_TERMS[arm]:
-        flags["--label-set"] = str(_write(tmp_path / "set"))
+        manifest = tmp_path / "set" / tl.MANIFEST_NAME
+        flags["--label-set"] = str(manifest if manifest.exists() else _write(tmp_path / "set"))
         flags["--label-ce-weight"] = "0.25"
     return [part for flag, value in flags.items() if flag not in omit for part in (flag, value)]
 

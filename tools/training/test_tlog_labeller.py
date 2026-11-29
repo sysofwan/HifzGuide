@@ -536,3 +536,17 @@ def test_nonfinite_posteriors_skip_as_nonfinite_margin():
 
     assert (body["status"], body["skip_reason"]) == ("skipped", "nonfinite_margin")
     assert (body["frames"], body["words"], body["terms"]) == (4, [], NO_TERMS)
+
+
+def test_sparse_posteriors_with_negative_infinity_are_labelled():
+    # -inf is the correct log-probability of an impossible class, not a numerical failure
+    posteriors = np.full((6, NUM_PHONEME_CLASSES), -np.inf)
+    for frame, char in enumerate([B, FATHA, N, "_", "_", "_"]):
+        posteriors[frame, _id(char)] = 0.0
+
+    body = tl.label_item(posteriors, "بَن", (0, 3), unsure_margin=TAU,
+                         flipped=[False], max_sukun_frames=CAP)
+
+    assert (body["status"], body["skip_reason"]) == ("labelled", None)
+    assert _rules(body) == ["agree"]
+    assert body["terms"] == {"sub": [], "sukun": [[3, 2, SUKUN_ID]], "blank": [[5, 1, 0]]}

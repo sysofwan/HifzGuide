@@ -116,8 +116,13 @@ def label_item(
     the look slice, and a silent default would bake a guess into a persisted label set.
     """
     log_posteriors = np.asarray(log_posteriors, dtype=np.float64)
-    if log_posteriors.ndim == 2 and not np.isfinite(log_posteriors).all():
-        # A NaN/Inf posterior is a numerical failure, not a duration one: name it.
+    if log_posteriors.ndim == 2 and (
+        np.isnan(log_posteriors).any()
+        or np.isposinf(log_posteriors).any()
+        or not np.isfinite(log_posteriors).any(axis=-1).all()
+    ):
+        # -inf is a legitimate log-probability of an impossible class; NaN, +inf, and a frame
+        # with no finite class at all are numerical failures, not duration ones.
         return _skipped(int(log_posteriors.shape[0]), "nonfinite_margin")
     graded = fold_to_grading(log_posteriors)
     frames = int(graded.shape[0])

@@ -33,14 +33,17 @@ A run reads only ``fresh_dir/look.jsonl``, ``meta.json`` and ``provenance.json``
 ``fresh.confirm.*`` manifests are never opened.
 
 The draw takes the teacher's decode per row and the reference provider as arguments, so this
-module never loads a model and never phonetizes: the caller owns both (the CLI reads the look
-identification tree, :func:`tadabur.tlog_pool.read_ident_tree`).
+module never loads a model and never phonetizes: the caller owns both. The CLI reads the teacher's
+spans from the fresh **decode** tree ``tlog_fresh.decode`` writes and the labels and word windows
+from the fresh **identification** tree ``tlog_fresh.identify`` writes, joined on the row key.
+Rows the panel cannot phrase from one ayah are skipped and counted in the manifest: straddling
+spans, unlabelled rows, and rows with no decode (above D_max).
 
 Usage (from ``tools/``; the last line, on a real slice, writes the committed panel)::
 
   python -m tadabur.truth_panel draw --fresh-dir /scratch/fresh --out-dir /scratch/panel \\
-      --seed S --random 40 --teacher-flagged 40 --teacher-passed 40 \\
-      --ident-dir tadabur/tlog/ident
+      --decodes-dir /scratch/fresh-decodes --ident-dir /scratch/ident \\
+      --seed S --random 40 --teacher-flagged 40 --teacher-passed 40
 
   python -m tadabur.tashkeel_audit_ui --panel tadabur/truth_panel/worklist.jsonl \\
       --clip-cache /root/scratch/tlog/fresh-clips --host 0.0.0.0
@@ -135,21 +138,45 @@ def _frame_item(row: Mapping, reference: str, offsets: Sequence[int], teacher: s
     return item
 
 
-def build_frame(look_rows: Iterable[Mapping], decodes: Mapping[tuple, str], *,
-                reference_of: Callable[[Mapping], tuple]) -> list[dict]:
-    """Every item of every look row, in row-key then reference order.
+class UnphraseableRow(ValueError):
+    """A look row the reference provider cannot phrase from one ayah: the draw skips it.
 
-    ``decodes`` maps a row key to the teacher's whole-clip decode; ``reference_of(row)`` returns
-    ``(reference, word_offsets, tanween)`` for the row's clip, the caller owning the phonetizer.
-    A row with no decode is refused rather than drawn without its teacher output."""
+    The provider raises it for a straddling span, an unlabelled row or ayat the phonetizer
+    refuses, so one bad row never aborts a whole slice's draw."""
+
+
+def _skip_reason(row: Mapping, decodes: Mapping[tuple, str]) -> str | None:
+    """Why the look row yields no item, or ``None`` when it does."""
+    if row.get("straddles"):
+        return "straddles"
+    if row.get("assigned_label") is None:
+        return "no_ayah"
+    if tlog_pool.row_key(row) not in decodes:
+        return "not_decoded"
+    return None
+
+
+def _phrase(look_rows: Iterable[Mapping], decodes: Mapping[tuple, str],
+            reference_of: Callable[[Mapping], tuple]) -> tuple[list[dict], dict[str, int]]:
+    """The frame and the skipped-row counts, in row-key then reference order.
+
+    A row the manifest marks as straddling or unlabelled, a row with no decode (above D_max),
+    and a row its provider calls :class:`UnphraseableRow` are skipped and counted: a real slice
+    holds all three, and they are not the panel's population."""
     frame: list[dict] = []
+    skipped: dict[str, int] = {}
     for row in sorted(look_rows, key=tlog_pool.row_key):
-        key = tlog_pool.row_key(row)
-        if key not in decodes:
-            raise ValueError(f"{key} has no teacher decode; the draw cannot flag it")
-        reference, offsets, tanween = reference_of(row)
+        reason = _skip_reason(row, decodes)
+        if reason is None:
+            try:
+                reference, offsets, tanween = reference_of(row)
+            except UnphraseableRow:
+                reason = "unphraseable"
+        if reason is not None:
+            skipped[reason] = skipped.get(reason, 0) + 1
+            continue
         offsets = list(offsets)
-        teacher = decodes[key]
+        teacher = decodes[tlog_pool.row_key(row)]
         sites = _sites(reference, offsets, list(tanween))
         sites_words = {_word_of(offsets, index) for index, _ in sites}
         placed = [
@@ -163,7 +190,17 @@ def build_frame(look_rows: Iterable[Mapping], decodes: Mapping[tuple, str], *,
             for word_index in range(len(offsets) - 1) if word_index not in sites_words
         ]
         frame += [item for _, _, item in sorted(placed, key=lambda entry: entry[:2])]
-    return frame
+    return frame, dict(sorted(skipped.items()))
+
+
+def build_frame(look_rows: Iterable[Mapping], decodes: Mapping[tuple, str], *,
+                reference_of: Callable[[Mapping], tuple]) -> list[dict]:
+    """Every item of every drawable look row, in row-key then reference order.
+
+    ``decodes`` maps a row key to the teacher's whole-clip decode; ``reference_of(row)`` returns
+    ``(reference, word_offsets, tanween)`` for the row's clip, the caller owning the phonetizer.
+    A row with no decode is skipped, not drawn without its teacher output."""
+    return _phrase(look_rows, decodes, reference_of)[0]
 
 
 # --- the draw -----------------------------------------------------------------------------------
@@ -216,6 +253,8 @@ def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
     once, with every membership, and each stratum keeps its own weight."""
     sizes = _checked_sizes(sizes)
     items = sorted(frame, key=lambda item: item["item_id"])
+    if not items:
+        raise ValueError("the frame holds no items; nothing can be drawn")
     if len({item["item_id"] for item in items}) != len(items):
         raise ValueError("two frame items share an id")
     flagged = {item["item_id"]: bool(is_flagged(item)) for item in items}
@@ -247,6 +286,8 @@ def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
     for name in STRATA:
         for item_id in chosen[name]:
             memberships.setdefault(item_id, []).append(name)
+    if not memberships:
+        raise ValueError("the sizes draw no items; the panel would be empty")
     return {
         "seed": seed,
         "sizes": sizes,
@@ -261,6 +302,7 @@ def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
             "row": by_id[item_id]["row"],
             "group_key": by_id[item_id]["group_key"],
             "group_items": len(groups[by_id[item_id]["group_key"]]),
+            "teacher": by_id[item_id]["teacher"],
             **_place_of(by_id[item_id]),
         } for item_id in sorted(memberships)],
     }
@@ -308,10 +350,11 @@ def _draw_slice(out_dir: Path, *, fresh_dir: Path, decodes: Mapping[tuple, str],
     """Draw and write the manifest, the blind worklist and the run's provenance."""
     look_path = Path(fresh_dir) / "look.jsonl"
     look_rows = read_jsonl(look_path)
-    frame = build_frame(look_rows, decodes, reference_of=reference_of)
+    frame, skipped = _phrase(look_rows, decodes, reference_of)
     manifest = {
         **draw_panel(frame, seed=seed, sizes=sizes, is_flagged=is_flagged),
         "synthetic": synthetic,
+        "skipped": skipped,
         "look_manifest_sha256": sha256_file(look_path),
         "amendment_sha256": amendment_sha256,
     }
@@ -357,38 +400,54 @@ def _flagged_by_disagreement(item: dict) -> bool:
     return item["teacher"] != item["reference"]
 
 
-def _look_inputs(ident_dir: Path) -> tuple[dict[tuple, str], Callable[[Mapping], tuple]]:
-    """The look identification tree as the teacher decodes and the clip reference provider."""
+def _look_inputs(decodes_dir: Path, ident_dir: Path
+                 ) -> tuple[dict[tuple, str], Callable[[Mapping], tuple]]:
+    """The fresh look slice's teacher decodes and its clip reference provider.
+
+    The decodes come from the **decode** tree ``tlog_fresh.decode`` writes
+    (``<decodes-dir>/fresh.look``): its rows alone carry ``spans``. The labels and word windows
+    come from the **identification** tree (``<ident-dir>/fresh.look``); the two are joined on
+    the row key."""
     from .listening_session import uthmani_tanween  # lazy: quran-transcript
     from .waqf_segments import hafs_segment_reference, uthmani_words
 
-    ident_rows = tlog_pool.read_ident_tree("look", ident_dir=Path(ident_dir))
-    by_key: dict[tuple, dict] = {}
-    for row in ident_rows:
-        key = tlog_pool.row_key(row)
-        if key in by_key:
-            raise ValueError(f"{key} appears twice in the look identification tree")
-        by_key[key] = row
-    decodes = {key: row["spans"] for key, row in by_key.items() if row.get("spans") is not None}
+    role = tlog_fresh.FRESH_ROLES[0]
+    decoded = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(decodes_dir)),
+                          "fresh decode tree")
+    ident = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(ident_dir)),
+                        "fresh ident tree")
+    decodes = {key: row["spans"] for key, row in decoded.items() if row.get("spans") is not None}
     realized = hafs_segment_reference()
     tanween_of = uthmani_tanween()
 
     def reference_of(row: Mapping) -> tuple:
         key = tlog_pool.row_key(row)
-        ident = by_key.get(key)
-        if ident is None:
-            raise ValueError(f"{key} is not in the look identification tree")
-        label, word_from, word_to = ident["assigned_label"], ident["word_from"], ident["word_to"]
-        if label is None or word_from is None or ident["straddles"]:
-            raise ValueError(f"{key} has no single-ayah reference: label {label!r}, words "
-                             f"{word_from}..{word_to}, straddles {ident['straddles']}")
+        facts = ident.get(key)
+        if facts is None:
+            raise UnphraseableRow(f"{key} is not in the fresh ident tree")
+        label, word_from, word_to = (facts["assigned_label"], facts["word_from"],
+                                     facts["word_to"])
+        if label is None or word_from is None or facts["straddles"]:
+            raise UnphraseableRow(f"{key} has no single-ayah reference: label {label!r}, "
+                                  f"words {word_from}..{word_to}")
         window = uthmani_words(label)[word_from:word_to + 1]
         if not window:
-            raise ValueError(f"{key}'s word window {word_from}..{word_to} is empty")
+            raise UnphraseableRow(f"{key}'s word window {word_from}..{word_to} is empty")
         reference, offsets = realized(window)
         return reference, offsets, tanween_of(label)[word_from:word_to + 1]
 
     return decodes, reference_of
+
+
+def _by_row_key(rows: Iterable[Mapping], where: str) -> dict[tuple, Mapping]:
+    """A tree's rows by their row key, refusing a row that appears twice."""
+    by_key: dict[tuple, Mapping] = {}
+    for row in rows:
+        key = tlog_pool.row_key(row)
+        if key in by_key:
+            raise ValueError(f"{key} appears twice in the {where}")
+        by_key[key] = row
+    return by_key
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -401,9 +460,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="the tlog/fresh directory holding look.jsonl and meta.json")
     draw.add_argument("--out-dir", type=Path, required=True,
                       help="where draw.json, worklist.jsonl and provenance.json are written")
+    draw.add_argument("--decodes-dir", type=Path, default=None,
+                      help="the fresh decode tree directory (tlog_fresh.decode's out-dir): "
+                           "its fresh.look rows carry the teacher's spans")
     draw.add_argument("--ident-dir", type=Path, default=tlog_pool.IDENT_DIR,
-                      help="the identification tree of the look slice (default: "
-                           f"{tlog_pool.IDENT_DIR})")
+                      help="the fresh identification tree directory (tlog_fresh.identify's "
+                           f"out-dir), default: {tlog_pool.IDENT_DIR}")
     draw.add_argument("--seed", default=None, help="the draw's salt; a re-draw needs it")
     draw.add_argument("--random", dest="random_size", type=int, default=None,
                       help="the random stratum's size")
@@ -428,11 +490,12 @@ def main(argv: list[str] | None = None) -> int:
              "teacher_passed": args.teacher_passed_size}
     missing = [flag for flag, value in (("--seed", args.seed), ("--random", args.random_size),
                                         ("--teacher-flagged", args.teacher_flagged_size),
-                                        ("--teacher-passed", args.teacher_passed_size))
+                                        ("--teacher-passed", args.teacher_passed_size),
+                                        ("--decodes-dir", args.decodes_dir))
                if value is None]
     if missing:
         parser.error(f"draw needs {', '.join(missing)}")
-    decodes, reference_of = _look_inputs(args.ident_dir)
+    decodes, reference_of = _look_inputs(args.decodes_dir, args.ident_dir)
     _draw_slice(args.out_dir, fresh_dir=args.fresh_dir, decodes=decodes,
                 reference_of=reference_of, seed=args.seed, sizes=sizes,
                 is_flagged=_flagged_by_disagreement, amendment_sha256=amendment_sha256,

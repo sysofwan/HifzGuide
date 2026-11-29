@@ -416,3 +416,105 @@ def test_the_draw_never_opens_a_sealed_confirm_manifest(tmp_path, monkeypatch):
 
     assert any(name.endswith("look.jsonl") for name in opened)  # the spy sees reads
     assert not [name for name in opened if "confirm" in name]
+
+
+# --- the CLI's real inputs: the fresh decode tree joined to the ident tree ---------------------
+
+
+def _write_tree(directory: Path, rows: list[dict]) -> Path:
+    """A fresh role's tree the way ``tlog_pool.write_trees`` lays it out."""
+    import gzip
+
+    from tadabur import tlog_fresh
+
+    path = Path(directory) / tlog_fresh.FRESH_ROLES[0] / "clean.jsonl.gz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return Path(directory)
+
+
+def _keyed(row: dict, **fields) -> dict:
+    return {"split": row["split"], "shard_file": row["shard_file"], "row": row["row"], **fields}
+
+
+def _stub_phonetizer(monkeypatch) -> None:
+    """The reference provider's phonetizer, on the synthetic two-word reference."""
+    from tadabur import listening_session, waqf_segments
+
+    monkeypatch.setattr(waqf_segments, "uthmani_words",
+                        lambda label: [fx.REFERENCE.split()[0], fx.REFERENCE.split()[1]])
+    monkeypatch.setattr(waqf_segments, "hafs_segment_reference",
+                        lambda: lambda words: (fx.REFERENCE, list(fx.OFFSETS)))
+    monkeypatch.setattr(listening_session, "uthmani_tanween",
+                        lambda: lambda label: list(fx.TANWEEN))
+
+
+def _cli_draw(tmp_path: Path, fresh: Path, decodes_dir: Path, ident_dir: Path) -> dict:
+    truth_panel.main([
+        "draw", "--fresh-dir", str(fresh), "--out-dir", str(tmp_path / "panel"),
+        "--decodes-dir", str(decodes_dir), "--ident-dir", str(ident_dir),
+        "--allow-synthetic", "--seed", SEED, "--random", "4", "--teacher-flagged", "4",
+        "--teacher-passed", "4"])
+    return json.loads((tmp_path / "panel" / "draw.json").read_text(encoding="utf-8"))
+
+
+def test_the_cli_draws_from_the_fresh_decode_tree_joined_to_the_ident_tree(tmp_path, monkeypatch):
+    fresh = fx.write_fresh_dir(tmp_path / "fresh")
+    decodes = fx.decodes()
+    _stub_phonetizer(monkeypatch)
+    decodes_dir = _write_tree(tmp_path / "decodes", [
+        _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()])
+    ident_dir = _write_tree(tmp_path / "ident", [
+        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+               straddles=False) for row in fx.look_rows()])
+
+    manifest = _cli_draw(tmp_path, fresh, decodes_dir, ident_dir)
+
+    assert manifest["synthetic"] is True and manifest["items"]
+    assert manifest["skipped"] == {}
+    for item in manifest["items"]:
+        row = next(row for row in fx.look_rows() if row["row"] == item["row"])
+        assert item["teacher"] == decodes[fx.key(row)]  # the decode tree's spans, joined
+    worklist = [json.loads(line) for line in
+                (tmp_path / "panel" / "worklist.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert sorted(row["id"] for row in worklist) == sorted(
+        item["item_id"] for item in manifest["items"])
+
+
+def test_the_cli_skips_the_rows_the_panel_cannot_phrase_and_counts_them(tmp_path, monkeypatch):
+    fresh = fx.write_fresh_dir(tmp_path / "fresh")
+    rows = fx.look_rows()
+    rows[0]["straddles"] = True
+    rows[1]["assigned_label"] = None
+    (fresh / "look.jsonl").write_text(
+        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8")
+    decodes = {fx.key(row): fx.decodes()[fx.key(row)] for row in rows if row["row"] != 2}
+    _stub_phonetizer(monkeypatch)
+    decodes_dir = _write_tree(tmp_path / "decodes", [
+        _keyed(row, spans=decodes.get(fx.key(row))) for row in rows])
+    ident_dir = _write_tree(tmp_path / "ident", [
+        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+               straddles=row["straddles"]) for row in rows])
+
+    manifest = _cli_draw(tmp_path, fresh, decodes_dir, ident_dir)
+
+    assert manifest["skipped"] == {"no_ayah": 1, "not_decoded": 1, "straddles": 1}
+    assert {item["row"] for item in manifest["items"]}.isdisjoint({0, 1, 2})
+
+
+# --- an empty panel is refused ----------------------------------------------------------------
+
+
+def test_a_draw_that_selects_no_items_is_refused(frame):
+    no_items = {"random": 0, "teacher_flagged": 0, "teacher_passed": 0}
+
+    with pytest.raises(ValueError):
+        _draw(frame, sizes=no_items)
+
+
+def test_a_frame_with_no_items_is_refused():
+    with pytest.raises(ValueError):
+        truth_panel.draw_panel([], seed=SEED, sizes=SIZES, is_flagged=fx.is_flagged)

@@ -166,6 +166,22 @@ def test_the_frozen_fingerprint_names_every_field_but_a_gateless_gate():
     assert set(gated.as_dict()) == every_field
 
 
+def test_an_explicit_null_gate_is_the_same_record_and_a_real_one_is_not(tmp_path: Path):
+    """One build wrote a gateless 43-class fingerprint as ``"tau_s": null`` (#346 Decision 10).
+
+    The cache check compares a stored record with a freshly emitted one, so the stored null
+    must read as the absent gate -- while a real gate stays a different decode.
+    """
+    cache = _cache("hub/model", {"model_ref": "hub/model", "hub_revision": "abc"})
+    for fingerprint in cache["fingerprints"].values():
+        fingerprint["tau_s"] = None
+    check_cache(tmp_path / "m.json", cache, "hub/model", PROTOCOLS)
+
+    cache["fingerprints"][next(iter(PROTOCOLS))]["tau_s"] = 0.5
+    with pytest.raises(ValueError, match="was decoded as"):
+        check_cache(tmp_path / "m.json", cache, "hub/model", PROTOCOLS)
+
+
 def test_a_cache_without_an_identity_is_refused(tmp_path: Path):
     cache = _cache("hub/model", None)
     with pytest.raises(ValueError, match="no model identity"):

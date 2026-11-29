@@ -162,10 +162,11 @@ outcomes record it, so a comparison across runs can refuse a mismatched or missi
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from itertools import islice
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -720,6 +721,18 @@ class DecodeFingerprint:
                 f"({'; '.join(mismatched)}), so part of any difference would be the decode, "
                 "not the model. Regenerate the baseline with the same settings."
             )
+
+
+def canonical_fingerprint(record: Mapping[str, Any], source: str) -> dict:
+    """A stored fingerprint in the shape this build writes, for a frozen-protocol comparison.
+
+    Guards compare a stored record with a freshly emitted one. One earlier build wrote a
+    43-class decode -- whose gate is absent -- as ``"tau_s": null``; both records are the same
+    decode, so the stored side is read into :class:`DecodeFingerprint` first (a missing gate
+    is None) and re-emitted. A non-null gate stays in the record, so a gated decode still
+    differs from a gateless one.
+    """
+    return DecodeFingerprint.from_dict(record, source).as_dict()
 
 
 # --- Loading a model reference ---------------------------------------------------------

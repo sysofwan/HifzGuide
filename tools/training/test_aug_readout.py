@@ -504,6 +504,21 @@ def test_a_complete_identity_names_the_checkpoint_s_sha_its_weights_and_the_fina
         ag.validate_identity(ag.TADABUR_SET, "h448", record)
 
 
+def test_a_stored_null_gate_is_the_same_fingerprint_and_a_real_gate_is_not():
+    """One build wrote a gateless fingerprint with ``tau_s: null``; the guard reads it as absent.
+
+    A non-null gate would be a different decode and must still refuse.
+    """
+    record = _record("candidate_ema")
+    for fingerprint in record["fingerprints"].values():
+        fingerprint["tau_s"] = None
+    ag.validate_identity(ag.QUD_SET, "candidate_ema", record)
+
+    next(iter(record["fingerprints"].values()))["tau_s"] = 0.5
+    with pytest.raises(ValueError, match="fingerprints"):
+        ag.validate_identity(ag.QUD_SET, "candidate_ema", record)
+
+
 def test_a_sitting_needs_every_identity_it_reads():
     with pytest.raises(ValueError, match="no identity record"):  # Sol's finding 2: empty models
         ag.require_manifest({}, ag.needs(CONFIRM, "ema"), {"weights": "ema", "identities": {}})

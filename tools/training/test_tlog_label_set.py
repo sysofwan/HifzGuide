@@ -558,13 +558,35 @@ def test_labeller_to_window_to_loss_end_to_end(tmp_path):
 
 
 def test_a_set_publishes_with_the_fingerprint_the_decoder_emits(tmp_path):
-    """The canonical decoder fingerprint (with its optional sukun gate) is a legal input."""
+    """The canonical decoder fingerprint is a legal input and is stored as emitted.
+
+    A 43-class decode records no gate (#346 Decision 10), so the emitted fingerprint has no
+    ``tau_s`` key, and publishing preserves it rather than adding one.
+    """
     from training.decoding import DecodeFingerprint
 
     fingerprint = DecodeFingerprint(**INPUTS["posteriors"]["fingerprint"])
+    assert fingerprint.tau_s is None
+    stored = fingerprint.as_dict()
+    assert "tau_s" not in stored
 
     manifest = _write(tmp_path, inputs={
         **INPUTS,
-        "posteriors": {**INPUTS["posteriors"], "fingerprint": fingerprint.as_dict()}})
+        "posteriors": {**INPUTS["posteriors"], "fingerprint": stored}})
 
+    assert _manifest(manifest)["inputs"]["posteriors"]["fingerprint"] == stored
+
+
+def test_a_set_accepts_an_explicit_null_gate_and_refuses_a_real_one(tmp_path):
+    """One build spelled the absent gate out as null; the base teacher has no gate at all."""
+    explicit = {**INPUTS["posteriors"]["fingerprint"], "tau_s": None}
+
+    manifest = _write(tmp_path / "null", inputs={
+        **INPUTS,
+        "posteriors": {**INPUTS["posteriors"], "fingerprint": explicit}})
     assert _manifest(manifest)["inputs"]["posteriors"]["fingerprint"]["tau_s"] is None
+
+    with pytest.raises(ValueError, match="tau_s"):
+        _write(tmp_path / "gated", inputs={
+            **INPUTS,
+            "posteriors": {**INPUTS["posteriors"], "fingerprint": {**explicit, "tau_s": 0.5}}})

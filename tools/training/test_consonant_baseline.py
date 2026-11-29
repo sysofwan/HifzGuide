@@ -203,6 +203,7 @@ def test_the_committed_qother_decode_is_the_complement_under_the_round_s_pin(cb)
                                 spec=asp.CONSONANT1) == _pin()["identity"]
 
 
+@pytest.mark.archive("#179 coverage, finished consonant round")
 @pytest.mark.xdist_group("coverage")
 def test_the_qud_other_coverage_is_the_frozen_population(cb, coverage_record):
     """The waqf/leen exclusions both models share: the reading's denominator."""

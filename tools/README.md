@@ -33,15 +33,29 @@ hand-rolled `pytest` flags are 2-10x slower). Its dependencies are test-only:
 
 ```bash
 pip install -r tools/requirements-test.txt
-scripts/test.sh          # inner loop: every test except the `slow` tier
-scripts/test.sh --full   # every test, slow tier included: before a merge when the change needs it
+scripts/test.sh          # inner loop: every test except the `slow` and `archive` tiers
+scripts/test.sh --full   # every test except `archive`: before a merge when the change needs it
+scripts/test.sh --all    # everything, `archive` included: weekly, and before resuming parked work
 ```
 
 `TEST_WORKERS` overrides the worker count (default 6), `TEST_PYTHON` the interpreter (default
 `.venv-test/bin/python` when present, else `python`). Extra arguments go to pytest, e.g.
-`scripts/test.sh -k waqf -x`. A test belongs in the `slow` tier only when it regenerates a
-full-corpus artifact (marker declared in `tools/pytest.ini`); the full run's
-`--durations=15` output is the baseline for the next speed complaint.
+`scripts/test.sh -k waqf -x`. Every run writes a junit report under `tools/.test-durations/`
+(gitignored) and prints the 30 longest tests; that is the baseline for the next speed complaint.
+
+The two heavy tiers, declared in `tools/pytest.ini`:
+
+- `slow` — regenerates a full-corpus artifact or re-derives a whole frozen result (a parity
+  pass) over **active** work. `--full` runs it.
+- `archive` — the same for work that is parked or finished; the marker's argument names that
+  work, e.g. `@pytest.mark.archive("follow-along audit, parked (#306)")`. Only `--all` runs it,
+  weekly on an idle machine and before resuming that work; when the work resumes, move the test
+  back to `slow`.
+
+The runner also caps the Muraja harness (`HIFZ_HARNESS_WORKERS`) at each xdist worker's share
+of the cores for the inner loop and `--full`; `--all` runs alone and leaves it uncapped. The
+coverage tests share one `xdist_group`, so `--all` uses `--dist loadgroup`; the merge tiers use
+`worksteal`.
 
 **Node.js (v18+) is a test dependency.** The listening UI's page script is behaviourally tested
 by running the served `<script type="module">` itself

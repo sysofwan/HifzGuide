@@ -77,7 +77,7 @@ def test_the_aug95_report_regenerates_key_for_key_except_the_retasy_subtree():
 # --- the reproduction check --------------------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.archive("#95 consonant round, finished")
 def test_the_reproduction_check_reproduces_95_s_published_totals_and_writes_nothing(monkeypatch):
     _skip_without_harness()
 
@@ -271,7 +271,7 @@ class _NoRetasy:
         return self._inner.grade(items, decodes, models)
 
 
-@pytest.mark.slow
+@pytest.mark.archive("aug95 round, finished (#95)")
 def test_the_aug95_report_regenerates_key_for_key_without_the_restricted_decodes():
     _skip_without_harness()
     data = ar.load_confirm(_NoRetasy(ar.Sources()), "ema", spec=asp.AUG95)
@@ -1058,6 +1058,7 @@ def test_freeze_tables_takes_the_top_ten_consonant_substitutions_by_words_then_u
 # --- #179: coverage for every set, and RetaSy's absence stated (acceptance criteria) -----------
 
 
+@pytest.mark.archive("#179 coverage, finished consonant round")
 @pytest.mark.xdist_group("coverage")
 def test_the_round_discloses_a_coverage_row_for_every_set(coverage_record):
     record = coverage_record
@@ -1087,6 +1088,7 @@ def test_the_round_discloses_a_coverage_row_for_every_set(coverage_record):
     assert populations["qud_other"]["excluded"] == 176  # the pilot's waqf/leen limitation
 
 
+@pytest.mark.archive("#179 coverage, finished consonant round")
 @pytest.mark.xdist_group("coverage")
 def test_the_round_s_doc_renders_every_coverage_row(coverage_record):
     record = coverage_record

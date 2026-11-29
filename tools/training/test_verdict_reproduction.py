@@ -187,6 +187,7 @@ def _harness():
     return Harness.locate()
 
 
+@pytest.mark.archive("rounds 2-3 verdict, finished (#249)")
 def test_the_inputs_are_the_files_the_check_reads_and_the_database(monkeypatch):
     """Collected from what the readers open, not from a hand list: #95's eight decode files, in
     its readout directory and the committed baselines, and the harness's ``quran.db``."""
@@ -214,7 +215,7 @@ def test_the_inputs_are_the_files_the_check_reads_and_the_database(monkeypatch):
     assert sorted(path.name for path in inputs) == sorted(INPUT_NAMES)
 
 
-@pytest.mark.slow
+@pytest.mark.archive("rounds 2-3 verdict, finished (#249)")
 def test_the_verdict_runs_the_real_check_and_digests_the_committed_inputs(cv, tmp_path,
                                                                           monkeypatch):
     from training.aug_readout_gate import input_name, sha256_file

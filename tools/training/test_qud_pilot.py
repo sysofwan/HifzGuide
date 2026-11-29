@@ -413,7 +413,7 @@ def test_the_pilot_reads_the_committed_decodes_and_never_the_hub(monkeypatch):
     assert all(len(lines) == len(qp.PILOT) for lines in pilot.decodes.values())
 
 
-@pytest.mark.slow
+@pytest.mark.archive("qud pilot, finished (#144)")
 def test_the_committed_items_are_the_ones_the_build_recorded(monkeypatch):
     """Every pilot mushaf's items read from the decodes are what the build recorded: the
     report's counts, hours and phonetizer exclusions; every truth site's and worklist row's

@@ -22,7 +22,7 @@ from tadabur.followalong_audit.clips import app_arm_rows
 DRAW = Path(__file__).resolve().parent / "s5_draw"
 
 
-@pytest.mark.slow
+@pytest.mark.archive("follow-along audit, parked (#306)")
 def test_the_frame_is_the_committed_file_byte_for_byte(tmp_path):
     _write_jsonl_gz(build_frame(app_arm_rows()), tmp_path / "frame.jsonl.gz")
     assert (tmp_path / "frame.jsonl.gz").read_bytes() == (DRAW / "frame.jsonl.gz").read_bytes()

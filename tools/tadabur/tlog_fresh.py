@@ -462,6 +462,23 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
     return summaries
 
 
+def training_v2_use(registry: exposure.ExposureRegistry | None = None
+                    ) -> exposure.RowSetExposure:
+    """The committed ``tlog.training.v2`` use; a registry without one raises.
+
+    The seam :func:`load_training_v2_rows` verifies and a scheduled reader binds the schedule's
+    recorded overlay to: the reader checks the rows against this use's count and hash, and the
+    schedule against its overlay commit.
+    """
+    registry = exposure.load_registry() if registry is None else registry
+    use = registry.row_sets.get(exposure.TLOG_TRAINING_V2)
+    if use is None:
+        raise exposure.ExposureIncomplete(
+            f"{exposure.TLOG_TRAINING_V2} has no file in the registry: write it (a zero-row "
+            "set before the real carve) before reading it")
+    return use
+
+
 def load_training_v2_rows(registry: exposure.ExposureRegistry | None = None, *,
                           pool_rows: Iterable[Mapping[str, Any]] | None = None,
                           fresh_dir: Path = FRESH_DIR, repo: Path = ROOT) -> list[dict]:
@@ -472,11 +489,7 @@ def load_training_v2_rows(registry: exposure.ExposureRegistry | None = None, *,
     selects must have exactly the recorded count and hash.
     """
     registry = exposure.load_registry() if registry is None else registry
-    use = registry.row_sets.get(exposure.TLOG_TRAINING_V2)
-    if use is None:
-        raise exposure.ExposureIncomplete(
-            f"{exposure.TLOG_TRAINING_V2} has no file in the registry: write it (a zero-row "
-            "set before the real carve) before reading it")
+    use = training_v2_use(registry)
     tlog_pool.require_overlay_at(use.overlay_commit, repo)
     meta_path = Path(fresh_dir) / "meta.json"
     if not meta_path.is_file():

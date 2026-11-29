@@ -162,6 +162,8 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
     are the control's stream. ``schedule`` is the committed #224 schedule and the remaining
     arguments are :func:`tadabur.tlog_pool.iter_training_rows`'s, except ``shuffle_buffer``,
     ``seed`` and ``augment``, which come from ``tadabur`` so both sides share them.
+    ``rows``/``use`` are the verified tlog row set and the registry use it came from, so the
+    reader refuses a schedule frozen for another overlay even when its row keys match.
 
     The tlog side is windowed, augmented per clip and shuffle-buffered by the same buffer
     length and window-shuffle seed as the Tadabur side, then extracted through the Tadabur
@@ -189,6 +191,7 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
         load_audio=None,
         after: tlog_schedule.ConsumedPrefix | None = None,
         labels=None,
+        use=None,
     ) -> None:
         self.tadabur = tadabur
         self.mix = mix
@@ -200,6 +203,7 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
         self.load_audio = load_audio
         self.after = after
         self.labels = labels
+        self.use = use
 
     def _tlog_pairs(self):
         """``(key, start, clean, augmented)`` for every tlog window, in schedule order.
@@ -220,6 +224,7 @@ class MixedWindowDataset(torch.utils.data.IterableDataset):
             load_audio=self.load_audio,
             run_log=self.run_log,
             after=self.after,
+            use=self.use,
         )
         for (split, shard_file, row), samples in reader:
             # A clean draw returns ``samples`` itself (:meth:`Augmenter.__call__`), so the

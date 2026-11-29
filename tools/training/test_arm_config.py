@@ -559,3 +559,62 @@ def test_the_control_arm_without_the_mixed_stream_is_refused(tmp_path, monkeypat
     with pytest.raises(SystemExit):
         _run_main(tmp_path, monkeypatch, *_arm_flags(
             tmp_path, "control", omit=("--mix", "--tlog-schedule", "--frame-manifest")))
+
+
+# --- reviewer r2: the arm's schedule is bound to the v2 use, not only to its row keys ----------
+
+
+class _QuietTadabur:
+    """The mixed stream's Tadabur half, idle: the tlog side refuses before it is read."""
+
+    augment = None
+    hop_seconds = 2.56
+    shuffle_buffer = 1024
+    seed = 0
+    rows_seen = windows_emitted = 0
+    audio_seconds = 0.0
+
+    def __iter__(self):
+        return
+        yield
+
+    def close(self):
+        pass
+
+
+def test_the_arms_schedule_is_bound_to_the_v2_use_not_only_its_rows(tmp_path, monkeypatch):
+    """A schedule frozen before an overlay correction has these row keys and another overlay.
+
+    The rows' digest and count cannot see that: ``rows_sha256`` hashes keys, not the overlay
+    data a corrected commit can change. The check must live on the real reader path, not on a
+    dataset the test substitutes, so this iterates the loader's own dataset.
+    """
+    import numpy as np
+    import soundfile as sf
+
+    from tadabur import exposure, tlog_pool, tlog_schedule
+    from training import distill_stream as dstream
+
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    sf.write(audio / "clip.wav", np.zeros(16_000, dtype=np.float32), 16_000)
+    manifest = _manifest(tmp_path)
+    rows = [{"split": "clean", "shard_file": "clean-00000-of-00411", "row": 0,
+             "role": "train", "usable": True}]
+    use = exposure.RowSetExposure("b" * 40, {"code": "c", "text": "t"}, 1,
+                                  tlog_pool.rows_digest(rows))
+    schedule = tlog_schedule.Schedule("seed", 1, "c" * 40, tlog_pool.rows_digest(rows), 1,
+                                      (("clean", "clean-00000-of-00411"),))
+    path = tmp_path / "schedule.json"
+    tlog_schedule.write_schedule(schedule, path)
+    monkeypatch.setattr(dt, "load_training_v2_rows", lambda: rows)
+    monkeypatch.setattr(dt, "training_v2_use", lambda: use)
+    monkeypatch.setattr(dstream, "StreamingWindowDataset", lambda *a, **k: _QuietTadabur())
+    config = _config("control", **dict(
+        audio_root=str(audio), stream_shards=SPEC, mix="tlog=3,tadabur=1", batch_size=4,
+        num_workers=1, tlog_schedule=str(path), frame_manifest=str(manifest)))
+
+    train_loader, _ = dt.build_dataloaders(config)
+    assert (train_loader.dataset.rows, train_loader.dataset.use) == (rows, use)
+    with pytest.raises(ValueError, match="overlay c"):
+        next(iter(train_loader.dataset))

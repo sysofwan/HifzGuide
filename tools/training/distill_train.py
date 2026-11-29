@@ -62,7 +62,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES
-from tadabur.tlog_fresh import load_training_v2_rows
+from tadabur.tlog_fresh import load_training_v2_rows, training_v2_use
 from tadabur.tlog_index import sha256_file
 from tadabur.tlog_pool import rows_digest
 from training import lineage
@@ -511,12 +511,16 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
             )
         labels = LabelJoin(Path(config.label_manifest), config.label_terms)
     rows = None
+    v2_use = None
     if config.arm:
         # The clean arms train on the label set's own row set, `tlog.training.v2` (#337's
         # fresh carve), not the legacy `tlog.training` pool: the control must not train on
         # the evaluation rows the carve removed, and a label arm's rows must be the ones the
-        # labeller saw. Armless runs keep the legacy population.
+        # labeller saw. Armless runs keep the legacy population. The reader also binds the
+        # schedule to this use, not just to the rows' keys: a schedule frozen before an
+        # overlay correction has the same row keys and a different overlay.
         rows = load_training_v2_rows()
+        v2_use = training_v2_use()
         if labels is not None:
             check_label_row_set(Path(config.label_manifest), rows_digest(rows))
     train_clips, val_clips = split_clips(clips, config.val_fraction)
@@ -555,6 +559,7 @@ def build_dataloaders(config: TrainConfig) -> tuple[DataLoader, DataLoader]:
                 run_log=Path(config.out_dir) / distill_mixed.TLOG_RUN_LOG_NAME,
                 after=after,
                 rows=rows,
+                use=v2_use,
                 labels=labels,
             )
         train_loader = DataLoader(

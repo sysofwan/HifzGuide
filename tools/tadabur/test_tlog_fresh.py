@@ -822,3 +822,77 @@ def test_manifests_refuse_a_carved_group_an_old_tlog_role_holds(pipeline, monkey
         tlog_fresh.manifests(carve_dir=pipeline["carve"], ident_dir=pipeline["ident"],
                              fresh_dir=pipeline["fresh"], exposure_dir=pipeline["exposure"])
     assert PATH_SENTINEL not in str(error.value) and LABEL_SENTINEL not in str(error.value)
+
+
+# --- the identification producer's lineage (reviewer r1, R1.1/R1.2) ----------------------------
+
+
+def test_manifests_refuse_an_ident_producer_that_names_excluded_lineage(pipeline):
+    path = pipeline["ident"] / "provenance.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["parents"] = [{"name": "consonant3_candidate", "sha256": "1" * 64}]
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError):
+        tlog_fresh.manifests(carve_dir=pipeline["carve"], ident_dir=pipeline["ident"],
+                             fresh_dir=pipeline["fresh"], exposure_dir=pipeline["exposure"])
+
+
+def test_manifests_refuse_an_ident_tree_the_producer_does_not_bind(pipeline):
+    tree = pipeline["ident"] / "fresh.look" / "clean.jsonl.gz"
+    rows = [json.loads(line) for line in _artifact_text(tree).splitlines()]
+    rows[0] = {**rows[0], "score": "tampered"}
+    tree.write_bytes(gzip.compress(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows).encode(), mtime=0))
+    with pytest.raises(ValueError, match="bind"):
+        tlog_fresh.manifests(carve_dir=pipeline["carve"], ident_dir=pipeline["ident"],
+                             fresh_dir=pipeline["fresh"], exposure_dir=pipeline["exposure"])
+
+
+def test_manifests_refuse_a_duplicated_ident_row(pipeline):
+    tree = pipeline["ident"] / "fresh.confirm.1" / "clean.jsonl.gz"
+    rows = [json.loads(line) for line in _artifact_text(tree).splitlines()]
+    tree.write_bytes(gzip.compress(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in [*rows, rows[0]]).encode(),
+        mtime=0))
+    with pytest.raises(ValueError, match="duplicated"):
+        tlog_fresh.manifests(carve_dir=pipeline["carve"], ident_dir=pipeline["ident"],
+                             fresh_dir=pipeline["fresh"], exposure_dir=pipeline["exposure"])
+
+
+# --- the production CLI's gate and its consumed evidence (reviewer r1, R1.3/R1.5) --------------
+
+
+def test_an_approval_outside_the_checkout_cannot_reach_the_production_pool(tmp_path, monkeypatch):
+    _, doc = _doc_repo(tmp_path)  # committed and approved, but in another repository
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the production pool was read")
+
+    monkeypatch.setattr(tlog_pool, "load_training_rows", forbidden)
+    out = tmp_path / "carve"
+    with pytest.raises((ValueError, SystemExit)):
+        tlog_fresh.main(["carve", "--amendment", str(doc), "--salt", SALT,
+                         "--bounds", "1/5", "1/2", "4/5", "--out-dir", str(out)])
+    assert not out.exists()
+
+
+def test_run_carve_cites_each_consumed_file_by_path_and_digest(tmp_path, carve_inputs):
+    record = tlog_fresh.run_carve(tmp_path / "carve", **carve_inputs)
+    cited = record["consumed_paths"]
+    assert [entry["path"] for entry in cited] == [
+        str(path) for path in carve_inputs["consumed_files"]]
+    assert [entry["sha256"] for entry in cited] == [
+        sha256_file(path) for path in carve_inputs["consumed_files"]]
+
+
+def test_run_carve_refuses_consumed_files_that_share_a_basename(tmp_path, carve_inputs):
+    copies = []
+    for directory, path in zip(("one", "two"), carve_inputs["consumed_files"]):
+        (tmp_path / directory).mkdir(exist_ok=True)
+        copy = tmp_path / directory / "same.jsonl.gz"
+        copy.write_bytes(path.read_bytes())
+        copies.append(copy)
+    out = tmp_path / "carve"
+    with pytest.raises(ValueError, match="basename"):
+        tlog_fresh.run_carve(out, **{**carve_inputs, "consumed_files": tuple(copies)})
+    assert not out.exists()

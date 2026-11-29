@@ -322,3 +322,25 @@ def test_the_loader_needs_the_use_to_be_written(v2_world):
     with pytest.raises(exposure.ExposureIncomplete):
         tlog_fresh.load_training_v2_rows(load_registry(registry_dir), pool_rows=pool,
                                          fresh_dir=fresh_dir)
+
+
+# --- sealed refusals (reviewer r1, R1.4) --------------------------------------------------------
+
+
+def test_a_sealed_fresh_confirm_refusal_discloses_no_path_group_or_label(carved_world):
+    from tadabur.test_tlog_fresh import LABEL_SENTINEL, PATH_SENTINEL
+
+    _, carved, _, groups, registry = carved_world
+    victim = carved["fresh.confirm.2"][0]
+    with pytest.raises(ExposureOverlap) as by_path:
+        exposure.check_row_set_disjoint([victim], registry=registry, eval_groups={})
+    leaked = f"{PATH_SENTINEL}-group"
+    sealed_groups = {use: ({leaked} | set(members) - {victim["group_key"]}
+                           if use == "tlog.fresh.confirm.2" else set(members))
+                     for use, members in groups.items()}
+    row = {**victim, "group_key": leaked, "audio_path": "unseen.flac", "audio_sha256": "f" * 64}
+    with pytest.raises(ExposureOverlap) as by_group:
+        exposure.check_row_set_disjoint([row], registry=registry, eval_groups=sealed_groups)
+    for error in (by_path.value, by_group.value):
+        assert "tlog.fresh.confirm.2" in str(error)
+        assert PATH_SENTINEL not in str(error) and LABEL_SENTINEL not in str(error)

@@ -51,8 +51,8 @@ from typing import Any
 from training import lineage
 
 from . import exposure, tlog_ident, tlog_pool, tlog_schedule, tlog_tranches
-from .tlog_index import (read_jsonl, require_clean_tree, require_committed, sha256_file,
-                         write_json, write_jsonl, write_shard)
+from .tlog_index import (read_jsonl, repo_relative, require_clean_tree, require_committed,
+                         sha256_file, write_json, write_jsonl, write_shard)
 from .tlog_pass1 import read_jsonl_gz
 
 #: The three fresh roles, in draw order: the manifest and clip-use suffix is the role without
@@ -169,24 +169,30 @@ def run_carve(out_dir: Path, *, pool_rows: Iterable[Mapping[str, Any]], schedule
     """Carve the slices and write ``<out_dir>/carve.json`` and one tree per role.
 
     The amendment gate runs first: a refused run writes nothing at all. The consumed set is
-    the schedule's walk prefix; the key files are cited by name and SHA-256, not read for the
-    rule. Returns the record that was written.
+    the schedule's walk prefix; the key files are cited by repository path and SHA-256, never
+    read for the rule. Returns the record that was written.
     """
     amendment_sha256 = require_approved_amendment(amendment, repo=repo)
     bounds = tuple(bounds)
     rows = [dict(row) for row in pool_rows]
+    consumed_files = [Path(path) for path in consumed_files]
+    names = [path.name for path in consumed_files]
+    if len(set(names)) != len(names):
+        raise ValueError("the consumed key files share a basename; cite distinct paths instead")
     schedule = tlog_schedule.read_schedule(Path(schedule_path))
     carved = carve(rows, walk_head_keys(rows, schedule, walk_length), salt=salt, bounds=bounds)
     sliced = {tlog_pool.row_key(row) for found in carved.values() for row in found}
     remaining = [row for row in rows if tlog_pool.row_key(row) not in sliced]
+    digests = {path: sha256_file(path) for path in consumed_files}
     record = {
         "salt": salt,
         "bounds": [str(bound) for bound in bounds],
         "amendment_sha256": amendment_sha256,
         "pool": {"rows": len(rows), "rows_sha256": tlog_pool.rows_digest(rows)},
         "schedule_sha256": sha256_file(Path(schedule_path)),
-        "consumed_files": {Path(path).name: sha256_file(Path(path))
-                           for path in consumed_files},
+        "consumed_files": {path.name: digests[path] for path in consumed_files},
+        "consumed_paths": [{"path": repo_relative(path, repo), "sha256": digests[path]}
+                           for path in consumed_files],
         "walk_length": walk_length,
         "training_v2": {"count": len(remaining),
                         "rows_sha256": tlog_pool.rows_digest(remaining)},
@@ -206,6 +212,54 @@ def read_carve(out_dir: Path) -> dict[str, list[dict]]:
 
 def _carve_record(out_dir: Path) -> dict:
     return json.loads((Path(out_dir) / "carve.json").read_text(encoding="utf-8"))
+
+
+def _require_decode_producer(decodes_dir: Path, roles: Sequence[str]) -> None:
+    """Refuse a decode tree whose meta does not name the pinned base teacher.
+
+    The meta is the tree's producer record (:func:`tadabur.tlog_pool.tree_provenance`); an
+    excluded decoder's tree would be identified and relabelled as clean without this.
+    """
+    for role in roles:
+        path = Path(decodes_dir) / role / "meta.json"
+        if not path.is_file():
+            raise ValueError(f"{role}: no decode meta.json, so the producer is unknown")
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        if (meta.get("model") != tlog_ident.BASE_MODEL
+                or meta.get("revision") != tlog_ident.BASE_REVISION
+                or lineage.forbidden_hits(meta)):
+            raise ValueError(f"{role}: the decode tree is not the pinned base teacher's "
+                             "(docs/adr/0014-clean-lineage.md)")
+
+
+def _ident_producer(ident_dir: Path) -> tuple[list[dict], dict[str, str]]:
+    """The identification run's checked producer record: its parents and label digests.
+
+    Refuses a missing record, excluded lineage, a record that is not a ``tlog`` ``label`` run
+    of the pinned base teacher as its only parent, and a label entry without a path or digest.
+    """
+    path = Path(ident_dir) / lineage.FILENAME
+    if not path.is_file():
+        raise ValueError(f"{path.name} is absent: the identification run's producer record is "
+                         "required before its trees are read")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(record, Mapping) or lineage.forbidden_hits(record):
+        raise ValueError(f"{path.name}: the identification producer names excluded lineage "
+                         "(docs/adr/0014-clean-lineage.md)")
+    parents = record.get("parents")
+    if (record.get("kind") != "label" or record.get("source") != "tlog"
+            or not isinstance(parents, list)
+            or [parent.get("name") for parent in parents] != ["muaalem-base"]
+            or parents[0].get("hub_revision") != tlog_ident.BASE_REVISION):
+        raise ValueError(f"{path.name}: the identification producer is not a tlog label run "
+                         "of the pinned base teacher")
+    digests = {}
+    for entry in record.get("label_files") or ():
+        try:
+            digests[str(Path(entry["path"]).resolve())] = entry["sha256"]
+        except (KeyError, TypeError):
+            raise ValueError(f"{path.name}: a label entry records no path and digest") from None
+    return [dict(parent) for parent in parents], digests
 
 
 # --- decode and identify ------------------------------------------------------------------------
@@ -257,6 +311,7 @@ def identify(*, carve_dir: Path, decodes_dir: Path, out_dir: Path,
     """
     carved = read_carve(carve_dir)
     d_max = float(tlog_pool.decode_limit()["d_max_seconds"] if d_max is None else d_max)
+    _require_decode_producer(Path(decodes_dir), roles)
     database, bars, k = tlog_ident.load_identifier()
     base = {**tlog_pool.tree_provenance(pull_request),
             "schema_version": tlog_pool.SCHEMA_VERSION}
@@ -330,10 +385,12 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
     """Write the three manifests, ``meta.json``, their clip uses, ``tlog.training.v2`` and the
     run's provenance.
 
-    The ident trees must hold exactly the carved rows: a tree that lost or gained a row is
-    refused rather than written under the carve's salt. Each manifest row keeps the ident
-    row's label facts, ``group_key``, ``u`` and ``stratum``, so the slice is recomputable from
-    the committed file.
+    The identification run's producer record is checked first: it must exist, name only the
+    pinned base teacher and bind each ident tree's digest, so an excluded decoder's tree is
+    refused rather than relabelled. The ident trees must then hold exactly the carved rows,
+    each once: a tree that lost, gained or duplicated a row is refused before any manifest is
+    written. Each manifest row keeps the ident row's label facts, ``group_key``, ``u`` and
+    ``stratum``, so the slice is recomputable from the committed file.
     """
     record = _carve_record(carve_dir)
     carved = read_carve(carve_dir)
@@ -346,30 +403,41 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
         raise ValueError(
             f"the fresh slices hold {len(shared)} group(s) an old tlog role already reserves; "
             "a leakage group cannot be both a sealed old role's and a fresh slice's")
-    summaries = {}
+    parents, digests = _ident_producer(Path(ident_dir))
+    rows_by_role: dict[str, list[dict]] = {}
     split_counts = {}
-    label_files = []
+    ident_files = []
     for role in FRESH_ROLES:
-        ident = [row for split in ("clean", "unclean")
-                 for row in read_jsonl_gz(Path(ident_dir) / role / f"{split}.jsonl.gz")]
+        paths = [Path(ident_dir) / role / f"{split}.jsonl.gz"
+                 for split in ("clean", "unclean")]
+        ident_files += paths
+        ident = [row for path in paths for row in read_jsonl_gz(path)]
+        keys = [tlog_pool.row_key(row) for row in ident]
         wanted = {tlog_pool.row_key(row) for row in carved[role]}
-        found = {tlog_pool.row_key(row) for row in ident}
-        if found != wanted:
+        if len(set(keys)) != len(keys) or set(keys) != wanted:
             raise ValueError(
-                f"{role}: the ident tree holds {len(found)} rows, not the {len(wanted)} carved "
-                f"rows ({len(wanted - found)} missing, e.g. {sorted(wanted - found)[:1]}; "
-                f"{len(found - wanted)} extra, e.g. {sorted(found - wanted)[:1]})")
+                f"{role}: the ident tree holds {len(keys)} rows, not the {len(wanted)} carved "
+                f"rows exactly once each ({len(keys) - len(set(keys))} duplicated, "
+                f"{len(wanted - set(keys))} missing, {len(set(keys) - wanted)} extra)")
         rows = tlog_tranches.manifest_rows(ident, group_keys)
         draw = {tlog_pool.row_key(row): row["u"] for row in carved[role]}
-        rows = [{**row, "u": draw[tlog_pool.row_key(row)]} for row in rows]
+        rows_by_role[role] = [{**row, "u": draw[tlog_pool.row_key(row)]} for row in rows]
+        split_counts[role] = {split: sum(1 for row in rows_by_role[role]
+                                        if row["split"] == split)
+                              for split in ("clean", "unclean")}
+    for path in ident_files:
+        if digests.get(str(path.resolve())) != sha256_file(path):
+            raise ValueError(f"{path.parent.name}/{path.name}: the identification producer "
+                             "record does not bind this tree's digest")
+    summaries = {}
+    label_files = []
+    for role, rows in rows_by_role.items():
         path = Path(fresh_dir) / f"{short(role)}.jsonl"
         write_jsonl(rows, path, sort_keys=True)
         label_files.append(path)
         exposure.write_clip_use(f"tlog.{role}", tlog_tranches.exposure_rows(rows),
                                 Path(exposure_dir))
         summaries[role] = tlog_tranches.tranche_summary(rows)
-        split_counts[role] = {split: sum(1 for row in rows if row["split"] == split)
-                              for split in ("clean", "unclean")}
     amendment_sha256 = record["amendment_sha256"]
     write_json({**tlog_pool.tree_provenance(pull_request), **record,
                 "model": tlog_ident.BASE_MODEL, "revision": tlog_ident.BASE_REVISION,
@@ -384,9 +452,8 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
                                 record["training_v2"]["rows_sha256"]),
         Path(exposure_dir))
     lineage.write_provenance(
-        Path(fresh_dir), kind="label", source="tlog",
-        parents=[lineage.base_parent(tlog_ident.BASE_REVISION)], data_slices=[record],
-        label_files=label_files, repo=ROOT)
+        Path(fresh_dir), kind="label", source="tlog", parents=parents,
+        data_slices=[record], label_files=[*label_files, *ident_files], repo=ROOT)
     print(f"fresh manifests: {json.dumps(split_counts, sort_keys=True)}", flush=True)
     return summaries
 
@@ -452,7 +519,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     carve_.add_argument("--schedule", type=Path, default=tlog_schedule.SCHEDULE_PATH)
     carve_.add_argument("--consumed", nargs="+", type=Path, default=list(CONSUMED_FILES))
     carve_.add_argument("--walk-length", type=int, default=WALK_CONSUMED_ROWS)
-    carve_.add_argument("--repo", type=Path, default=ROOT)
     decode_ = commands.add_parser("decode", help="decode the carved rows on the GPU box")
     decode_.add_argument("--carve-dir", type=Path, required=True)
     decode_.add_argument("--cache-dir", type=Path, required=True)
@@ -472,13 +538,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     manifests_.add_argument("--pr", type=int, default=None)
     args = parser.parse_args(argv)
     if args.command == "carve":
-        # The gate runs before the pool is read: an unapproved amendment costs no corpus pass.
-        require_approved_amendment(args.amendment, repo=args.repo)
-        require_clean_tree(args.repo)
+        # The gate and the pool are both this checkout's: an approval committed in another
+        # repository cannot authorise reading the production pool. The gate runs first, so an
+        # unapproved amendment costs no corpus pass.
+        require_approved_amendment(args.amendment, repo=ROOT)
+        require_clean_tree(ROOT)
         result = run_carve(args.out_dir, pool_rows=tlog_pool.load_training_rows(),
                            schedule_path=args.schedule, consumed_files=tuple(args.consumed),
                            salt=args.salt, bounds=tuple(args.bounds),
-                           amendment=args.amendment, repo=args.repo,
+                           amendment=args.amendment, repo=ROOT,
                            walk_length=args.walk_length)
     elif args.command == "decode":
         require_clean_tree()

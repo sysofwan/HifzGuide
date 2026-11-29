@@ -150,6 +150,9 @@ TLOG_USES = frozenset({f"tlog.{role}" for role in
 #: ``python -m tadabur.tlog_fresh manifests``.
 TLOG_FRESH_USES = frozenset({f"tlog.fresh.{role}" for role in
                              ("look", "confirm.1", "confirm.2")})
+#: The sealed fresh confirms: a refusal that names one carries the row key and the use only,
+#: never an audio path, a group key (itself the group's smallest audio path) or a label.
+TLOG_FRESH_SEALED_USES = frozenset({f"tlog.fresh.confirm.{number}" for number in (1, 2)})
 CLIP_USES = frozenset({NONPRO_EVALUATION}) | TLOG_USES | TLOG_FRESH_USES
 #: The tlog training pool (#193, S8): a **row-set use**, not a clip or shard use. tlog shards
 #: hold training and evaluation rows side by side, so this use names its rows exactly, by a
@@ -832,10 +835,16 @@ def check_row_set_disjoint(
         key = _row_key(row)
         if (owner := paths.get(row["audio_path"])) is not None:
             kind, use = owner
+            if use in TLOG_FRESH_SEALED_USES:
+                raise ExposureOverlap(f"{key}: audio_path collides with the sealed fresh use "
+                                      f"{use}")
             raise ExposureOverlap(f"{key}: audio_path {row['audio_path']} is a {kind} of the "
                                   f"evaluation use {use}")
         if (owner := checksums.get(row["audio_sha256"])) is not None:
             kind, use = owner
+            if use in TLOG_FRESH_SEALED_USES:
+                raise ExposureOverlap(f"{key}: audio_sha256 collides with the sealed fresh use "
+                                      f"{use}")
             raise ExposureOverlap(f"{key}: audio_sha256 {row['audio_sha256']} is a {kind}'s, "
                                   f"in the evaluation use {use}")
         if row["eval_overlap"]:
@@ -848,6 +857,9 @@ def check_row_set_disjoint(
                                   "this training set")
         for use, members in sorted(groups.items()):
             if row["group_key"] in members:
+                if use in TLOG_FRESH_SEALED_USES:
+                    raise ExposureOverlap(f"{key}: group_key collides with the sealed fresh "
+                                          f"use {use}")
                 raise ExposureOverlap(f"{key}: group_key {row['group_key']} is in the tlog "
                                       f"evaluation use {use}")
 

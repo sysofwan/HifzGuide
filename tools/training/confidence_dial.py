@@ -46,20 +46,31 @@ from training.ctc_paths import ctc_best_path, ctc_log_likelihood
 
 
 def reference_ids(reference: str) -> list[int]:
-    """The reference's phoneme ids: sukun dropped, the ghunna variants read as their base."""
-    ids = []
-    for char in reference:
-        if char == SUKUN_CHAR:
+    """The reference's phoneme ids: whitespace and sukun dropped, ghunna variants folded."""
+    return [label_id for _, _, label_id in reference_label_positions(reference)]
+
+
+def reference_label_positions(reference: str) -> list[tuple[int, str, int]]:
+    """Every reference character that carries a phoneme label: ``(index, character, id)``.
+
+    Whitespace is skipped because the realized reference keeps its word spaces, a sukun
+    character carries no label (the phonetizer does not write them), and the ghunna variants
+    read as their base letter's id. The character itself is kept unfolded: a label target is
+    the class the reference spelled, and only harakat and soft-pair letters can be targets.
+    """
+    positions = []
+    for index, char in enumerate(reference):
+        if char.isspace() or char == SUKUN_CHAR:
             continue
         folded = GRADING_EQUIVALENTS.get(char, char)
         if folded not in PHONEME_CHAR_TO_ID:
             raise ValueError(f"{char!r} is not a phoneme class")
-        ids.append(PHONEME_CHAR_TO_ID[folded])
-    return ids
+        positions.append((index, char, PHONEME_CHAR_TO_ID[folded]))
+    return positions
 
 
-def _word_spans(reference: str, offsets: Sequence[int]) -> list[tuple[int, int]]:
-    """Validate that ``offsets`` partition ``reference``; each word as a character slice."""
+def word_char_spans(reference: str, offsets: Sequence[int]) -> list[tuple[int, int]]:
+    """Each word's half-open character slice; validates that ``offsets`` partition ``reference``."""
     if len(offsets) < 2 or offsets[0] != 0 or offsets[-1] != len(reference):
         raise ValueError(
             f"offsets must run from 0 to {len(reference)} over the reference, got {tuple(offsets)}"
@@ -67,6 +78,81 @@ def _word_spans(reference: str, offsets: Sequence[int]) -> list[tuple[int, int]]
     if any(high <= low for low, high in zip(offsets, offsets[1:])):
         raise ValueError(f"offsets must strictly increase, got {tuple(offsets)}")
     return list(zip(offsets, offsets[1:]))
+
+
+def viterbi_label_spans(
+    graded: np.ndarray, labels: Sequence[int]
+) -> list[tuple[int, int]]:
+    """Each flat reference label's ``(first_frame, last_frame)`` in the whole-item Viterbi.
+
+    ``graded`` is the grading fold of the posteriors; raises ``ValueError`` when the reference
+    has no label or the frames cannot hold the transcript.
+    """
+    if not labels:
+        raise ValueError("the reference has no phoneme labels")
+    return ctc_best_path(graded, labels)
+
+
+def word_spans(
+    label_spans: Sequence[tuple[int, int]], word_labels: Sequence[Sequence[int]]
+) -> list[tuple[int, int]]:
+    """Each word's half-open frame span: its first label's first frame to its last label's last."""
+    spans: list[tuple[int, int]] = []
+    first = 0
+    for word in word_labels:
+        if not word:
+            raise ValueError("a word has no reference label")
+        last = first + len(word) - 1
+        spans.append((label_spans[first][0], label_spans[last][1] + 1))
+        first = last + 1
+    return spans
+
+
+def whole_item_alignment(
+    graded: np.ndarray, reference: str, offsets: Sequence[int]
+) -> tuple[list[list[int]], list[tuple[int, int]]]:
+    """Each word's label ids and each flat label's ``(first, last)`` Viterbi frame.
+
+    The one route from a reference and teacher posteriors to the alignment both
+    :func:`word_margins` and the labeller (#342) read. Raises ``ValueError`` for a word with no
+    label, a reference with no label, or too few frames for the transcript.
+    """
+    words = word_char_spans(reference, offsets)
+    labels = [reference_ids(reference[low:high]) for low, high in words]
+    flat = [label for word in labels for label in word]
+    return labels, viterbi_label_spans(graded, flat)
+
+
+def word_frame_spans(
+    log_posteriors: np.ndarray, reference: str, offsets: Sequence[int]
+) -> list[tuple[int, int]]:
+    """Each word's half-open frame span on the grading fold, in ``offsets`` order.
+
+    The frames :func:`word_margins` reads each word on, from the same alignment and with the
+    same formula. Raises ``ValueError`` for another class axis, offsets that do not partition
+    the reference, a word with no reference label, or too few frames for the transcript.
+    """
+    graded = fold_to_grading(log_posteriors)
+    labels, label_spans = whole_item_alignment(graded, reference, offsets)
+    return word_spans(label_spans, labels)
+
+
+def word_margins_from_spans(
+    graded: np.ndarray,
+    label_spans: Sequence[tuple[int, int]],
+    word_labels: Sequence[Sequence[int]],
+) -> list[float]:
+    """Each word's margin ``m`` from an already-computed whole-reference Viterbi alignment.
+
+    :func:`word_margins` folds, aligns and calls this; the labeller (#342) needs the same
+    numbers beside the same alignment, so the formula has one definition.
+    """
+    spans = word_spans(label_spans, word_labels)
+    margins = []
+    for (start, end), word in zip(spans, word_labels):
+        free = float(graded[start:end].max(axis=-1).sum())
+        margins.append(free - ctc_log_likelihood(graded[start:end], word))
+    return margins
 
 
 def word_margins(
@@ -79,22 +165,5 @@ def word_margins(
     do not partition the reference, or a word with no reference label.
     """
     graded = fold_to_grading(log_posteriors)
-    words = _word_spans(reference, offsets)
-    labels = [reference_ids(reference[low:high]) for low, high in words]
-    flat = [label for word in labels for label in word]
-    if not flat:
-        raise ValueError("the reference has no phoneme labels")
-    path = ctc_best_path(graded, flat)
-    spans: list[tuple[int, int]] = []
-    first = 0
-    for word in labels:
-        if not word:
-            raise ValueError("a word has no reference label")
-        last = first + len(word) - 1
-        spans.append((path[first][0], path[last][1] + 1))
-        first = last + 1
-    margins = []
-    for (start, end), word in zip(spans, labels):
-        free = float(graded[start:end].max(axis=-1).sum())
-        margins.append(free - ctc_log_likelihood(graded[start:end], word))
-    return margins
+    labels, label_spans = whole_item_alignment(graded, reference, offsets)
+    return word_margins_from_spans(graded, label_spans, labels)

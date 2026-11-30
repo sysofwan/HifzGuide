@@ -59,8 +59,8 @@ from .tlog_pass1 import read_jsonl_gz
 #: ``"fresh."``.
 FRESH_ROLES = ("fresh.look", "fresh.confirm.1", "fresh.confirm.2")
 #: Where the committed manifests (``look.jsonl``, ``confirm.1.jsonl``, ``confirm.2.jsonl``)
-#: and ``meta.json`` live. Phase 2 fills it; until then the directory is empty and
-#: :func:`fresh_groups` reports every slice as holding no group.
+#: and ``meta.json`` live. :func:`fresh_groups` reads each manifest; an absent one is an empty
+#: slice.
 FRESH_DIR = Path(__file__).parent / "tlog" / "fresh"
 #: The consumed-key logs a cross-check reads (never the rest of the directory).
 CONSUMED_DIR = Path(__file__).parent / "tlog" / "consumed"
@@ -73,6 +73,7 @@ ROOT = Path(__file__).resolve().parents[2]
 _APPROVED = re.compile(r"owner-approved \d{4}-\d{2}-\d{2}")
 _URL = re.compile(r"https?://\S+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_SALT_LINE = re.compile(r"^\*\*Salt:\*\*\s+`([^`]+)`\s*$", re.MULTILINE)
 
 
 def short(role: str) -> str:
@@ -142,23 +143,45 @@ def consumed_file_keys(paths: Iterable[Path] = CONSUMED_FILES) -> set[tuple[str,
     return {key for path in paths for key in tlog_schedule.read_consumed_keys(Path(path))}
 
 
-def require_approved_amendment(path: Path, *, repo: Path = ROOT) -> str:
+def amendment_salt(path: Path) -> str:
+    """The literal salt the amendment fixes, colon included.
+
+    ``u'`` is ``sha256("<salt>:<group_key>")``, so the document's salt *is* the hash prefix: the
+    CLI's ``--salt`` is this string minus its trailing ``:``. A document that states no salt
+    cannot fix a draw and is refused.
+    """
+    path = Path(path)
+    match = _SALT_LINE.search(path.read_text(encoding="utf-8"))
+    if match is None:
+        raise ValueError(f"{path}: no `**Salt:** `<salt>`` line, so the document fixes no draw")
+    return match.group(1)
+
+
+def require_approved_amendment(path: Path, *, repo: Path = ROOT,
+                               salt: str | None = None) -> str:
     """Refuse unless ``path`` is committed, unchanged and owner-approved; return its SHA-256.
 
     The approval is the **Status** line's, not any other line's: the first line starting
-    ``**Status`` must hold ``owner-approved YYYY-MM-DD`` and a URL. A draft, an uncommitted or
-    edited document, and a file outside the repository all refuse.
+    ``**Status`` must hold ``owner-approved YYYY-MM-DD`` and a URL. The **Salt** line must state
+    the draw's literal salt (:func:`amendment_salt`). A draft, an uncommitted or edited document,
+    a file outside the repository, and a document without a salt all refuse. When ``salt`` is
+    given, it must be the document's salt minus its trailing ``:``: the CLI joins the two with
+    that colon, so passing the document's literal would double it and carve a different draw.
     """
     path = Path(path)
     try:
         require_committed([path], repo=repo)
     except RuntimeError as error:
         raise ValueError(f"{path} is not a committed amendment: {error}") from error
-    status = next((line for line in path.read_text(encoding="utf-8").splitlines()
-                   if line.strip().startswith("**Status")), None)
+    doc = path.read_text(encoding="utf-8")
+    status = next((line for line in doc.splitlines() if line.strip().startswith("**Status")), None)
     if status is None or not _APPROVED.search(status) or not _URL.search(status):
         raise ValueError(f"{path}: the **Status line must record `owner-approved YYYY-MM-DD` "
                          "and a link to the approval")
+    doc_salt = amendment_salt(path)
+    if salt is not None and salt != doc_salt.rstrip(":"):
+        raise ValueError(f"{path}: the salt {salt!r} is not the document's {doc_salt!r}; "
+                         "--salt takes the amendment's salt without its trailing colon")
     return sha256_file(path)
 
 
@@ -168,11 +191,13 @@ def run_carve(out_dir: Path, *, pool_rows: Iterable[Mapping[str, Any]], schedule
               walk_length: int = WALK_CONSUMED_ROWS) -> dict:
     """Carve the slices and write ``<out_dir>/carve.json`` and one tree per role.
 
-    The amendment gate runs first: a refused run writes nothing at all. The consumed set is
-    the schedule's walk prefix; the key files are cited by repository path and SHA-256, never
-    read for the rule. Returns the record that was written.
+    The amendment gate runs first: a refused run writes nothing at all, and the salt must be the
+    amendment's own (minus its trailing colon), so a copied literal cannot carve a different draw.
+    The consumed set is the schedule's walk prefix; the key files are cited by repository path and
+    SHA-256, never read for the rule. Returns the record that was written.
     """
-    amendment_sha256 = require_approved_amendment(amendment, repo=repo)
+    amendment_sha256 = require_approved_amendment(amendment, repo=repo, salt=salt)
+    doc_salt = amendment_salt(amendment)
     bounds = tuple(bounds)
     rows = [dict(row) for row in pool_rows]
     consumed_files = [Path(path) for path in consumed_files]
@@ -186,6 +211,8 @@ def run_carve(out_dir: Path, *, pool_rows: Iterable[Mapping[str, Any]], schedule
     digests = {path: sha256_file(path) for path in consumed_files}
     record = {
         "salt": salt,
+        "doc_salt": doc_salt,
+        "draw_prefix": f"{salt}:",
         "bounds": [str(bound) for bound in bounds],
         "amendment_sha256": amendment_sha256,
         "pool": {"rows": len(rows), "rows_sha256": tlog_pool.rows_digest(rows)},
@@ -558,7 +585,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         # The gate and the pool are both this checkout's: an approval committed in another
         # repository cannot authorise reading the production pool. The gate runs first, so an
         # unapproved amendment costs no corpus pass.
-        require_approved_amendment(args.amendment, repo=ROOT)
+        require_approved_amendment(args.amendment, repo=ROOT, salt=args.salt)
         require_clean_tree(ROOT)
         result = run_carve(args.out_dir, pool_rows=tlog_pool.load_training_rows(),
                            schedule_path=args.schedule, consumed_files=tuple(args.consumed),

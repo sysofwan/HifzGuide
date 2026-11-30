@@ -31,8 +31,9 @@ The gate, and why a real run refuses today
 slice passes only behind ``allow_synthetic=True``, and the manifest then says ``"synthetic": true``.
 The slice's own producer record must name the base teacher as the only parent, bind the look
 manifest's digest and carry a carve record whose amendment, salt and bounds are the meta's, so a
-copied amendment hash is not a slice; the meta's salt must be the amendment's own ``**Salt:**``
-line, and a salt that calls itself a test refuses. A run reads only ``fresh_dir/look.jsonl``,
+copied amendment hash is not a slice; the meta's salt must be the approved document's
+``**Salt:**`` literal minus the colon the carve joins to the group key (the carve's own gate
+decides), and a salt that calls itself a test refuses. A run reads only ``fresh_dir/look.jsonl``,
 ``meta.json`` and ``provenance.json``; the sealed ``fresh.confirm.*`` manifests are never opened.
 The CLI refuses to read a decode or ident tree whose producer record does not name the pinned
 base teacher and bind its files.
@@ -92,8 +93,6 @@ _HARAKA_NAMES = {char: name for name, char in HARAKA_CHARS.items()}
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 #: A salt that names itself a test, synthetic or fixture run: never a real carve's.
 _TEST_SALT = re.compile(r"\b(test|synthetic|fixture)\b", re.IGNORECASE)
-#: The amendment's real carve salt: ``**Salt:** `<salt>```, required of a real draw.
-_SALT_LINE = re.compile(r"^\*\*Salt:\*\*\s*`([^`]+)`\s*$", re.MULTILINE)
 
 
 # --- the items ----------------------------------------------------------------------------------
@@ -330,9 +329,12 @@ def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
     A real run needs the committed, approved amendment **and** the slice's own producer record:
     its provenance must name the pinned base teacher as the only parent, bind the look
     manifest's digest, and carry a carve record whose amendment, salt and bounds are the
-    meta's. The meta's salt must be the amendment's own ``**Salt:**`` line, so a carve that
-    merely comes with a matching amendment hash cannot pass, and a salt that calls itself a
-    test refuses whatever the other checks find. The sealed confirm manifests are never read."""
+    meta's. The meta's salt must be the approved document's ``**Salt:**`` literal minus the
+    colon the carve joins to the group key — the carve's own
+    :func:`tadabur.tlog_fresh.require_approved_amendment` decides, never a second parser — so a
+    carve that merely comes with a matching amendment hash cannot pass, and a salt that calls
+    itself a test refuses whatever the other checks find. The sealed confirm manifests are
+    never read."""
     meta_path = Path(fresh_dir) / "meta.json"
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -359,23 +361,17 @@ def _slice_amendment(fresh_dir: Path, amendment: Path, repo: Path,
         raise ValueError(f"{meta_path} draws under {salt!r}, a test salt: a real draw needs "
                          "the approved carve's salt, and a test-salt slice draws only behind "
                          "allow_synthetic")
-    approved_salt = _amendment_salt(amendment)
-    if salt != approved_salt:
-        raise ValueError(f"{meta_path} draws under {salt!r}, not the approved carve's "
-                         f"{approved_salt!r}: a synthetic or test-salt slice draws only "
-                         "behind allow_synthetic")
+    # The document's **Salt:** line is the draw's hash prefix and the carve's CLI salt is that
+    # literal minus the colon it joins to the group key: the carve's own gate decides, so the
+    # meta's normalized salt and the document's literal cannot disagree unnoticed.
+    try:
+        tlog_fresh.require_approved_amendment(amendment, repo=repo, salt=salt)
+    except ValueError as error:
+        raise ValueError(f"{meta_path} draws under {salt!r}, not the approved carve's salt "
+                         f"({error}); a synthetic or test-salt slice draws only behind "
+                         "allow_synthetic") from error
     _require_draws(fresh_dir, salt, bounds)
     return recorded
-
-
-def _amendment_salt(amendment: Path) -> str:
-    """The real carve salt the approved amendment records: its ``**Salt:** `<salt>``` line."""
-    match = _SALT_LINE.search(Path(amendment).read_text(encoding="utf-8"))
-    if match is None:
-        raise ValueError(f"{amendment} records no **Salt:** line: a real draw is bound to the "
-                         "approved carve's salt, so a test-salt slice draws only behind "
-                         "allow_synthetic")
-    return match.group(1)
 
 
 def _require_draws(fresh_dir: Path, salt: str, bounds: list) -> None:

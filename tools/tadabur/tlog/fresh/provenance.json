@@ -1,0 +1,86 @@
+{
+ "data_slices": [
+  {
+   "amendment_sha256": "07238cc79701b1e3674e02a16399fbc93f428e0a172a17fe9bb80665f5768422",
+   "bounds": [
+    "7/200",
+    "21/200",
+    "7/40"
+   ],
+   "consumed_files": {
+    "consonant2.jsonl.gz": "5e95c3c06f498768323781fc04b4394093233c2a7717ae193f80feda87929238",
+    "consonant3.jsonl.gz": "abc3e168632b0c83ca0f49c7a0da3b59dbd1ce0506bb75476c5391265837d222"
+   },
+   "consumed_paths": [
+    {
+     "path": "tools/tadabur/tlog/consumed/consonant2.jsonl.gz",
+     "sha256": "5e95c3c06f498768323781fc04b4394093233c2a7717ae193f80feda87929238"
+    },
+    {
+     "path": "tools/tadabur/tlog/consumed/consonant3.jsonl.gz",
+     "sha256": "abc3e168632b0c83ca0f49c7a0da3b59dbd1ce0506bb75476c5391265837d222"
+    }
+   ],
+   "doc_salt": "tlog-fresh-2026-11:",
+   "draw_prefix": "tlog-fresh-2026-11:",
+   "pool": {
+    "rows": 426825,
+    "rows_sha256": "6a608bc72ffa54bebe7402c6ff91bfbb72f89866c469822729761d0facf7cb58"
+   },
+   "salt": "tlog-fresh-2026-11",
+   "schedule_sha256": "8669ceca5ec67215a5c0147e97c0f74c97e5b20d29c8b1446cd8212feb8e134d",
+   "training_v2": {
+    "count": 378540,
+    "rows_sha256": "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94"
+   },
+   "walk_length": 149543
+  }
+ ],
+ "kind": "label",
+ "label_files": [
+  {
+   "path": "/root/scratch/issue-337-fresh/ident/fresh.confirm.1/clean.jsonl.gz",
+   "sha256": "497ca26f3a2d1ce7f52ce9678d2d8810e6616a2618ecda3cdc7d1fabaed1c0ce"
+  },
+  {
+   "path": "/root/scratch/issue-337-fresh/ident/fresh.confirm.1/unclean.jsonl.gz",
+   "sha256": "a2bd1d098a0def3278a5af526ad36b8a6915e39ed650b4162e650205a47555af"
+  },
+  {
+   "path": "/root/scratch/issue-337-fresh/ident/fresh.confirm.2/clean.jsonl.gz",
+   "sha256": "14bfba7db41a70d710cdafa900d42d6723e7717fc1711d766c8112f0263e1525"
+  },
+  {
+   "path": "/root/scratch/issue-337-fresh/ident/fresh.confirm.2/unclean.jsonl.gz",
+   "sha256": "13143114cbbb91f8c39a5aa8cba924e37de94eff8e3da506d286c6f52688b4af"
+  },
+  {
+   "path": "/root/scratch/issue-337-fresh/ident/fresh.look/clean.jsonl.gz",
+   "sha256": "91ad9ae010793e83839b55413cd52f05d941e0ef4acbf94ca31a3e324b5de1b6"
+  },
+  {
+   "path": "/root/scratch/issue-337-fresh/ident/fresh.look/unclean.jsonl.gz",
+   "sha256": "f8044dc82d174f096d9079484ff18d546db5d68a34fc37e6c24d8472f55cbd49"
+  },
+  {
+   "path": "tools/tadabur/tlog/fresh/confirm.1.jsonl",
+   "sha256": "a63f57f576f9fcefe35e9a6b4201180dde5860f4fe559773c2d6414d003cc4d5"
+  },
+  {
+   "path": "tools/tadabur/tlog/fresh/confirm.2.jsonl",
+   "sha256": "a4464c36437f9df4bf3b01de55aac5a98e418a5a001e12e622e4cc806efa9716"
+  },
+  {
+   "path": "tools/tadabur/tlog/fresh/look.jsonl",
+   "sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e"
+  }
+ ],
+ "parents": [
+  {
+   "hub_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+   "name": "muaalem-base",
+   "path": "obadx/muaalem-model-v3_2"
+  }
+ ],
+ "source": "tlog"
+}

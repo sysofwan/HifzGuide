@@ -1,0 +1,104 @@
+{
+ "amendment_sha256": "07238cc79701b1e3674e02a16399fbc93f428e0a172a17fe9bb80665f5768422",
+ "bounds": [
+  "7/200",
+  "21/200",
+  "7/40"
+ ],
+ "calibration_sha256": "b0040b99fac1714c4600775aaa8eced57bf65ae7ae9790d14c45498cfe7bbb0b",
+ "code_sha": "ba6a444705c18825ae8ff7a18f7c43ed6c38bd37",
+ "consumed_files": {
+  "consonant2.jsonl.gz": "5e95c3c06f498768323781fc04b4394093233c2a7717ae193f80feda87929238",
+  "consonant3.jsonl.gz": "abc3e168632b0c83ca0f49c7a0da3b59dbd1ce0506bb75476c5391265837d222"
+ },
+ "consumed_paths": [
+  {
+   "path": "tools/tadabur/tlog/consumed/consonant2.jsonl.gz",
+   "sha256": "5e95c3c06f498768323781fc04b4394093233c2a7717ae193f80feda87929238"
+  },
+  {
+   "path": "tools/tadabur/tlog/consumed/consonant3.jsonl.gz",
+   "sha256": "abc3e168632b0c83ca0f49c7a0da3b59dbd1ce0506bb75476c5391265837d222"
+  }
+ ],
+ "decode_limit_sha256": "1382979892ddd6a8d3c52019e7a6b1b5768f74865863fefec40c81768a74ad54",
+ "doc_salt": "tlog-fresh-2026-11:",
+ "draw_prefix": "tlog-fresh-2026-11:",
+ "model": "obadx/muaalem-model-v3_2",
+ "pool": {
+  "rows": 426825,
+  "rows_sha256": "6a608bc72ffa54bebe7402c6ff91bfbb72f89866c469822729761d0facf7cb58"
+ },
+ "pull_request": 366,
+ "pull_request_ref": "refs/pull/366/head",
+ "revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+ "roles": {
+  "fresh.confirm.1": {
+   "entries": 19136,
+   "gating": 5428,
+   "gating_id_floor_ok": 5045,
+   "gating_surahs": 109,
+   "rows": 19136,
+   "strata": {
+    "gating": 5428,
+    "reported:below_bar": 1642,
+    "reported:identified": 693,
+    "reported:straddles": 4312,
+    "reported:unclean": 7061,
+    "reported:undecided": 0
+   }
+  },
+  "fresh.confirm.2": {
+   "entries": 19441,
+   "gating": 5499,
+   "gating_id_floor_ok": 5118,
+   "gating_surahs": 109,
+   "rows": 19441,
+   "strata": {
+    "gating": 5499,
+    "reported:below_bar": 1657,
+    "reported:identified": 732,
+    "reported:straddles": 4313,
+    "reported:unclean": 7240,
+    "reported:undecided": 0
+   }
+  },
+  "fresh.look": {
+   "entries": 9708,
+   "gating": 2828,
+   "gating_id_floor_ok": 2624,
+   "gating_surahs": 107,
+   "rows": 9708,
+   "strata": {
+    "gating": 2828,
+    "reported:below_bar": 846,
+    "reported:identified": 359,
+    "reported:straddles": 2111,
+    "reported:unclean": 3564,
+    "reported:undecided": 0
+   }
+  }
+ },
+ "salt": "tlog-fresh-2026-11",
+ "schedule_sha256": "8669ceca5ec67215a5c0147e97c0f74c97e5b20d29c8b1446cd8212feb8e134d",
+ "schema_version": 1,
+ "split_counts": {
+  "fresh.confirm.1": {
+   "clean": 12075,
+   "unclean": 7061
+  },
+  "fresh.confirm.2": {
+   "clean": 12201,
+   "unclean": 7240
+  },
+  "fresh.look": {
+   "clean": 6144,
+   "unclean": 3564
+  }
+ },
+ "training_v2": {
+  "count": 378540,
+  "rows_sha256": "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94"
+ },
+ "walk_length": 149543
+}

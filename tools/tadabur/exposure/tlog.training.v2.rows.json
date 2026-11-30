@@ -1,9 +1,9 @@
 {
- "count": 0,
+ "count": 378540,
  "overlay_commit": "d9e3834d8d40a17b69cae275dd3a597034ad7d5a",
  "predicate": {
   "code": "tadabur.tlog_fresh.training_v2_rows",
-  "text": "phase-1 placeholder: tlog.training.v2 has no rows until the real carve, which writes tadabur.tlog_fresh.training_v2_rows and the amendment's SHA-256"
+  "text": "tlog.training.v2: the training pool (tadabur.tlog_pool.training_rows) minus the rows of tools/tadabur/tlog/fresh/{look,confirm.1,confirm.2}.jsonl, under the amendment whose SHA-256 is 07238cc79701b1e3674e02a16399fbc93f428e0a172a17fe9bb80665f5768422"
  },
- "rows_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+ "rows_sha256": "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94"
 }

@@ -62,7 +62,7 @@ from pathlib import Path
 
 import pytest
 
-from tadabur import listening_session, tlog_ident, truth_panel
+from tadabur import listening_session, tlog_fresh, tlog_ident, truth_panel
 from tadabur import truth_panel_fixtures as fx
 from tadabur.tlog_index import sha256_file
 from tadabur.word_sample import WORD_MODE
@@ -73,7 +73,7 @@ SEED = "test-seed-not-a-real-seed"
 SIZES = {"random": 6, "teacher_flagged": 8, "teacher_passed": 8}
 APPROVED = ("# Fresh slices\n\n**Status:** frozen 2026-12-01, owner-approved 2026-12-01 "
             "(https://github.com/sysofwan/HifzGuide/issues/258#issuecomment-1).\n\n"
-            f"**Salt:** `{fx.CARVE_SALT}`\n\nbody\n")
+            f"**Salt:** `{fx.CARVE_SALT}:`\n\nbody\n")
 
 
 def _frame() -> list[dict]:
@@ -278,6 +278,16 @@ def _run(tmp_path: Path, fresh_dir: Path, out: str = "panel", **overrides) -> di
 def test_the_amendment_is_the_fresh_slices_one_in_the_repository_root():
     assert truth_panel.AMENDMENT_PATH == ROOT / "docs" / "tlog-fresh-slices-amendment.md"
     assert truth_panel.PANEL_DIR == Path(truth_panel.__file__).parent / "truth_panel"
+
+
+def test_the_real_committed_look_slice_passes_the_gate_without_synthetic_mode():
+    """#337's own artifacts: ``meta.json`` records the carve's normalized salt while the approved
+    document's ``**Salt:**`` line carries the colon, and the gate binds the two through the
+    carve's own check — the #339 real draw's entry condition, no synthetic mode."""
+    meta = json.loads((tlog_fresh.FRESH_DIR / "meta.json").read_text(encoding="utf-8"))
+    assert meta["salt"] + ":" == meta["doc_salt"] == meta["draw_prefix"]
+    assert truth_panel._slice_amendment(
+        tlog_fresh.FRESH_DIR, truth_panel.AMENDMENT_PATH, ROOT, False) == meta["amendment_sha256"]
 
 
 def test_a_synthetic_look_slice_is_refused_without_the_explicit_test_flag(tmp_path):
@@ -594,7 +604,7 @@ def test_a_consistently_carved_test_salt_slice_is_only_a_synthetic_draw(tmp_path
 
 def test_an_approved_amendment_without_a_salt_line_is_refused(tmp_path):
     """A real draw is bound to the approved carve's own ``**Salt:**`` line."""
-    text = APPROVED.replace(f"**Salt:** `{fx.CARVE_SALT}`\n\n", "")
+    text = APPROVED.replace(f"**Salt:** `{fx.CARVE_SALT}:`\n\n", "")
     repo, doc = _amendment_repo(tmp_path, text)
     fresh = fx.write_carved_fresh_dir(tmp_path / "fresh", amendment_sha256=sha256_file(doc))
 

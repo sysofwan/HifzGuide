@@ -1,0 +1,61 @@
+{
+  "outputs": {
+    "blind_check_sha256": "0423dd46607e78f7b9abb8c275953615d82a9939e8b5c81862dc8ef38529722a",
+    "halves": [
+      "eval"
+    ],
+    "items": 232,
+    "pairs": 116,
+    "plants_sha256": "f2efabf63472113b91689aa393e96949534c0d41606af1135bd19623eb4b8f3f",
+    "reciters": 79,
+    "refused": {
+      "eval not_periodic": 2
+    },
+    "source_clips": 100,
+    "words_sha256": "6a6981d6817b166ececb23a5c7dbb665e211f93e237f9799069a7472b27bd714"
+  },
+  "parents": {
+    "audio": {
+      "config": "default",
+      "dataset": "FaisaI/tadabur",
+      "shard_index_sha256": "dbc825205d01de51f3b2ec0d9bc7abc0556217229cabaea798cf06c434e5ea4d"
+    },
+    "base_teacher": {
+      "decode_fingerprint": {
+        "autocast": false,
+        "batch_size": 1,
+        "device_type": "cpu",
+        "mode": "whole-spans",
+        "model": "obadx/muaalem-model-v3_2",
+        "policy": "fp32-features-v1",
+        "weights_dtype": "fp32"
+      },
+      "model": "obadx/muaalem-model-v3_2"
+    },
+    "phonetizer": {
+      "package": "quran-transcript",
+      "revision": "1",
+      "version": "0.5.2"
+    }
+  },
+  "render": {
+    "decoy": "first floor(n/2) of the vowel's periods plus its remainder",
+    "fade_samples": 160,
+    "min_periods": 4
+  },
+  "run": "planted_edits generate --half eval (#343)",
+  "salt": "issue-343-planted-edits-v1",
+  "selection": {
+    "clips": 400,
+    "excluded": {
+      "another_use": 205,
+      "duration": 12,
+      "h448_trained": 268,
+      "phonetizer_unsupported": 3,
+      "reciter_cap": 270
+    },
+    "file": "eval_clips.jsonl",
+    "reciters": 185,
+    "sha256": "c0c0d7be48488d1334b730454a6fc896870f4fd0e3fa46824e6103ea8cd36dd1"
+  }
+}

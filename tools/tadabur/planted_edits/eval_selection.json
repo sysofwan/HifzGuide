@@ -1,0 +1,17 @@
+{
+  "count": 400,
+  "excluded": {
+    "another_use": 205,
+    "duration": 12,
+    "h448_trained": 268,
+    "phonetizer_unsupported": 3,
+    "reciter_cap": 270
+  },
+  "index_rows": 40000,
+  "index_sha256": "dbc825205d01de51f3b2ec0d9bc7abc0556217229cabaea798cf06c434e5ea4d",
+  "max_clips_per_reciter": 3,
+  "reciters": 185,
+  "salt": "issue-343-planted-edits-v1",
+  "selected": 400,
+  "selection_sha256": "c0c0d7be48488d1334b730454a6fc896870f4fd0e3fa46824e6103ea8cd36dd1"
+}

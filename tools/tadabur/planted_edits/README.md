@@ -107,21 +107,27 @@ python -m tadabur.listening_session fetch --audio-dir <local dir> \
     --edit-check tadabur/planted_edits/blind_check.jsonl \
     --edit-words tadabur/planted_edits/words.json \
     --edit-remote /root/scratch/issue-343/stage/plants/audio
+touch <scratch>/worklist.jsonl            # empty: no session rows are queued ahead of these
 python -m tadabur.tashkeel_audit_ui --audio-dir <the same local dir> \
     --edit-check tadabur/planted_edits/blind_check.jsonl \
     --edit-words tadabur/planted_edits/words.json \
-    --keep-edit-order \
-    --verdicts tadabur/planted_edits/verdicts.jsonl
+    --worklist <scratch>/worklist.jsonl \
+    --review <scratch>/review.jsonl \
+    --verdicts <scratch>/verdicts.jsonl \
+    --keep-edit-order --host 0.0.0.0 --port 8003
 ```
 
 `--keep-edit-order` is not optional here: the page queues #88's items in a seeded shuffle,
 which would put a plant beside its decoy, so it serves these in the worklist's own order and
 refuses a planted worklist without the flag (`edit_check.check_page_order`).
 
-`--verdicts` is `tadabur/planted_edits/verdicts.jsonl` (the one tracked verdicts file for
-this work, whitelisted in `.gitignore`): the page's default is #88's synthetic-edit verdicts
-(`listening_session/verdicts.jsonl`), which must not take these items. The file is committed
-after the sitting, not before.
+`--worklist`, `--review` and `--verdicts` are this work's own: an empty worklist keeps the
+session's rows (`listening_session/worklist.jsonl`) out of the queue, and the page's default
+review and verdicts files are #88's (`listening_session/review.jsonl`, `review.jsonl`). The
+three live in the run's scratch root between sittings; `verdicts.jsonl` is committed after
+each one (it is the one tracked verdicts file, whitelisted in `.gitignore`). `--host 0.0.0.0
+--port 8003` serves the page to the LAN; 8000-8002 are the listening page, the #340 panel and
+S5's fallback.
 
 Each row names the item's opaque audio file and the **source's** reference, carrier, mark and
 prescription — a plant and its decoy read identically — and never the pair, the role or the
@@ -138,7 +144,9 @@ it sounds natural. The verdicts are committed to a later file, after the sitting
 From `tools/`, with the shard index of the 40 `h448`-unseen shards:
 
 ```bash
-# The eval-half selection (#345) names its clips; this stages exactly those names.
+# The eval selection: select writes the clips, stage stages exactly those names.
+python -m tadabur.planted_edits select --index stage/shard_index.jsonl \
+    --out stage/eval_clips.jsonl --count 400
 python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \
     --clips stage/eval_clips.jsonl --audio-dir stage/clips --shard-cache stage/hf_cache \
     --workers 4
@@ -149,6 +157,15 @@ python -m tadabur.planted_edits generate \
     --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
 python -m tadabur.planted_edits blind-check   # redraw the worklist, no audio needed
 ```
+
+`select` reads the unseen shards' index and writes the eval half's clips in selection order:
+rows on an `h448`-unseen shard, 1.5-50 s, phonetizable, barred by neither the exposure
+registry nor another use's staging (the bans `check_unused_eval_sources` applies), and from
+reciters #88's frame does not use. Order is the salted rank of the file name under `SALT`,
+at most three clips per reciter, and `--count` cuts a prefix: a longer selection only adds
+tail clips, so a run can start small and be extended without reselecting the earlier clips.
+`stage` then stages exactly those names (`requested_clips`), and `decode`/`generate` read the
+same file.
 
 `generate` needs the frames' ayat phonetized (or a `--words` file from the same phonetizer
 revision) to get their word offsets; every clip's staged WAV is verified against its registry

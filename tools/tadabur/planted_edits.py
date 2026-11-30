@@ -32,6 +32,8 @@ seeded shuffle would undo that. The owner's verdicts are committed after the sit
 Usage (from ``tools/``; ``stage`` and ``decode`` need the shard store and the GPU, and run on
 ``cuda-dev`` or NAS scratch, never the Mac's disk)::
 
+  python -m tadabur.planted_edits select --index stage/shard_index.jsonl \\
+      --out stage/eval_clips.jsonl --count 400
   python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \\
       --clips stage/eval_clips.jsonl --audio-dir stage/clips --shard-cache stage/hf_cache
   python -m tadabur.planted_edits decode --clips stage/eval_clips.jsonl \\
@@ -60,6 +62,8 @@ from .exposure import (
     PLANTED_EDIT_EVAL,
     PLANTED_EDIT_TRAIN,
     TRAINING_BARRED_USES,
+    ExposureRegistry,
+    Source,
     barred_recordings,
     load_registry,
     unseen_barred_sources,
@@ -135,6 +139,9 @@ SPLITS = (TRAIN, EVAL)
 UNCHANGED = "unchanged"
 #: The shortest vowel a pair may crop: four pitch periods, so the decoy keeps two.
 MIN_PERIODS = 4
+
+#: The most eval clips the selector takes from one reciter, in salted rank order.
+MAX_CLIPS_PER_RECITER = 3
 
 SOURCE_FIELDS = ("audio_filename", "shard", "row_index", "reciter_id", "surah_ayah",
                  "num_samples", "audio_sha256")
@@ -370,6 +377,54 @@ def check_split(items: list[dict]) -> None:
             raise ValueError(f"{name}(s) {sorted(shared)[:5]} are on both sides of the split")
 
 
+@dataclass(frozen=True)
+class EvalSourceBans:
+    """What no evaluation source may be, read once from the staging and exposure registries.
+
+    :func:`check_unused_eval_sources` refuses an item on one of these rows, and
+    :func:`select_eval_clips` drops such a row before it can be chosen, so the selector and
+    the check cannot drift apart.
+    """
+
+    #: The ``(shard, row_index)`` of another use's recording, or of a row the registry ties to
+    #: one (a checksum alias or a probable copy).
+    other_uses: frozenset[Source]
+    #: Their audio checksums, which refuse a row that has not been staged yet.
+    other_checksums: frozenset[str]
+    #: ``(shard, row_index)`` of a row tied to a recording ``h448`` trained on.
+    trained_rows: frozenset[Source]
+    #: Every shard ``h448`` trained on.
+    trained_shards: frozenset[int]
+
+    @classmethod
+    def read(
+        cls, registry: ExposureRegistry, staged: Mapping[str, StagedClip]
+    ) -> "EvalSourceBans":
+        """The bans of a registry pair: every other use's recordings, and ``h448``'s audio."""
+        elsewhere = [clip for clip in staged.values() if PLANTED_EDIT not in clip.uses]
+        rows: set[Source] = set()
+        for clip in elsewhere:
+            rows |= registry.same_recording((clip.shard, clip.row_index))
+        checksums = {clip.audio_sha256 for clip in elsewhere}
+        barred_uses = [use for use in TRAINING_BARRED_USES if use != PLANTED_EDIT_EVAL]
+        rows |= set(barred_recordings(barred_uses, registry))
+        checksums |= {row.audio_sha256 for use in barred_uses
+                      for row in registry.recordings.get(use, ()) if row.audio_sha256}
+        trained_rows, trained_shards = unseen_barred_sources(registry)
+        return cls(frozenset(rows), frozenset(checksums), trained_rows,
+                   frozenset(trained_shards))
+
+    def refusal(self, shard: int, row_index: int, checksum: str | None = None) -> str | None:
+        """Why an eval source on that row is refused, or ``None``. ``checksum`` is the row's
+        audio checksum where one is known."""
+        if (shard, row_index) in self.other_uses or (
+                checksum is not None and checksum in self.other_checksums):
+            return "its recording is another use's"
+        if shard in self.trained_shards or (shard, row_index) in self.trained_rows:
+            return "its recording is audio h448 trained on"
+        return None
+
+
 def check_unused_eval_sources(
     items: list[dict], staged: Mapping[str, StagedClip] | None = None
 ) -> None:
@@ -382,29 +437,17 @@ def check_unused_eval_sources(
     registry ties to one, by a checksum alias or a probable copy -- is audio the warm start
     already trained on, whatever use lists it. Every comparison goes through the registry's
     recording relations (:meth:`tadabur.exposure.ExposureRegistry.same_recording`), so a
-    re-staged recording under another row is the same audio.
+    re-staged recording under another row is the same audio. :func:`select_eval_clips` reads
+    the same bans (:class:`EvalSourceBans`), so the selector never offers a refused row.
     """
     staged = staged if staged is not None else load_staged_clips()
-    registry = load_registry()
-    elsewhere = [clip for clip in staged.values() if PLANTED_EDIT not in clip.uses]
-    rows: set[tuple[int, int]] = set()
-    for clip in elsewhere:
-        rows |= registry.same_recording((clip.shard, clip.row_index))
-    checksums = {clip.audio_sha256 for clip in elsewhere}
-    barred_uses = [use for use in TRAINING_BARRED_USES if use != PLANTED_EDIT_EVAL]
-    rows |= set(barred_recordings(barred_uses, registry))
-    checksums |= {row.audio_sha256 for use in barred_uses
-                  for row in registry.recordings.get(use, ()) if row.audio_sha256}
-    trained, trained_shards = unseen_barred_sources(registry)
+    bans = EvalSourceBans.read(load_registry(), staged)
     for item in items:
         if item["split"] != EVAL:
             continue
         source = item["source"]
-        if (source["shard"], source["row_index"]) in rows \
-                or source["audio_sha256"] in checksums:
-            raise ValueError(f"{item['item_id']}: its recording is another use's")
-        if source["shard"] in trained_shards or (source["shard"], source["row_index"]) in trained:
-            raise ValueError(f"{item['item_id']}: its recording is audio h448 trained on")
+        if why := bans.refusal(source["shard"], source["row_index"], source["audio_sha256"]):
+            raise ValueError(f"{item['item_id']}: {why}")
 
 
 # --- the exposure registry -------------------------------------------------------------
@@ -531,11 +574,58 @@ def requested_clips(path: Path) -> list[str]:
         return sorted({json.loads(raw)["audio_filename"] for raw in f if raw.strip()})
 
 
+def select_eval_clips(rows: Iterable[IndexRow], count: int | None = None) -> list[IndexRow]:
+    """The eval half's clips, in selection order: eligible rows of the ``h448``-unseen
+    shards, salted-ranked by file name and capped at :data:`MAX_CLIPS_PER_RECITER` per
+    reciter; ``count`` cuts a prefix.
+
+    A row is eligible when it sits on an unseen shard, lasts 1.5-50 s
+    (``decode_evalset``'s bounds), has a phonetizable ayah, and is not an audio
+    :class:`EvalSourceBans` refuses, nor staged for another use. Reciters of #88's frame --
+    the clips staged with use ``synthetic_edit`` -- are left out whole, so the two halves
+    share no reciter (:func:`check_split`). The cap is applied in salted order and ``count``
+    only cuts, so selecting more later adds tail clips and changes no earlier one.
+    """
+    import generate_phonemes
+    from training.decode_evalset import MAX_CLIP_SECONDS, MIN_CLIP_SECONDS
+
+    staged = load_staged_clips()
+    bans = EvalSourceBans.read(load_registry(), staged)
+    unseen = set(h448_unseen_shards())
+    frame_reciters = {clip.reciter_id for clip in staged.values() if SYNTHETIC_EDIT in clip.uses}
+    chosen: list[IndexRow] = []
+    per_reciter: Counter = Counter()
+    for row in sorted(rows, key=lambda r: (rank(r.audio_filename, SALT), r.audio_filename)):
+        if count is not None and len(chosen) >= count:
+            break
+        if (row.shard not in unseen
+                or not MIN_CLIP_SECONDS <= row.duration_s <= MAX_CLIP_SECONDS
+                or row.surah_ayah in generate_phonemes.FALLBACK_PHONEMES
+                or row.reciter_id in frame_reciters
+                or bans.refusal(row.shard, row.row_index) is not None
+                or per_reciter[row.reciter_id] >= MAX_CLIPS_PER_RECITER):
+            continue
+        per_reciter[row.reciter_id] += 1
+        chosen.append(row)
+    return chosen
+
+
+def _select(args) -> None:
+    """Write the eval half's selection: the unseen shards' index, filtered and ordered by
+    :func:`select_eval_clips`, as the JSONL ``stage`` and ``decode`` read back."""
+    chosen = select_eval_clips(read_shard_index(args.index).values(), args.count)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as f:
+        for row in chosen:
+            f.write(json.dumps(asdict(row), ensure_ascii=False, sort_keys=True) + "\n")
+    print(f"Selected {len(chosen)} eval clips into {args.out}")
+
+
 def _stage(args) -> None:
     """Stage named clips of the ``h448``-unseen shards for the eval half, and register them
     with use :data:`tadabur.staged_audio.PLANTED_EDIT`.
 
-    Which clips is a selection's decision (#345), not this function's: it stages the names
+    Which clips is ``select``'s decision (#343), not this function's: it stages the names
     it is given, refusing one already registered for another use. The shards are read
     ``--workers`` at a time and each once, and the registry is rewritten after every shard
     (:func:`tadabur.synthetic_edits.stage_in_parallel`), so a resumed run re-verifies what
@@ -744,6 +834,15 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    select = commands.add_parser("select", help="choose the eval half's clips from the "
+                                                "unseen shards' index")
+    select.add_argument("--index", type=Path, required=True,
+                        help="shard index of the h448-unseen shards")
+    select.add_argument("--out", type=Path, required=True,
+                        help="the selection JSONL (stage and decode --clips)")
+    select.add_argument("--count", type=int, default=None,
+                        help="how many clips to keep (default: every eligible clip); a "
+                             "longer selection only adds tail clips")
     stage = commands.add_parser("stage", help="stage unseen-shard clips for the eval half")
     stage.add_argument("--index", type=Path, required=True,
                        help="shard index of the h448-unseen shards")
@@ -775,8 +874,8 @@ def main() -> None:
                                "phonetize them with the installed quran-transcript")
     commands.add_parser("blind-check", help="redraw the worklist from the manifest")
     args = parser.parse_args()
-    commands_by_name = {"stage": _stage, "decode": _decode, "generate": _generate,
-                        "blind-check": _blind_check}
+    commands_by_name = {"select": _select, "stage": _stage, "decode": _decode,
+                        "generate": _generate, "blind-check": _blind_check}
     commands_by_name[args.command](args)
 
 

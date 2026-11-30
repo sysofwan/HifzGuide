@@ -85,7 +85,10 @@ No setting can be right both ways while one symbol means two things. So:
   in advance.
 - The output vocabulary may change. It is kept in lockstep with Muraja's
   `PhonemeVocabulary` snapshot (`tadabur.phoneme_vocab`, `fixtures/muraja_phoneme_vocabulary.json`),
-  and a model with a new vocabulary ships only together with the matching Muraja change.
+  and a model with a new vocabulary ships only together with the matching Muraja change. The
+  snapshot is Muraja's 44-class head as of `18d300b4` (ids 0-42 as the 43-class teacher has
+  them, class 43 = sukun); it is refreshed only together with the harness pin
+  `training.muraja_policy.SUKUN_COMMIT`, whose sukun parity fixtures replay against it.
 
 #### Amendment (2026-10-09): how Muraja grades, read from its code (#123)
 

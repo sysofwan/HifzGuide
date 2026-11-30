@@ -33,7 +33,8 @@
 #      log replay's, drop replay_log.swift's @main (log_replay.swift is the entry point) and point
 #      the word scorer's logger at log_replay.swift's GradeLineLogger, which keeps the grade lines
 #      a device log holds; each edit must happen exactly once; transcribe_checks takes no edit;
-#   5. compile with -DTEST_HARNESS -swift-version 6, as Muraja's tools/run_replay_log.sh does;
+#   5. compile with -DTEST_HARNESS -swift-version 6, as Muraja's tools/run_replay_log.sh does, and
+#      -DSUKUN_GATE when the checkout has the sukun flag (18d300b4 on);
 #   6. write harness.json (binaries, databases, commit, compiler) next to the binaries.
 #
 # The default $MURAJA_HARNESS_DIR is ~/.cache/hifzguide/muraja-harness.
@@ -70,6 +71,13 @@ mkdir -p "$BUILD"
 source "$CHECKOUT/tools/lib/linux_sources.sh"
 COMPILER="$(swiftc --version 2>/dev/null | head -1)"
 EXTRA_FLAGS=(-lsqlite3)
+# The sukun flag (#347) exists from Muraja 18d300b4 (Muraja#296). Only the item harness speaks it:
+# the log replay's engine is built by Muraja's own replay_session, which does not pass the flag, so
+# that binary must not declare a key it would ignore. A 43-class checkout compiles neither.
+SUKUN_GATE=0
+if grep -q 'modelHearsSukun' "$CHECKOUT/ios/HifzGuide/FollowAlong/QuranFollowAlong.swift"; then
+  SUKUN_GATE=1
+fi
 if [[ "$(uname)" == "Darwin" ]]; then
   EXTRA_FLAGS+=(-framework Foundation)
 fi
@@ -120,7 +128,11 @@ build_binary() {
     > "$src/HarnessBuildInfo.swift"
   cp "$HERE/scoring.swift" "$src/scoring.swift"
   cp "$HERE/$entry" "$src/$entry"
-  swiftc -O -DTEST_HARNESS -swift-version 6 -o "$BUILD/$binary" "$src"/*.swift "${EXTRA_FLAGS[@]}"
+  local defines=(-DTEST_HARNESS -swift-version 6)
+  if [ "$binary" = muraja_harness ] && [ "$SUKUN_GATE" = 1 ]; then
+    defines+=(-DSUKUN_GATE)
+  fi
+  swiftc -O "${defines[@]}" -o "$BUILD/$binary" "$src"/*.swift "${EXTRA_FLAGS[@]}"
 }
 
 build_binary muraja_harness main.swift

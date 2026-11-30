@@ -113,7 +113,13 @@ func replay(_ request: Request, _ scoring: Scoring, db: QuranDatabase, index: Ph
   let parameters = ScoringParameters.forMode(scoringMode)
   let page = db.pageForPosition(surah: request.surah, ayah: request.ayah) ?? 1
   let start = QuranPosition(surah: request.surah, ayah: request.ayah, word: request.startWord)
+  #if SUKUN_GATE
+  let engine = FollowAlongEngine(
+    db: db, phonemeIndex: index, startPosition: start, scoringMode: scoringMode,
+    modelHearsSukun: modelHearsSukunInstalled)
+  #else
   let engine = FollowAlongEngine(db: db, phonemeIndex: index, startPosition: start, scoringMode: scoringMode)
+  #endif
   // setPage moves the engine to the page's first position (FollowAlongEngine.swift:1067-1072);
   // the reader starts at the item's first word, so move there as the app's explicit navigation
   // does (FollowAlongManager+iOS.swift:451-452 -> FollowAlongEngine.moveTo, :951-957).

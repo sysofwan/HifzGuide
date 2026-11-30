@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
+import torch
 
 from tadabur import planted_edits, synthetic_edits
 from tadabur.exposure import (
@@ -164,8 +165,9 @@ def test_a_half_renders_alone_with_the_bytes_a_full_run_gives_it(tmp_path, monke
 
 
 def test_a_cpu_timing_decode_asks_for_fp32(tmp_path, monkeypatch):
-    """``Decoder.load`` refuses bf16 off CUDA, so a CPU timing decode asks for fp32 and the
-    CUDA path keeps the base weights' dtype (``planted_edits decode --device cpu``)."""
+    """``Decoder.load`` refuses bf16 off CUDA, so a CPU timing decode asks for fp32 and every
+    CUDA spelling (``cuda``, ``cuda:0`` and its device object, which ``torch.device``
+    normalizes) keeps the base weights' dtype (``planted_edits decode --device ...``)."""
     loaded = []
 
     class FakeDecoder:
@@ -189,9 +191,11 @@ def test_a_cpu_timing_decode_asks_for_fp32(tmp_path, monkeypatch):
     monkeypatch.setattr("tadabur.staged_audio.verify_staged", lambda clip, audio_dir: None)
     clips = {"a.wav": StagedClip("a.wav", UNSEEN_SHARD, 1, 9, "2:2", 8,
                                  hexdigest("a.wav"), ("planted_edit",))}
-    synthetic_edits.timed_frames(clips, tmp_path, "cpu")
-    synthetic_edits.timed_frames(clips, tmp_path, "cuda")
-    assert loaded == [("cpu", "fp32"), ("cuda", WEIGHTS_DTYPE)]
+    devices = ["cpu", torch.device("cpu"), "cuda", "cuda:0", torch.device("cuda:0")]
+    for device in devices:
+        synthetic_edits.timed_frames(clips, tmp_path, device)
+    assert loaded == [("cpu", "fp32"), ("cpu", "fp32"), ("cuda", WEIGHTS_DTYPE),
+                      ("cuda:0", WEIGHTS_DTYPE), ("cuda:0", WEIGHTS_DTYPE)]
 
 
 def _registry_with(tmp_path, rows) -> object:

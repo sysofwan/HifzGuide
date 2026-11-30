@@ -300,12 +300,14 @@ def timed_frames(
     from .resegment import BASE_TEACHER, DECODE_BATCH_SIZE, WEIGHTS_DTYPE
     from .staged_audio import verify_staged
 
+    import torch
+
     decoder = Decoder.load(
         BASE_TEACHER, device,
         # ``Decoder.load`` refuses bf16 off CUDA: without CUDA autocast nothing reconciles
-        # bf16 weights with fp32 features, so a CPU timing decode is fp32.
-        weights_dtype="fp32" if getattr(device, "type", str(device)) != "cuda"
-        else WEIGHTS_DTYPE,
+        # bf16 weights with fp32 features, so anything but CUDA (``cuda:0`` included, which
+        # ``torch.device`` normalizes) is timed at fp32.
+        weights_dtype="fp32" if torch.device(device).type != "cuda" else WEIGHTS_DTYPE,
         batch_size=DECODE_BATCH_SIZE,
     )
     references = whole_ayah_references(c.surah_ayah for c in clips.values())

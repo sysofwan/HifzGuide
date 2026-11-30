@@ -29,10 +29,11 @@ committed after it.
 ## Draw on cuda-dev
 
 The draw reads only the look manifests, the fresh decode and identification trees and the sliced
-references; it loads no model and no audio. From the repository on cuda-dev:
+references; it loads no model and no audio. From the box's checkout on cuda-dev (it must be at
+the commit that carries this draw):
 
 ```bash
-cd ~/HifzGuide/tools
+cd /root/repos/HifzGuide/tools
 python -m tadabur.truth_panel draw \
     --fresh-dir tadabur/tlog/fresh \
     --out-dir tadabur/truth_panel \
@@ -123,7 +124,7 @@ The page must outlive the shell that starts it, so launch it detached (`setsid n
 to every interface, record its PID, and verify it from the LAN address after a few seconds:
 
 ```bash
-cd ~/HifzGuide/tools
+cd /root/repos/HifzGuide/tools
 setsid nohup python -u -m tadabur.tashkeel_audit_ui \
     --panel tadabur/truth_panel/worklist.jsonl \
     --clip-cache /root/scratch/tlog/fresh-clips \

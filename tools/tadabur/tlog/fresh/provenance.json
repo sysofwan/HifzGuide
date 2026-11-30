@@ -21,6 +21,8 @@
      "sha256": "abc3e168632b0c83ca0f49c7a0da3b59dbd1ce0506bb75476c5391265837d222"
     }
    ],
+   "doc_salt": "tlog-fresh-2026-11:",
+   "draw_prefix": "tlog-fresh-2026-11:",
    "pool": {
     "rows": 426825,
     "rows_sha256": "6a608bc72ffa54bebe7402c6ff91bfbb72f89866c469822729761d0facf7cb58"

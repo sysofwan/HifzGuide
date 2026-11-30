@@ -6,7 +6,7 @@
   "7/40"
  ],
  "calibration_sha256": "b0040b99fac1714c4600775aaa8eced57bf65ae7ae9790d14c45498cfe7bbb0b",
- "code_sha": "7a2715c6945fd0fc4015a8fa8e1dc765381311ef",
+ "code_sha": "ba6a444705c18825ae8ff7a18f7c43ed6c38bd37",
  "consumed_files": {
   "consonant2.jsonl.gz": "5e95c3c06f498768323781fc04b4394093233c2a7717ae193f80feda87929238",
   "consonant3.jsonl.gz": "abc3e168632b0c83ca0f49c7a0da3b59dbd1ce0506bb75476c5391265837d222"
@@ -22,6 +22,8 @@
   }
  ],
  "decode_limit_sha256": "1382979892ddd6a8d3c52019e7a6b1b5768f74865863fefec40c81768a74ad54",
+ "doc_salt": "tlog-fresh-2026-11:",
+ "draw_prefix": "tlog-fresh-2026-11:",
  "model": "obadx/muaalem-model-v3_2",
  "pool": {
   "rows": 426825,

@@ -153,9 +153,28 @@ def test_with_the_flag_off_an_empty_slot_is_still_a_missing_haraka():
     assert [(e["kind"]["expected"], e["kind"]["heard"]) for e in kept["errors"]] == [(FATHA, None)]
 
 
+def _grades(results: list[dict]) -> list[tuple]:
+    """Each result's kept grades: per scoring and word, the quality, score, withheld quality and
+    every error's kind (expected, heard)."""
+    return [
+        (
+            r["item"], r["scoring"],
+            [(s["word"], s["quality"], round(s["score"], 9), s.get("withheld"),
+              [(e["kind"]["type"], e["kind"].get("expected"), e["kind"].get("heard")) for e in s["errors"]])
+             for s in r["final"]],
+        )
+        for r in results
+    ]
+
+
 def test_the_flag_off_parity_cases_replay_at_the_sukun_pin_exactly_as_recorded():
-    """Muraja#296: with a 43-class model every grade and error label is byte-identical."""
+    """Muraja#296: with a 43-class model every grade and error label is byte-identical. Compared
+    are the grades and error labels, which are that guarantee. Not compared: each error's
+    ``group_index`` and each check's ``position``, which Muraja moved at 028bc51 (the word rows
+    of ``MurajaText.word_rows``, e0b8b18), not in #347; the frozen 99c326f recording differs from
+    any later pin in them alone."""
     requests = [request(case) for case in FLAG_OFF_FIXTURES["cases"]]
     _, results = HARNESS.run(requests)
-    assert _rounded(results) == _rounded([r for c in FLAG_OFF_FIXTURES["cases"] for r in c["expected"]])
+    recorded = [r for c in FLAG_OFF_FIXTURES["cases"] for r in c["expected"]]
+    assert _grades(results) == _grades(recorded)
     assert [c["case"] for c in FLAG_OFF_FIXTURES["cases"]] == [c["case"] for c in CASES]

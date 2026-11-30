@@ -216,9 +216,13 @@ def test_provenance_is_a_clean_eval_of_the_baseline_over_look(model, look_rows):
 
 
 def test_the_sealed_slices_and_their_clip_uses_are_untouched():
+    # The sealed claim is about #337's slices and their *tlog* clip uses. The exposure tree
+    # also holds other tasks' use files (e.g. #343's planted edits), which this guard must not
+    # police.
     changed = subprocess.run(
         ["git", "diff", "--name-only", LANDED, "--", "tools/tadabur/tlog/fresh",
-         "tools/tadabur/exposure"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+         "tools/tadabur/exposure/tlog*"], cwd=ROOT, check=True, capture_output=True,
+        text=True).stdout
     assert changed.split() == []
 
 

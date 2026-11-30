@@ -8,9 +8,13 @@ which can exceed the single best free path -- so τ = 0 is a real cut, not the h
 An unbounded τ (`-inf` in memory, written as JSON ``null``: "no floor") is exactly the harness's
 own flag count.
 
-The report has one row per model, scoring, FT fold set and τ:
+The report has one row per model, scoring, FT fold set, population and τ:
 
-* ``flags`` -- gated flags, over the ``pages`` the group read (``flags_per_page``);
+* ``flags`` -- gated flags, over the ``pages`` the group read (``flags_per_page``). Every word
+  is reported in the ``frame`` population, and the fresh slice's gating stratum alone in the
+  ``gating`` population when it holds any word;
+* ``kept_share`` -- the row's flags over its own group's flags at τ = −∞ (``null`` when the
+  harness flags nothing there): the share of flags the dial keeps;
 * ``catches`` -- per **label source**, never pooled: the labelled mistakes the gated flags
   reach, and their weights. A label source is a panel verdict (weighted by its HT weight), a
   planted mistake, a hard case, or ``none``; #345 chooses the headline source.
@@ -58,6 +62,11 @@ NO_SOURCE = "none"
 #: The scoring names the tables lead with.
 HEADLINE_SCORING = mp.STRICT.name
 SECONDARY_SCORING = mp.SHIPPED_DEFAULT.name
+#: The two populations every row is reported in, headline first: the whole frame and (only
+#: when some word is gating) the fresh slice's gating stratum alone.
+POPULATION_FRAME = "frame"
+POPULATION_GATING = "gating"
+POPULATION_ORDER = (POPULATION_FRAME, POPULATION_GATING)
 
 
 def require_baseline_model(model: str) -> str:
@@ -124,6 +133,9 @@ class DialItem:
     checks: tuple[dict, ...]
     margins: Mapping[int, float]
     labels: tuple[WordLabel, ...] = ()
+    #: The fresh slice's frozen ``gating`` stratum: every one of the item's words is then also
+    #: reported in the ``gating`` population beside the whole frame.
+    gating: bool = False
 
 
 @dataclass(frozen=True)
@@ -141,6 +153,7 @@ class DialWord:
     label: str = NO_LABEL
     label_source: str = NO_SOURCE
     weight: float = 1.0
+    gating: bool = False
 
 
 def labels_by_word(item: DialItem) -> dict[int, WordLabel]:
@@ -214,6 +227,7 @@ def dial_words(items: Sequence[DialItem], harness: mp.Harness | None, *, model: 
                     label=label.label if label else NO_LABEL,
                     label_source=label.source if label else NO_SOURCE,
                     weight=label.weight if label else 1.0,
+                    gating=item.gating,
                 ))
     return words
 
@@ -316,7 +330,13 @@ def sweep_rows(
     words: Iterable[DialWord], taus: Iterable[float], *,
     exposure: Mapping[str, int] | None = None,
 ) -> list[dict]:
-    """One row per model, scoring, fold set and τ; sorted, independent of the words' order.
+    """One row per model, scoring, fold set, population and τ; sorted, order-independent.
+
+    Every word is reported in the ``frame`` population (the whole fresh.look frame, the
+    readout's headline); when any word is ``gating``, the gating words alone are reported
+    beside it in the ``gating`` population, with their own pages and their own baseline.
+    ``kept_share`` is a row's flags over its own group's flags at τ = −∞ (``None`` when the
+    harness flags nothing there): the share of flags the dial keeps.
 
     ``exposure`` maps a label source to the pages its sampling population covers
     (:func:`training.confidence_dial_run.run` reads it from the manifest). A source without a
@@ -335,31 +355,41 @@ def sweep_rows(
             sources.add(word.label_source)
         groups[(word.model, word.scoring, word.fold)].append(word)
     declared = _checked_exposure(exposure, sources)
+    taus = list(taus)
     rows = []
     for (model, scoring, fold), group in sorted(groups.items()):
-        pages = len({word.page for word in group})
-        for tau in taus:
-            flags = sum(1 for word in group if _gated(word, tau))
-            rows.append({
-                "model": model,
-                "scoring": scoring,
-                "fold": fold,
-                "tau": tau,
-                "flags": flags,
-                "pages": pages,
-                "flags_per_page": flags / pages if pages else 0.0,
-                "catches": _catches(group, tau),
-                "false_flags": _false_flags(group, tau),
-                "false_flags_weighted": _weighted_false_flags(group, tau, declared),
-            })
-    rows.sort(key=lambda row: (row["model"], row["scoring"], row["fold"], row["tau"]))
+        populations = [(POPULATION_FRAME, group)]
+        gating = [word for word in group if word.gating]
+        if gating:
+            populations.append((POPULATION_GATING, gating))
+        for population, members in populations:
+            pages = len({word.page for word in members})
+            baseline = sum(1 for word in members if _gated(word, -math.inf))
+            for tau in taus:
+                flags = sum(1 for word in members if _gated(word, tau))
+                rows.append({
+                    "model": model,
+                    "scoring": scoring,
+                    "fold": fold,
+                    "population": population,
+                    "tau": tau,
+                    "flags": flags,
+                    "pages": pages,
+                    "flags_per_page": flags / pages if pages else 0.0,
+                    "kept_share": flags / baseline if baseline else None,
+                    "catches": _catches(members, tau),
+                    "false_flags": _false_flags(members, tau),
+                    "false_flags_weighted": _weighted_false_flags(members, tau, declared),
+                })
+    rows.sort(key=lambda row: (row["model"], row["scoring"], row["fold"],
+                               POPULATION_ORDER.index(row["population"]), row["tau"]))
     return rows
 
 
 def sweep_report(
     words: Iterable[DialWord], taus: Sequence[float], *, model: str, commit: str,
     producer: Mapping | None = None, audio: Mapping[str, str] | None = None,
-    exposure: Mapping[str, int] | None = None,
+    exposure: Mapping[str, int] | None = None, frame: Mapping | None = None,
 ) -> dict:
     """The report of one model at one Muraja commit, guarded by :func:`training.lineage.require_clean`.
 
@@ -367,9 +397,12 @@ def sweep_report(
     ``+inf`` τ is refused, because no gate means either. ``producer`` is the record the
     manifest's weights and decode protocol were measured under (``confidence_dial_run``); it
     and ``audio`` (item key → the audio's SHA-256) are persisted with the report so the
-    numbers stay bound to the thing that produced them. ``exposure`` is the sampling
-    population's declared page count per label source; only a source it names gets a population
-    false-flags-per-page estimate, and it must name real label sources.
+    numbers stay bound to the thing that produced them. ``frame`` is the fresh-look carve's
+    :meth:`training.confidence_dial_fresh.Frame.summary`, kept beside the rows so the page
+    says which look rows the populations came from and why the others were skipped.
+    ``exposure`` is the sampling population's declared page count per label source; only a
+    source it names gets a population false-flags-per-page estimate, and it must name real
+    label sources.
     """
     require_baseline_model(model)
     taus = list(taus)
@@ -396,6 +429,8 @@ def sweep_report(
         report["producer"] = dict(producer)
     if audio is not None:
         report["audio_sha256"] = dict(sorted(audio.items()))
+    if frame is not None:
+        report["frame"] = dict(frame)
     lineage.require_clean(report)
     return report
 
@@ -448,8 +483,42 @@ def _tau_cell(tau: float | None) -> str:
     return "−∞" if tau is None else f"{tau:g}"
 
 
+def _kept_cell(kept_share: float | None) -> str:
+    return "—" if kept_share is None else f"{kept_share:.3f}"
+
+
+def _population_line(frame: Mapping) -> str:
+    reasons = ", ".join(f"{reason} {count}" for reason, count in frame["skipped"].items())
+    return (f"Population: the panel's frame — {frame['items']} items of {frame['look_rows']} "
+            f"fresh.look rows, {frame['gating_items']} gating. "
+            f"Skipped: {reasons or 'none'}.")
+
+
+def _fold_table(report: Mapping) -> list[str]:
+    """The fold test at τ = −∞: every scoring and fold set, strict first, frame first."""
+    at_floor = [row for row in report["rows"] if row["tau"] is None]
+    lines = ["| scoring | population | fold | flags | pages | flags/page |",
+             "|---|---|---|---|---|---|"]
+    for scoring in sorted({row["scoring"] for row in at_floor},
+                          key=lambda name: (name != HEADLINE_SCORING, name)):
+        for population in POPULATION_ORDER:
+            for fold in FOLD_LABELS:
+                row = next((row for row in at_floor
+                            if (row["scoring"], row["population"], row["fold"])
+                            == (scoring, population, fold)), None)
+                if row is not None:
+                    lines.append(f"| {scoring} | {population} | {fold} | {row['flags']} "
+                                 f"| {row['pages']} | {row['flags_per_page']:.3f} |")
+    return lines
+
+
 def render_markdown(report: Mapping) -> str:
-    """The τ tables as the readout page, strict first, with the madd-length note."""
+    """The phase-1 readout page: flags per page, the fold test, strict first, frame first.
+
+    Phase 1 measures flags only: no fresh.look word carries a verdict yet, so catches are
+    marked "not yet measured" rather than written as zeros, and a flag is a flag -- an upper
+    bound on false flags -- until the panel's verdicts land (#340, #343).
+    """
     model, commit = report["model"], report["muraja_commit"]
     lines = [
         f"# Confidence dial τ sweep — {model}",
@@ -457,6 +526,9 @@ def render_markdown(report: Mapping) -> str:
         f"Graded through the Muraja harness at `{commit}`. A flag is a harness flag the dial "
         "keeps (`m > τ`), so the dial only removes flags; τ = −∞ (the first row) is exactly "
         "the harness.",
+        "The dial's headline number is **flags per page (an upper bound on false flags)**: a "
+        "fresh.look flag is not known to be false until the panel's verdicts land.",
+        "Catches: not yet measured (phase 2: needs the #340 verdicts and the #343 planted run).",
         "Catches and false flags are reported per label source, never pooled. A source's "
         "`est.` false flags/page is its HT-weighted false-flag total over its exposure pages.",
         "",
@@ -469,6 +541,23 @@ def render_markdown(report: Mapping) -> str:
         "collapse group's expected change is about zero; it is measured, not assumed.",
         "",
     ]
+    if frame := report.get("frame"):
+        lines += [
+            _population_line(frame),
+            "The headline population is the whole frame; the gating subset follows as a "
+            "secondary row, with its own pages and its own baseline. `kept share` is a row's "
+            "flags over its flags at τ = −∞.",
+            "",
+        ]
+    lines += [
+        "## Fold test",
+        "",
+        "The fold sets at τ = −∞ (the harness alone): the folds are a grading change "
+        "separate from the dial, so this is where the fold test leads.",
+        "",
+        *_fold_table(report),
+        "",
+    ]
     scorings = sorted(
         {row["scoring"] for row in report["rows"]},
         key=lambda name: (name != HEADLINE_SCORING, name),
@@ -476,15 +565,18 @@ def render_markdown(report: Mapping) -> str:
     for index, scoring in enumerate(scorings):
         heading = "headline" if scoring == HEADLINE_SCORING else "secondary"
         lines += [f"## {scoring} ({heading})", ""]
-        lines += ["| τ | fold | flags | pages | flags/page | catches | false flags |",
-                  "|---|---|---|---|---|---|---|"]
+        lines += ["| τ | population | fold | flags | pages | flags/page | kept share | catches "
+                  "| false flags |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         rows = [row for row in report["rows"] if row["scoring"] == scoring]
         rows.sort(key=lambda row: (FOLD_LABELS.index(row["fold"])
                                    if row["fold"] in FOLD_LABELS else len(FOLD_LABELS),
+                                   POPULATION_ORDER.index(row["population"]),
                                    -math.inf if row["tau"] is None else row["tau"]))
         lines += [
-            f"| {_tau_cell(row['tau'])} | {row['fold']} | {row['flags']} | {row['pages']} "
-            f"| {row['flags_per_page']:.3f} | {_catches_cell(row['catches'])} "
+            f"| {_tau_cell(row['tau'])} | {row['population']} | {row['fold']} | {row['flags']} "
+            f"| {row['pages']} | {row['flags_per_page']:.3f} | {_kept_cell(row['kept_share'])} "
+            f"| {_catches_cell(row['catches'])} "
             f"| {_false_cell(row['false_flags'], row['false_flags_weighted'])} |"
             for row in rows
         ]
@@ -525,6 +617,7 @@ def manifest_items(manifest: Mapping) -> list[DialItem]:
             checks=tuple(entry["checks"]),
             margins=margins,
             labels=labels,
+            gating=bool(entry.get("gating", False)),
         )
         labels_by_word(item)
         items.append(item)

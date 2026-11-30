@@ -35,13 +35,17 @@ Contract this file pins (``tadabur.tlog_fresh``)
 * ``walk_head_keys(pool_rows, schedule, length=WALK_CONSUMED_ROWS) -> set`` of the keys of the first
   ``length`` rows of ``tlog_schedule.interleave_order``; ``consumed_file_keys(paths=CONSUMED_FILES)
   -> set`` of the keys in the key files (and only those: the consumed ``meta`` files are never read).
-* ``require_approved_amendment(path, *, repo=ROOT) -> sha256``: refuses (``ValueError``) unless
-  ``path`` is committed and unchanged in ``repo`` and the first line starting ``**Status`` holds
-  ``owner-approved YYYY-MM-DD`` and an ``http(s)://`` URL; returns the file's SHA-256.
+* ``amendment_salt(path) -> str``: the ``**Salt:** `<salt>`` line's literal (colon included), the
+  prefix ``u'`` hashes; refused when the document states none.
+* ``require_approved_amendment(path, *, repo=ROOT, salt=None) -> sha256``: refuses ``ValueError``
+  unless ``path`` is committed and unchanged in ``repo``, the first line starting ``**Status`` holds
+  ``owner-approved YYYY-MM-DD`` and an ``http(s)://`` URL, and the document states its salt; with
+  ``salt`` given, it must be that literal minus its trailing ``:``. Returns the file's SHA-256.
 * ``run_carve(out_dir, *, pool_rows, schedule_path, consumed_files, salt, bounds, amendment,
   repo=ROOT, walk_length=WALK_CONSUMED_ROWS) -> dict``: the amendment gate first (nothing is written
   when it refuses), then writes ``<out_dir>/carve.json`` and ``<out_dir>/<role>.jsonl.gz`` and returns
-  the record. ``read_carve(out_dir) -> {role: rows}``. The record holds ``salt``, ``bounds`` (a list of
+  the record. ``read_carve(out_dir) -> {role: rows}``. The record holds ``salt``, ``doc_salt`` (the
+  amendment's literal), ``draw_prefix`` (``f"{salt}:"``, the hash prefix), ``bounds`` (a list of
   ``str(Fraction)``), ``amendment_sha256``, ``pool`` (``rows``, ``rows_sha256``), ``schedule_sha256``,
   ``consumed_files`` (file name -> SHA-256), ``walk_length`` and ``training_v2`` (``count``,
   ``rows_sha256``).
@@ -102,8 +106,16 @@ D_MAX = 60.0
 PATH_SENTINEL = "sealedpath"
 LABEL_SENTINEL = "88:88"
 SPANS_SENTINEL = "SPANSECRET"
-APPROVED = ("# Fresh slices\n\n**Status:** frozen 2026-12-01, owner-approved 2026-12-01 "
-            "(https://github.com/sysofwan/HifzGuide/issues/258#issuecomment-1).\n\nbody\n")
+
+
+def _approved(salt: str) -> str:
+    """An owner-approved amendment fixing ``salt`` (the document's literal, colon included)."""
+    return ("# Fresh slices\n\n**Status:** frozen 2026-12-01, owner-approved 2026-12-01 "
+            "(https://github.com/sysofwan/HifzGuide/issues/258#issuecomment-1).\n\n"
+            f"**Salt:** `{salt}`\n\nbody\n")
+
+
+APPROVED = _approved(SALT + ":")
 
 
 # --- a synthetic pool ---------------------------------------------------------------------------
@@ -385,6 +397,22 @@ def _doc_repo(tmp_path: Path, text: str = APPROVED, *, commit: bool = True) -> t
 def test_an_owner_approved_committed_amendment_passes_and_returns_its_sha256(tmp_path):
     repo, doc = _doc_repo(tmp_path)
     assert tlog_fresh.require_approved_amendment(doc, repo=repo) == sha256_file(doc)
+    assert tlog_fresh.require_approved_amendment(doc, repo=repo, salt=SALT) == sha256_file(doc)
+    assert tlog_fresh.amendment_salt(doc) == SALT + ":"
+
+
+def test_an_amendment_with_no_salt_line_is_refused(tmp_path):
+    repo, doc = _doc_repo(tmp_path, APPROVED.replace(f"**Salt:** `{SALT}:`\n\n", ""))
+    with pytest.raises(ValueError, match="Salt"):
+        tlog_fresh.require_approved_amendment(doc, repo=repo)
+
+
+def test_a_salt_that_is_not_the_amendments_literal_minus_its_colon_is_refused(tmp_path):
+    """The CLI joins the salt to the group key with ``:``; passing the literal doubles it."""
+    repo, doc = _doc_repo(tmp_path)
+    for salt in (SALT + ":", SALT + "-other"):
+        with pytest.raises(ValueError, match="salt"):
+            tlog_fresh.require_approved_amendment(doc, repo=repo, salt=salt)
 
 
 @pytest.mark.parametrize("status", [
@@ -464,6 +492,7 @@ def test_run_carve_writes_the_slices_and_a_record_that_cites_the_amendment_by_sh
     record = tlog_fresh.run_carve(out, **carve_inputs)
     assert json.loads((out / "carve.json").read_text(encoding="utf-8")) == record
     assert record["salt"] == SALT and record["walk_length"] == WALK_LENGTH
+    assert record["doc_salt"] == SALT + ":" and record["draw_prefix"] == SALT + ":"
     assert record["bounds"] == [str(bound) for bound in BOUNDS]
     assert record["amendment_sha256"] == sha256_file(carve_inputs["amendment"])
     assert record["schedule_sha256"] == sha256_file(carve_inputs["schedule_path"])
@@ -514,6 +543,14 @@ def test_run_carve_refuses_without_an_approved_committed_amendment_and_writes_no
     assert not out.exists()
 
 
+def test_run_carve_refuses_a_salt_the_amendment_does_not_fix_and_writes_nothing(
+        tmp_path, carve_inputs):
+    out = tmp_path / "carve"
+    with pytest.raises(ValueError, match="salt"):
+        tlog_fresh.run_carve(out, **{**carve_inputs, "salt": SALT + ":"})
+    assert not out.exists()
+
+
 def test_the_cli_refuses_before_it_reads_the_pool_when_the_amendment_is_not_committed(
         tmp_path, monkeypatch):
     from tadabur import tlog_overlap
@@ -561,11 +598,16 @@ def engine(monkeypatch):
     monkeypatch.setattr(tlog_ident, "load_identifier", lambda *a, **k: (object(), {}, 1))
 
 
-def _run(tmp_path: Path, carve_inputs: dict, *, name: str = "run", salt: str = SALT) -> dict:
+def _run(tmp_path: Path, carve_inputs: dict, *, name: str = "run", salt: str = SALT,
+         amendment: tuple[Path, Path] | None = None) -> dict:
+    """One carve-decode-identify-manifests pass. ``amendment`` is ``_doc_repo``'s ``(repo, doc)``."""
     base = tmp_path / name
     paths = {key: base / key for key in ("carve", "decodes", "ident", "fresh", "exposure")}
     paths["exposure"].mkdir(parents=True)
-    tlog_fresh.run_carve(paths["carve"], **{**carve_inputs, "salt": salt})
+    inputs = {**carve_inputs, "salt": salt}
+    if amendment is not None:
+        inputs["repo"], inputs["amendment"] = amendment
+    tlog_fresh.run_carve(paths["carve"], **inputs)
     tlog_fresh.decode(carve_dir=paths["carve"], out_dir=paths["decodes"],
                       cache_dir=base / "cache", d_max=D_MAX)
     tlog_fresh.identify(carve_dir=paths["carve"], decodes_dir=paths["decodes"],
@@ -678,7 +720,9 @@ def test_the_same_salt_writes_byte_identical_artifacts_and_another_salt_does_not
             if path.name.startswith("provenance"):
                 continue  # it cites its label files by absolute path, which differs per directory
             assert path.read_bytes() == (again[key] / path.name).read_bytes(), (key, path.name)
-    other = _run(tmp_path, carve_inputs, name="other", salt=SALT + "-other")
+    other_salt = SALT + "-other"
+    other = _run(tmp_path, carve_inputs, name="other", salt=other_salt,
+                 amendment=_doc_repo(tmp_path / "other-amendment", _approved(other_salt + ":")))
     assert ((pipeline["fresh"] / "look.jsonl").read_bytes()
             != (other["fresh"] / "look.jsonl").read_bytes())
 

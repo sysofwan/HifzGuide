@@ -192,3 +192,17 @@ def test_the_flag_depends_only_on_the_items_own_fields():
         assert item == before  # the rule reads the item; it never edits it
         assert isinstance(answer, bool)
 
+
+# --- every carrier the panel can emit is kept by the normalisation ------------------------------
+
+
+def test_every_carrier_a_site_can_name_survives_normalisation():
+    """``_sites`` names a carrier only from ``CONSONANTS``; each must survive ``_normalised``.
+
+    If one were folded away or collapsed, the rule's invariant check would abort a whole
+    slice's draw. Pin the set rather than let a future mark table make that path reachable."""
+    from tadabur.truth_sites import CONSONANTS
+
+    for char in CONSONANTS:
+        assert panel_rules._normalised(char) == (char, [0])
+

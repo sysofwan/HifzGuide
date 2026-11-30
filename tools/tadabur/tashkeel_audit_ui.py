@@ -150,6 +150,9 @@ LISTENER_REVIEW_NOTE = "You marked this site to review."
 _HARAKAT = frozenset(HARAKA_CHARS.values())
 #: Characters after a tashkeel carrier that would give its mark away.
 _MARK_TELLS = _HARAKAT | MADD | {QALQALA}
+#: Every letter a reference can show, not only the 28 core consonants: a panel's word keeps
+#: the madd alef and the ghunna spellings when its marks are blanked.
+_LETTERS = CONSONANTS | frozenset("اٲں۾")
 
 #: The answers offered per mode, in a fixed order that never depends on the site.
 _TASHKEEL_CHOICES = (*HARAKA_CHARS, SUKUN, UNCLEAR)  # fatha, damma, kasra
@@ -258,7 +261,7 @@ def _hide(reference: str, shown: list[str], index: int, mode: str) -> None:
 def _hide_word(text: str, shown: list[str], start: int) -> None:
     """Hide a whole word: every letter shown as :data:`HIDDEN_LETTER`, every mark blanked."""
     for k, char in enumerate(text):
-        if char in CONSONANTS:
+        if char in _LETTERS:
             shown[start + k] = HIDDEN_LETTER
         elif not char.isspace():
             shown[start + k] = ""
@@ -268,7 +271,7 @@ def _blank_marks(shown: list[str], text: str, start: int) -> None:
     """Blank every mark in one word, leaving its letters and spaces: a panel site's word is
     shown unvocalized, so no mark of the reference word is on the page."""
     for k, char in enumerate(text):
-        if char not in CONSONANTS and not char.isspace():
+        if char not in _LETTERS and not char.isspace():
             shown[start + k] = ""
 
 

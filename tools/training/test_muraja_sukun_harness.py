@@ -194,11 +194,12 @@ def _grades(results: list[dict]) -> list[tuple]:
 
 
 def test_the_flag_off_parity_cases_replay_at_the_sukun_pin_exactly_as_recorded():
-    """Muraja#296: with a 43-class model every grade and error label is byte-identical. Compared
-    are the grades and error labels, which are that guarantee. Not compared: each error's
-    ``group_index`` and each check's ``position``, which Muraja moved at 028bc51 (the word rows
-    of ``MurajaText.word_rows``, e0b8b18), not in #347; the frozen 99c326f recording differs from
-    any later pin in them alone."""
+    """Muraja#296: with a 43-class model no sukun gate can move a grade, so the kept final grades
+    and error kinds replay identically, and that equality is the whole assertion. Full traces are
+    not compared, because they differ between pins by the newer pin's own bookkeeping: ``e0b8b18``
+    introduced ``oneErrorPerRow``, so hold_buffer's duplicated mismatch is gone by 028bc51, and by
+    18d300b4 partial_word's check sits at ``2:80:1`` where 028bc51 has ``2:80:2``. Neither is a
+    #347 grading change."""
     requests = [request(case) for case in FLAG_OFF_FIXTURES["cases"]]
     _, results = HARNESS.run(requests)
     recorded = [r for c in FLAG_OFF_FIXTURES["cases"] for r in c["expected"]]

@@ -71,11 +71,14 @@ mkdir -p "$BUILD"
 source "$CHECKOUT/tools/lib/linux_sources.sh"
 COMPILER="$(swiftc --version 2>/dev/null | head -1)"
 EXTRA_FLAGS=(-lsqlite3)
-# The sukun flag (#347) exists from Muraja 18d300b4 (Muraja#296). Only the item harness speaks it:
-# the log replay's engine is built by Muraja's own replay_session, which does not pass the flag, so
-# that binary must not declare a key it would ignore. A 43-class checkout compiles neither.
+# The sukun flag (#347) exists from Muraja 18d300b4 (Muraja#296). It is read off the initialiser
+# main.swift calls (FollowAlongEngine.init's `modelHearsSukun:` argument), not a nearby copy, so a
+# later pin that moves the flag turns the gate off visibly instead of compiling a binary whose
+# request would be refused as not speaking the key. Only the item harness speaks it: the log
+# replay's engine is built by Muraja's own replay_session, which does not pass the flag, so that
+# binary must not declare a key it would ignore. A 43-class checkout compiles neither.
 SUKUN_GATE=0
-if grep -q 'modelHearsSukun' "$CHECKOUT/ios/HifzGuide/FollowAlong/QuranFollowAlong.swift"; then
+if grep -q 'modelHearsSukun:' "$CHECKOUT/ios/HifzGuide/FollowAlong/FollowAlongEngine.swift"; then
   SUKUN_GATE=1
 fi
 if [[ "$(uname)" == "Darwin" ]]; then

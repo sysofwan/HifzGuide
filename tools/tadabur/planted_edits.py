@@ -769,8 +769,10 @@ def _stage_train(args) -> None:
                          f"shard, e.g. {unknown[0]}")
 
     def report(entries: dict[str, StagedClip]) -> None:
-        done = sum(name in entries for name in requests)
-        print(f"  {done} of {len(requests)} frame clips staged", flush=True)
+        # ``entries`` also carries the requested clips still waiting on a later shard (the
+        # checkpoint's contract), so count what is on disk rather than what it holds.
+        done = sum((args.audio_dir / name).exists() for name in requests)
+        print(f"  {done} of {len(requests)} frame clips on disk", flush=True)
 
     staged, unlocatable = _stage_shards(requests, index, args, registry, report)
     if unlocatable:

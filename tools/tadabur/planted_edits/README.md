@@ -157,8 +157,8 @@ it sounds natural. The verdicts are committed to a later file, after the sitting
 
 ## Reproducing (cuda-dev or NAS scratch; never the Mac's internal disk)
 
-From `tools/`, with the scratch root defined once and the shard index of the 40
-`h448`-unseen shards under it:
+From `tools/`, with the scratch root defined once and, under it, the shard index of the 40
+`h448`-unseen shards and the full 385-shard index:
 
 ```bash
 SCRATCH=/root/scratch/issue-343
@@ -171,6 +171,10 @@ python -m tadabur.planted_edits stage --index "$SCRATCH/stage/shard_index.jsonl"
     --shard-cache "$SCRATCH/stage/hf_cache" --workers 4
 python -m tadabur.planted_edits decode --clips tadabur/planted_edits/eval_clips.jsonl \
     --audio-dir "$SCRATCH/stage/clips" --out "$SCRATCH/stage/eval_frames.json"
+# The train half, later and in the background: only the frame clips that carry a pair.
+python -m tadabur.planted_edits stage-train --index "$SCRATCH/stage/full_index.jsonl" \
+    --train-timed tadabur/synthetic_edits/base_frames.json \
+    --audio-dir "$SCRATCH/stage/clips" --shard-cache "$SCRATCH/stage/hf_cache" --workers 1
 # The eval half alone first (its page is served before #88's frame is staged), then both.
 python -m tadabur.planted_edits generate --half eval \
     --eval-timed "$SCRATCH/stage/eval_frames.json" --audio-dir "$SCRATCH/stage/clips" \
@@ -205,5 +209,12 @@ revision) to get their word offsets; every clip's staged WAV is verified against
 row, and a re-run is deterministic (salted ids and order only). The audio goes to
 `--out-dir/audio` and stays there: the manifest, the worklist and the checksums are what gets
 committed. `stage` reads each 2.4 GB shard once, `--workers` of them at a time, and rewrites
-the staging registry after every shard, so a resumed run re-verifies rather than re-downloads;
-the train half needs no staging because #88 already holds those clips.
+the staging registry after every shard, so a resumed run re-verifies rather than re-downloads.
+
+`stage-train` stages the train half the same way, shard by shard, but names far fewer clips:
+#88's 600 frame clips sit one or two per shard, and only those `plan_half` makes a pair on
+need their audio (the frame's timing is committed, so the plan needs no audio). It writes no
+registry row -- #88 already recorded every frame clip's checksum and length, and a re-staged
+clip whose bytes differ from them is refused -- and `--workers 1` because the box killed
+multi-shard staging with exit 137. #88's own staged audio is gone from the box (and nowhere on
+the NAS), so the train half is re-cut from the shards the frame was made from.

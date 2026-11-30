@@ -17,6 +17,8 @@ manifest, split, worklist, the run's commands). The crop is
 | `summary.json` | pairs and items per half, refusals by reason, render paths, audio length | `generate` |
 | `blind_check.jsonl` | the owner's listen, as truth-site skeletons | `generate`, `blind-check` |
 | `words.json` | the reference and word offsets of each worklist ayah | `generate`, `blind-check` |
+| `eval_clips.jsonl` | the eval half's clips, in selection order | `select` |
+| `eval_selection.json` | the selection's provenance: index checksum, salt, cap, count, exclusion counts, selection checksum | `select` |
 
 No run has been made yet: this directory holds the README until the cuda-dev run renders the
 first manifest, and the owner's admission verdicts are committed after the sitting.
@@ -80,8 +82,9 @@ Rows carry the source clip's `audio_filename`, `shard`, `row_index`, `reciter_id
   ([`synthetic_edits/base_frames.json`](../synthetic_edits/base_frames.json)): clips staged
   with use `synthetic_edit`, whose reciters appear in no evaluation item.
 - `planted_edit.eval` items come from clips staged for this work (use `planted_edit`) out of
-  the 40 shards `h448` never trained on, from recordings no other use has (checked against the
-  staging registry and the exposure registry's evaluation uses).
+  the 40 shards `h448` never trained on, chosen by `select` (below) and staged from recordings
+  no other use has (checked against the staging registry and the exposure registry's
+  evaluation uses).
 
 `check_split` refuses a reciter, a recording (audio checksum) or a shard row on both sides, a
 pair split apart, an eval plant on a trained shard, a train plant on an unseen shard, and an
@@ -104,6 +107,7 @@ is the reference and word offsets of each ayah it names. They feed the existing 
 
 ```bash
 python -m tadabur.listening_session fetch --audio-dir <local dir> \
+    --worklist <scratch>/worklist.jsonl \
     --edit-check tadabur/planted_edits/blind_check.jsonl \
     --edit-words tadabur/planted_edits/words.json \
     --edit-remote /root/scratch/issue-343/stage/plants/audio
@@ -122,12 +126,19 @@ which would put a plant beside its decoy, so it serves these in the worklist's o
 refuses a planted worklist without the flag (`edit_check.check_page_order`).
 
 `--worklist`, `--review` and `--verdicts` are this work's own: an empty worklist keeps the
-session's rows (`listening_session/worklist.jsonl`) out of the queue, and the page's default
-review and verdicts files are #88's (`listening_session/review.jsonl`, `review.jsonl`). The
-three live in the run's scratch root between sittings; `verdicts.jsonl` is committed after
-each one (it is the one tracked verdicts file, whitelisted in `.gitignore`). `--host 0.0.0.0
---port 8003` serves the page to the LAN; 8000-8002 are the listening page, the #340 panel and
-S5's fallback.
+session's rows (`listening_session/worklist.jsonl`) out of the queue and out of `fetch`, and
+the page's default review and verdicts files are #88's (`listening_session/review.jsonl`,
+`listening_session/verdicts.jsonl`). The three live in the run's scratch root between
+sittings. After each sitting, copy the scratch verdicts over the tracked file and commit them:
+
+```bash
+cp <scratch>/verdicts.jsonl tools/tadabur/planted_edits/verdicts.jsonl
+```
+
+`tools/tadabur/planted_edits/verdicts.jsonl` is the one tracked verdicts file (whitelisted in
+`.gitignore`); `<scratch>/verdicts.jsonl` is not, and a lost scratch root loses the owner's
+answers. `--host 0.0.0.0 --port 8003` serves the page to the LAN; 8000-8002 are the listening
+page, the #340 panel and S5's fallback.
 
 Each row names the item's opaque audio file and the **source's** reference, carrier, mark and
 prescription — a plant and its decoy read identically — and never the pair, the role or the
@@ -144,14 +155,18 @@ it sounds natural. The verdicts are committed to a later file, after the sitting
 From `tools/`, with the shard index of the 40 `h448`-unseen shards:
 
 ```bash
-# The eval selection: select writes the clips, stage stages exactly those names.
+# The eval selection: select writes the clips and how it made them; both are committed.
 python -m tadabur.planted_edits select --index stage/shard_index.jsonl \
-    --out stage/eval_clips.jsonl --count 400
+    --out tadabur/planted_edits/eval_clips.jsonl --count 400 \
+    --provenance tadabur/planted_edits/eval_selection.json
 python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \
-    --clips stage/eval_clips.jsonl --audio-dir stage/clips --shard-cache stage/hf_cache \
-    --workers 4
-python -m tadabur.planted_edits decode --clips stage/eval_clips.jsonl \
+    --clips tadabur/planted_edits/eval_clips.jsonl --audio-dir stage/clips \
+    --shard-cache stage/hf_cache --workers 4
+python -m tadabur.planted_edits decode --clips tadabur/planted_edits/eval_clips.jsonl \
     --audio-dir stage/clips --out stage/eval_frames.json
+# The eval half alone first (its page is served before #88's frame is staged), then both.
+python -m tadabur.planted_edits generate --half eval \
+    --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
 python -m tadabur.planted_edits generate \
     --train-timed tadabur/synthetic_edits/base_frames.json \
     --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
@@ -164,8 +179,17 @@ registry nor another use's staging (the bans `check_unused_eval_sources` applies
 reciters #88's frame does not use. Order is the salted rank of the file name under `SALT`,
 at most three clips per reciter, and `--count` cuts a prefix: a longer selection only adds
 tail clips, so a run can start small and be extended without reselecting the earlier clips.
-`stage` then stages exactly those names (`requested_clips`), and `decode`/`generate` read the
-same file.
+`--provenance` records the index's SHA-256, `SALT`, the per-reciter cap, the count, the rows
+dropped per rule and the selection's own SHA-256, so the committed `eval_clips.jsonl` can be
+regenerated and checked against it. Both files are committed (`eval_clips.jsonl` is
+whitelisted in `.gitignore`): they pin which clips the eval half uses and which index they
+came from. `stage` then stages exactly those names (`requested_clips`); `decode` reads the
+selection and writes the frames `generate` reads.
+
+`generate --half eval` renders one half alone, writing the manifest, summary, worklist and
+words the sitting needs before #88's frame is staged; `--half train` is the same for the
+train half, and the default `both` writes both. A half's items are the bytes a full run gives
+them: item ids are salted per pair, and neither half's planning or rendering reads the other.
 
 `generate` needs the frames' ayat phonetized (or a `--words` file from the same phonetizer
 revision) to get their word offsets; every clip's staged WAV is verified against its registry

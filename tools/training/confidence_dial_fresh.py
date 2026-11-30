@@ -48,7 +48,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tadabur import tlog_ident, tlog_pool, truth_panel
+from tadabur import tlog_fresh, tlog_ident, tlog_pool, truth_panel
 from tadabur.tlog_index import read_jsonl, repo_relative, sha256_file
 from training import lineage
 from training import muraja_policy as mp
@@ -273,29 +273,60 @@ def write_run_provenance(out_dir: Path, *, model: str, producer: Mapping, look_p
         label_files=[Path(manifest_path)], repo=repo)
 
 
-def muraja_placement(text: mp.MurajaText) -> Callable[[int, int, str], tuple[int, int]]:
-    """The carve's placement provider, over Muraja's own reference (``MurajaText``).
+def _muraja_span(text: mp.MurajaText, surah: int, ayah: int, word_from: int,
+                 word_to: int) -> tuple[int, int]:
+    """The phoneme words Muraja recites for printed words ``word_from..word_to`` (0-based).
 
-    The realized reference is a window of one ayah's words phonetized as a window; Muraja's
-    reference is the whole ayah's phoneme words. The two are aligned character by character
-    (:func:`training.muraja_policy.counterparts_in`), and the window's first and last mapped
-    characters name its first and last phoneme word. A window whose edges do not align cannot
-    be placed: it reports no words, so the carve refuses it on parity instead of numbering its
-    margins on the wrong words.
+    ``word_map`` maps each printed word to the phoneme word it is recited in; a printed word
+    with no phoneme word is the ayah number marker and is skipped. A span of one phoneme word
+    per printed word is the ``start_word`` a margin set needs; anything else is refused by the
+    carve's parity check.
     """
+    words = []
+    for printed in range(word_from + 1, word_to + 2):
+        try:
+            words.append(text.phoneme_word(surah, ayah, printed))
+        except KeyError:
+            continue  # the ayah's number marker is no recited word
+    if not words:
+        return 1, 0
+    return min(words), max(words) - min(words) + 1
+
+
+def window_placement(text: mp.MurajaText, ident_rows: Sequence[Mapping],
+                     reference_of: Callable[[Mapping], tuple]
+                     ) -> Callable[[int, int, str], tuple[int, int]]:
+    """The carve's placement provider: each identified window's span on Muraja's phonemes.
+
+    A row's realized reference is the phonetizer's text for the printed-word window the
+    identifier recorded (``word_from``..``word_to``), and Muraja's reference maps each printed
+    word to its phoneme word (:func:`_muraja_span`). The provider is therefore a lookup from
+    the window's realized reference back to that exact span -- no string alignment, which
+    would read the phonetizer's segment-start prothetic hamza as another word. A reference two
+    windows share with two different spans cannot be placed, and a provider asked for a
+    reference it never built reports no words, so the carve refuses it on parity.
+    """
+    spans: dict[tuple[int, int, str], tuple[int, int]] = {}
+    conflicting: set[tuple[int, int, str]] = set()
+    for facts in ident_rows:
+        label, word_from, word_to = (facts.get("assigned_label"), facts.get("word_from"),
+                                     facts.get("word_to"))
+        if label is None or word_from is None or facts.get("straddles"):
+            continue
+        try:
+            reference, _offsets, _tanween = reference_of(facts)
+        except _REFUSALS:
+            continue
+        surah, ayah = (int(part) for part in str(label).split(":"))
+        key = (surah, ayah, reference)
+        span = _muraja_span(text, surah, ayah, int(word_from), int(word_to))
+        if spans.setdefault(key, span) != span:
+            conflicting.add(key)
+
     def place(surah: int, ayah: int, reference: str) -> tuple[int, int]:
-        aya = text.phonemes(surah, ayah)
-        mapped = mp.counterparts_in(reference, aya)  # ayah position -> realized index
-        positions = {index: position for position, index in mapped.items()}
-        edges = [index for index, char in enumerate(reference) if char != " "]
-        if not edges:
-            return 1, 0
-        first, last = positions.get(edges[0]), positions.get(edges[-1])
-        if first is None or last is None or last < first:
-            return 1, 0
-        start = aya[:first].count(" ") + 1
-        end = aya[:last].count(" ") + 1
-        return start, end - start + 1
+        key = (surah, ayah, reference)
+        return (1, 0) if key in conflicting else spans.get(key, (1, 0))
+
     return place
 
 
@@ -374,8 +405,11 @@ def _frame_from(args) -> Frame:
     decodes, reference_of, _citations = truth_panel._look_inputs(
         Path(args.decodes_dir), Path(args.ident_dir), rows,
         truth_panel._bound_label_files(fresh_dir, REPO_ROOT), repo=REPO_ROOT)
-    return carve_frame(rows, decodes=decodes, reference_of=reference_of,
-                       muraja_placement=muraja_placement(mp.MurajaText(QURAN_DB)))
+    ident = tlog_pool.read_ident_tree(tlog_fresh.FRESH_ROLES[0],
+                                      ident_dir=Path(args.ident_dir))
+    return carve_frame(
+        rows, decodes=decodes, reference_of=reference_of,
+        muraja_placement=window_placement(mp.MurajaText(QURAN_DB), ident, reference_of))
 
 
 def _frame_arguments(parser: argparse.ArgumentParser) -> None:

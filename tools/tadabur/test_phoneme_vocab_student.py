@@ -1,11 +1,12 @@
 """Tests for the student's 44-class vocabulary, the posterior folds and the two-step decode.
 
-The student (``h448`` and its descendants) gains class 43 = sukun (U+0652); the teacher and
-Muraja stay at 43. Everything here is on synthetic logits ``[T, 44]``, never a model.
+The student (``h448`` and its descendants) gains class 43 = sukun (U+0652); the teacher stays at 43
+and Muraja's snapshot is the student's 44. Everything here is on synthetic logits ``[T, 44]``,
+never a model.
 
 The contract these tests pin (PRD #333, issue #336):
 
-- Ids 0-42 of the student vocabulary are Muraja's snapshot exactly; the sukun is appended.
+- The student vocabulary is Muraja's 44-class snapshot exactly; the sukun is class 43.
 - ``fold_to_teacher`` is ``log_softmax`` over 44 classes, with sukun's mass added to blank.
 - ``fold_for_grading`` additionally merges ں into ن and ۾ into م, keeping shape 43.
 - The two-step decode takes the argmax on the *teacher fold*, so letters and haraka equal a
@@ -73,13 +74,13 @@ def _random_logits(seed: int, frames: int = 400) -> np.ndarray:
     return logits
 
 
-def _first_43_match_muraja(student_id_to_char: tuple[str, ...]) -> bool:
+def _matches_muraja(student_id_to_char: tuple[str, ...]) -> bool:
+    """The whole student vocabulary equals Muraja's 44-class snapshot, blank and sukun included."""
     muraja = load_muraja_phoneme_snapshot()
-    emittable = {
-        char: idx for idx, char in enumerate(student_id_to_char[: muraja.vocab_size]) if idx
-    }
+    emittable = {char: idx for idx, char in enumerate(student_id_to_char) if idx}
     return (
-        student_id_to_char[muraja.blank_id] == PHONEME_ID_TO_CHAR[muraja.blank_id]
+        len(student_id_to_char) == muraja.vocab_size
+        and student_id_to_char[muraja.blank_id] == PHONEME_ID_TO_CHAR[muraja.blank_id]
         and emittable == muraja.char_to_id
     )
 
@@ -109,15 +110,23 @@ def test_teacher_vocab_stays_43_classes():
     assert SUKUN_CHAR not in PHONEME_CHAR_TO_ID
 
 
-def test_first_43_student_classes_equal_the_muraja_snapshot():
-    assert _first_43_match_muraja(STUDENT_ID_TO_CHAR)
+def test_student_classes_equal_the_muraja_snapshot():
+    """Muraja's snapshot is the 44-class head: ids 0-42 as before, sukun at 43."""
+    assert _matches_muraja(STUDENT_ID_TO_CHAR)
 
 
 def test_snapshot_comparison_fails_when_a_student_class_drifts():
     """The guard above must bite: swap two ids below 43 and it has to report drift."""
     drifted = list(STUDENT_ID_TO_CHAR)
     drifted[BAA], drifted[SEEN] = drifted[SEEN], drifted[BAA]
-    assert not _first_43_match_muraja(tuple(drifted))
+    assert not _matches_muraja(tuple(drifted))
+
+
+def test_snapshot_comparison_fails_when_the_sukun_class_is_missing_or_moved():
+    assert not _matches_muraja(STUDENT_ID_TO_CHAR[:43])
+    moved = list(STUDENT_ID_TO_CHAR)
+    moved[SUKUN_ID], moved[BAA] = moved[BAA], moved[SUKUN_ID]
+    assert not _matches_muraja(tuple(moved))
 
 
 # --- the folds -------------------------------------------------------------------------

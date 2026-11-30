@@ -721,7 +721,9 @@ def _stage(args) -> None:
 
 def _decode(args) -> None:
     """Time the staged eval clips whole with the base teacher, into the frame format
-    :func:`read_timed_clips` reads (the same shape as ``synthetic_edits/base_frames.json``)."""
+    :func:`read_timed_clips` reads (the same shape as ``synthetic_edits/base_frames.json``).
+    A CUDA device needs the GPU (and queues behind the box's lock); ``--device cpu`` runs
+    at fp32, which is how the eval half is timed while another job holds the GPU."""
     clips = {name: clip for name, clip in load_staged_clips().items()
              if PLANTED_EDIT in clip.uses}
     names = requested_clips(args.clips) if args.clips else sorted(clips)
@@ -915,7 +917,8 @@ def main() -> None:
     stage.add_argument("--shard-cache", type=Path, required=True)
     stage.add_argument("--workers", type=int, default=4,
                        help="shards read at once (each 2.4 GB one is read once)")
-    decode = commands.add_parser("decode", help="time the staged eval clips (GPU)")
+    decode = commands.add_parser("decode", help="time the staged eval clips (GPU, or CPU at "
+                                                "fp32)")
     decode.add_argument("--clips", type=Path, default=None,
                         help="the clips to decode (default: every staged planted-edit clip)")
     decode.add_argument("--audio-dir", type=Path, required=True)

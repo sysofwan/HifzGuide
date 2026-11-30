@@ -288,8 +288,10 @@ def timed_frames(
     clips: Mapping[str, StagedClip], audio_dir: Path, device: str
 ) -> dict:
     """The base teacher's whole-clip CTC segments of ``clips`` and their realized
-    references: the frame record :func:`timed_clips` reads, from any clip set. Needs the
-    GPU (``Decoder.load``); every clip's staged WAV is verified against its registry row."""
+    references: the frame record :func:`timed_clips` reads, from any clip set. Decodes on
+    ``device`` -- CUDA at the base weights' dtype, or CPU at fp32, which
+    :meth:`training.decoding.Decoder.load` requires off CUDA; every clip's staged WAV is
+    verified against its registry row."""
     import hafs_phonetizer
     from training.decoding import SPANS, Decoder, scan_ctc
 
@@ -299,7 +301,12 @@ def timed_frames(
     from .staged_audio import verify_staged
 
     decoder = Decoder.load(
-        BASE_TEACHER, device, weights_dtype=WEIGHTS_DTYPE, batch_size=DECODE_BATCH_SIZE
+        BASE_TEACHER, device,
+        # ``Decoder.load`` refuses bf16 off CUDA: without CUDA autocast nothing reconciles
+        # bf16 weights with fp32 features, so a CPU timing decode is fp32.
+        weights_dtype="fp32" if getattr(device, "type", str(device)) != "cuda"
+        else WEIGHTS_DTYPE,
+        batch_size=DECODE_BATCH_SIZE,
     )
     references = whole_ayah_references(c.surah_ayah for c in clips.values())
     frames = {}

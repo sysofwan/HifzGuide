@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from tadabur import planted_edits
+from tadabur import planted_edits, synthetic_edits
 from tadabur.exposure import (
     EVALSET_TEST,
     H448_TRAINING,
@@ -41,6 +41,7 @@ from tadabur.planted_fixtures import (
     hexdigest,
     plant_items,
 )
+from tadabur.resegment import WEIGHTS_DTYPE
 from tadabur.staged_audio import StagedClip
 from tadabur.synthetic_edits import evaluation_reciters
 from tadabur.truth_sites import PENDING, audio_sha256, load_truth_sites
@@ -160,6 +161,37 @@ def test_a_half_renders_alone_with_the_bytes_a_full_run_gives_it(tmp_path, monke
         name = item["output"]["audio_filename"]
         assert ((tmp_path / "alone" / "run" / "audio" / name).read_bytes()
                 == (tmp_path / "both" / "run" / "audio" / name).read_bytes())
+
+
+def test_a_cpu_timing_decode_asks_for_fp32(tmp_path, monkeypatch):
+    """``Decoder.load`` refuses bf16 off CUDA, so a CPU timing decode asks for fp32 and the
+    CUDA path keeps the base weights' dtype (``planted_edits decode --device cpu``)."""
+    loaded = []
+
+    class FakeDecoder:
+        @classmethod
+        def load(cls, ref, device, *, weights_dtype, batch_size):
+            loaded.append((str(device), weights_dtype))
+            return cls()
+
+        def span_class_ids(self, spans):
+            return [[0, 0]]
+
+        def fingerprint(self, spans):
+            return type("F", (), {"as_dict": lambda self: {}})()
+
+    monkeypatch.setattr("training.decoding.Decoder", FakeDecoder)
+    monkeypatch.setattr("training.decoding.scan_ctc", lambda row: [])
+    monkeypatch.setattr("tadabur.mining_pool.whole_ayah_references",
+                        lambda ayahs: {"2:2": "ب"})
+    monkeypatch.setattr("tadabur.audio.read_audio",
+                        lambda path, dtype: (np.zeros(8, dtype=np.float32), 16000))
+    monkeypatch.setattr("tadabur.staged_audio.verify_staged", lambda clip, audio_dir: None)
+    clips = {"a.wav": StagedClip("a.wav", UNSEEN_SHARD, 1, 9, "2:2", 8,
+                                 hexdigest("a.wav"), ("planted_edit",))}
+    synthetic_edits.timed_frames(clips, tmp_path, "cpu")
+    synthetic_edits.timed_frames(clips, tmp_path, "cuda")
+    assert loaded == [("cpu", "fp32"), ("cuda", WEIGHTS_DTYPE)]
 
 
 def _registry_with(tmp_path, rows) -> object:

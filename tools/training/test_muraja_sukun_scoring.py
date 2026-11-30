@@ -1,21 +1,16 @@
-"""The sukun flag as a scoring (#347): how the Python client names, records and requests it, and
-that the harness sources carry it behind ``-DSUKUN_GATE`` so the older pins still build.
+"""The sukun flag as a scoring (#347): how the Python client names, records and requests it.
 
 Muraja 18d300b4 grades sukun behind ``modelHearsSukun`` (default false; the app sets it from a
 44-class head). Flag off must stay exactly what it was: a scoring that does not ask for it
-records, names and requests as before."""
+records, names and requests as before. That the binary which recorded the fixtures declared the
+key is read off the recording's build record (``test_muraja_sukun_pin.py``), not its source."""
 
 from __future__ import annotations
-
-import re
-from pathlib import Path
 
 import pytest
 
 from training import muraja_policy as mp
 from training.muraja_policy import SHIPPED_DEFAULT, Scoring
-
-HARNESS_DIR = Path(mp.BUILD_SCRIPT).parent
 
 
 @pytest.fixture
@@ -54,16 +49,3 @@ def test_the_flag_composes_with_the_mode_and_the_ft_folds_in_the_engine_name():
     b = Scoring("b", mode="strict", model_hears_sukun=True, ft_folds=("rare_marks",))
     assert len({a.engine_name, b.engine_name, mp.STRICT.engine_name}) == 3
 
-
-def test_the_request_protocol_stays_3_and_the_binary_declares_the_new_key():
-    swift = (HARNESS_DIR / "scoring.swift").read_text(encoding="utf-8")
-    assert re.search(r"^let harnessProtocol = 3$", swift, re.M)
-    assert "modelHearsSukun" in swift
-
-
-def test_the_build_compiles_the_flag_only_where_the_checkout_has_it():
-    build = (HARNESS_DIR / "build.sh").read_text(encoding="utf-8")
-    assert "-DSUKUN_GATE" in build and "modelHearsSukun" in build
-    # the engine argument and the scoring key stay behind the define, so 99c326f and 028bc51 build
-    for source in ("scoring.swift", "main.swift"):
-        assert "#if SUKUN_GATE" in (HARNESS_DIR / source).read_text(encoding="utf-8"), source

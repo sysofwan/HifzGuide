@@ -2,10 +2,11 @@
 
 The cells are the flag-on grading table of Muraja's ``SukunGradingTests`` (Muraja#296, squash
 18d300b4): heard sukun at a sukun site, no reference mark and a heard sukun, an empty slot not
-graded, ڇ as sukun evidence, and the و ا ء ي exemption with lenient's forgiveness unchanged. Each
-runs through the harness built from :data:`training.muraja_policy.SUKUN_COMMIT` with
-``model_hears_sukun`` on, in strict, balanced and lenient. ``test_muraja_sukun_harness.py``
-replays every case and requires identical output.
+graded, ڇ as sukun evidence, the و ا ء ي exemption with lenient's forgiveness unchanged, and the
+denominator rule (an empty mark slot scores as the mark heard does). Each runs through the harness
+built from :data:`training.muraja_policy.SUKUN_COMMIT` with ``model_hears_sukun`` on, in strict,
+balanced and lenient. ``test_muraja_sukun_harness.py`` replays every case and requires identical
+output.
 
 The module also holds the flag-off cases: GPT-6 Astra's counterexamples to the dropped Python
 port of Muraja's grading (#123 review, round 1), moved onto a real ayah (2:80) so the real engine
@@ -246,6 +247,12 @@ SUKUN_CASES = [
     sukun_cell("sukun_ref_qalqala_heard_empty", 2, "يَلِد", surah=112, ayah=3),
     sukun_cell("sukun_ref_qalqala_heard_sukun", 2, "يَلِدْ", surah=112, ayah=3),
     sukun_cell("sukun_ref_qalqala_heard_qalqala", 2, "يَلِدڇ", surah=112, ayah=3),
+    # the denominator rule: a tashkeel slot is never a term of the word score. The same word with
+    # its س dropped (score 0.8) is heard twice, at the same mark slot — once empty, once with the
+    # fatha — and must grade identically in quality, score and errors, as Muraja's
+    # ``testAnEmptySlotLeavesTheWordExactlyAsGradedWithTheMarkHeard`` pins.
+    sukun_cell("sukun_empty_slot_dropped_consonant", 3, "تمَسنَ"),
+    sukun_cell("sukun_mark_heard_dropped_consonant", 3, "تَمَسنَ"),
 ]
 
 

@@ -37,10 +37,13 @@ def test_the_flag_off_parity_fixtures_are_byte_identical_to_before():
     assert hashlib.sha256(fx.FIXTURES_PATH.read_bytes()).hexdigest() == FLAG_OFF_FIXTURES_SHA256
 
 
-def test_the_flag_on_cells_have_a_fixtures_file_of_their_own():
-    assert fx.SUKUN_FIXTURES_PATH != fx.FIXTURES_PATH
-    assert fx.SUKUN_FIXTURES_PATH.name == "sukun_parity_fixtures.json"
-    assert fx.SUKUN_FIXTURES_PATH.parent == fx.FIXTURES_PATH.parent
+def test_the_recording_binary_declared_the_sukun_key():
+    """The item harness built at the pin speaks protocol 3 and declares the key the cells ask
+    for; ``Harness.check`` refuses a key a binary does not declare, so this is what lets the
+    flag-on requests through."""
+    build = json.loads(fx.SUKUN_FIXTURES_PATH.read_text(encoding="utf-8"))["build"]
+    assert build["protocol_version"] == 3
+    assert "modelHearsSukun" in build["scoring_keys"]
 
 
 def test_the_sukun_fixtures_were_recorded_from_the_pinned_commit_with_the_flag_on():

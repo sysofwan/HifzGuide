@@ -19757,6 +19757,3376 @@
    ],
    "start_word": 2,
    "surah": 112
+  },
+  {
+   "ayah": 80,
+   "case": "sukun_empty_slot_dropped_consonant",
+   "checks": [
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِل"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَاا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَااا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَاااا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَاااا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تمَسنَننننَاارُءِللَااااءَ"
+    },
+    {
+     "flush": false,
+     "hop": "تمَسنَ",
+     "overlap": "ننننَاارُءِللَااااءَي"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَي"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَاا"
+    },
+    {
+     "flush": false,
+     "hop": "ننننَ",
+     "overlap": "اارُءِللَااااءَييَاامَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "اارُءِللَااااءَييَاامَ"
+    },
+    {
+     "flush": true,
+     "hop": "اارُءِللَااااءَييَاامَ",
+     "overlap": ""
+    }
+   ],
+   "expected": [
+    {
+     "checks": [
+      {
+       "position": "2:80:3",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      }
+     ],
+     "final": [
+      {
+       "errors": [
+        {
+         "group_index": 2,
+         "kind": {
+          "expected": "س",
+          "type": "deletion"
+         }
+        }
+       ],
+       "quality": "minor",
+       "score": 0.8,
+       "word": 3
+      }
+     ],
+     "item": "2:80 w3 sukun_empty_slot_dropped_consonant",
+     "letters": [
+      {
+       "group_chars": [
+        [
+         0,
+         1
+        ],
+        [
+         2,
+         3
+        ],
+        [
+         4,
+         5,
+         6
+        ],
+        [
+         7,
+         8
+        ]
+       ],
+       "text": "تَمَسَّنَا",
+       "text_word": 3,
+       "word": 3
+      }
+     ],
+     "page": 12,
+     "parameters": {
+      "phonemeGateEnabled": true,
+      "shaddahSuppression": false,
+      "softPairsEnabled": false,
+      "suppressHarakaDrop": false
+     },
+     "scoring": "strict"
+    },
+    {
+     "checks": [
+      {
+       "position": "2:80:3",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      }
+     ],
+     "final": [
+      {
+       "errors": [
+        {
+         "group_index": 2,
+         "kind": {
+          "expected": "س",
+          "type": "deletion"
+         }
+        }
+       ],
+       "quality": "correct",
+       "score": 0.8,
+       "word": 3
+      }
+     ],
+     "item": "2:80 w3 sukun_empty_slot_dropped_consonant",
+     "letters": [
+      {
+       "group_chars": [
+        [
+         0,
+         1
+        ],
+        [
+         2,
+         3
+        ],
+        [
+         4,
+         5,
+         6
+        ],
+        [
+         7,
+         8
+        ]
+       ],
+       "text": "تَمَسَّنَا",
+       "text_word": 3,
+       "word": 3
+      }
+     ],
+     "page": 12,
+     "parameters": {
+      "phonemeGateEnabled": true,
+      "shaddahSuppression": true,
+      "softPairsEnabled": true,
+      "suppressHarakaDrop": false
+     },
+     "scoring": "balanced"
+    },
+    {
+     "checks": [
+      {
+       "position": "2:80:3",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      }
+     ],
+     "final": [
+      {
+       "errors": [
+        {
+         "group_index": 2,
+         "kind": {
+          "expected": "س",
+          "type": "deletion"
+         }
+        }
+       ],
+       "quality": "correct",
+       "score": 0.8,
+       "word": 3
+      }
+     ],
+     "item": "2:80 w3 sukun_empty_slot_dropped_consonant",
+     "letters": [
+      {
+       "group_chars": [
+        [
+         0,
+         1
+        ],
+        [
+         2,
+         3
+        ],
+        [
+         4,
+         5,
+         6
+        ],
+        [
+         7,
+         8
+        ]
+       ],
+       "text": "تَمَسَّنَا",
+       "text_word": 3,
+       "word": 3
+      }
+     ],
+     "page": 12,
+     "parameters": {
+      "phonemeGateEnabled": false,
+      "shaddahSuppression": true,
+      "softPairsEnabled": true,
+      "suppressHarakaDrop": true
+     },
+     "scoring": "lenient"
+    }
+   ],
+   "heard": "تمَسنَ",
+   "item": "2:80 w3 sukun_empty_slot_dropped_consonant",
+   "report_words": [
+    3
+   ],
+   "scorings": [
+    {
+     "mode": "strict",
+     "model_hears_sukun": true,
+     "name": "strict"
+    },
+    {
+     "mode": "balanced",
+     "model_hears_sukun": true,
+     "name": "balanced"
+    },
+    {
+     "mode": "lenient",
+     "model_hears_sukun": true,
+     "name": "lenient"
+    }
+   ],
+   "start_word": 3,
+   "surah": 2
+  },
+  {
+   "ayah": 80,
+   "case": "sukun_mark_heard_dropped_consonant",
+   "checks": [
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِل"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَاا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَااا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَاااا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَاااا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "تَمَسنَننننَاارُءِللَااااءَ"
+    },
+    {
+     "flush": false,
+     "hop": "تَمَسنَ",
+     "overlap": "ننننَاارُءِللَااااءَي"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَي"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَا"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "ننننَاارُءِللَااااءَييَاا"
+    },
+    {
+     "flush": false,
+     "hop": "ننننَ",
+     "overlap": "اارُءِللَااااءَييَاامَ"
+    },
+    {
+     "flush": false,
+     "hop": "",
+     "overlap": "اارُءِللَااااءَييَاامَ"
+    },
+    {
+     "flush": true,
+     "hop": "اارُءِللَااااءَييَاامَ",
+     "overlap": ""
+    }
+   ],
+   "expected": [
+    {
+     "checks": [
+      {
+       "position": "2:80:3",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "minor",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      }
+     ],
+     "final": [
+      {
+       "errors": [
+        {
+         "group_index": 2,
+         "kind": {
+          "expected": "س",
+          "type": "deletion"
+         }
+        }
+       ],
+       "quality": "minor",
+       "score": 0.8,
+       "word": 3
+      }
+     ],
+     "item": "2:80 w3 sukun_mark_heard_dropped_consonant",
+     "letters": [
+      {
+       "group_chars": [
+        [
+         0,
+         1
+        ],
+        [
+         2,
+         3
+        ],
+        [
+         4,
+         5,
+         6
+        ],
+        [
+         7,
+         8
+        ]
+       ],
+       "text": "تَمَسَّنَا",
+       "text_word": 3,
+       "word": 3
+      }
+     ],
+     "page": 12,
+     "parameters": {
+      "phonemeGateEnabled": true,
+      "shaddahSuppression": false,
+      "softPairsEnabled": false,
+      "suppressHarakaDrop": false
+     },
+     "scoring": "strict"
+    },
+    {
+     "checks": [
+      {
+       "position": "2:80:3",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      }
+     ],
+     "final": [
+      {
+       "errors": [
+        {
+         "group_index": 2,
+         "kind": {
+          "expected": "س",
+          "type": "deletion"
+         }
+        }
+       ],
+       "quality": "correct",
+       "score": 0.8,
+       "word": 3
+      }
+     ],
+     "item": "2:80 w3 sukun_mark_heard_dropped_consonant",
+     "letters": [
+      {
+       "group_chars": [
+        [
+         0,
+         1
+        ],
+        [
+         2,
+         3
+        ],
+        [
+         4,
+         5,
+         6
+        ],
+        [
+         7,
+         8
+        ]
+       ],
+       "text": "تَمَسَّنَا",
+       "text_word": 3,
+       "word": 3
+      }
+     ],
+     "page": 12,
+     "parameters": {
+      "phonemeGateEnabled": true,
+      "shaddahSuppression": true,
+      "softPairsEnabled": true,
+      "suppressHarakaDrop": false
+     },
+     "scoring": "balanced"
+    },
+    {
+     "checks": [
+      {
+       "position": "2:80:3",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:4",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:5",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      },
+      {
+       "position": "2:80:6",
+       "statuses": [
+        {
+         "errors": [
+          {
+           "group_index": 2,
+           "kind": {
+            "expected": "س",
+            "type": "deletion"
+           }
+          }
+         ],
+         "quality": "correct",
+         "score": 0.8,
+         "word": 3
+        }
+       ]
+      }
+     ],
+     "final": [
+      {
+       "errors": [
+        {
+         "group_index": 2,
+         "kind": {
+          "expected": "س",
+          "type": "deletion"
+         }
+        }
+       ],
+       "quality": "correct",
+       "score": 0.8,
+       "word": 3
+      }
+     ],
+     "item": "2:80 w3 sukun_mark_heard_dropped_consonant",
+     "letters": [
+      {
+       "group_chars": [
+        [
+         0,
+         1
+        ],
+        [
+         2,
+         3
+        ],
+        [
+         4,
+         5,
+         6
+        ],
+        [
+         7,
+         8
+        ]
+       ],
+       "text": "تَمَسَّنَا",
+       "text_word": 3,
+       "word": 3
+      }
+     ],
+     "page": 12,
+     "parameters": {
+      "phonemeGateEnabled": false,
+      "shaddahSuppression": true,
+      "softPairsEnabled": true,
+      "suppressHarakaDrop": true
+     },
+     "scoring": "lenient"
+    }
+   ],
+   "heard": "تَمَسنَ",
+   "item": "2:80 w3 sukun_mark_heard_dropped_consonant",
+   "report_words": [
+    3
+   ],
+   "scorings": [
+    {
+     "mode": "strict",
+     "model_hears_sukun": true,
+     "name": "strict"
+    },
+    {
+     "mode": "balanced",
+     "model_hears_sukun": true,
+     "name": "balanced"
+    },
+    {
+     "mode": "lenient",
+     "model_hears_sukun": true,
+     "name": "lenient"
+    }
+   ],
+   "start_word": 3,
+   "surah": 2
   }
  ]
 }

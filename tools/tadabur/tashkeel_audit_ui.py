@@ -287,18 +287,13 @@ def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
 
 
 def blind_reference(
-    row: Row, targets: Mapping[Word, list[Target]], text: PanelText | None = None
+    row: Row, targets: Mapping[Word, list[Target]]
 ) -> tuple[str, str, str]:
     """:func:`masked` split around the row's carrier. The highlight runs from the first
     letter of the carrier's geminate (the carrier itself if it is single) to the carrier,
     then over what is read with it: the blanked answer and any harakat left after it. It
     stops at the next letter, even one equal to the carrier. A sampled word's highlight is
-    the whole word. A panel item shows its Uthmani words with every mark stripped
-    (:func:`panel_reference`)."""
-    if isinstance(row, PanelRow):
-        if text is None:
-            raise ValueError(f"{row.site.site_id}: the panel's text was not resolved")
-        return panel_reference(row, text)
+    the whole word. A panel item is not masked: :func:`panel_reference` shows its text."""
     reference, shown = row.site.reference, masked(row, targets)
     if judges_word(row):
         anchor, end = row.word_span
@@ -542,8 +537,10 @@ class SessionState:
 
     def view(self, row: Row) -> dict:
         """Everything the page may know about one site, and nothing else."""
-        before, carrier, after = blind_reference(row, self._targets,
-                                                 self.texts.get(row.site.site_id))
+        if isinstance(row, PanelRow):
+            before, carrier, after = panel_reference(row, self.texts[row.site.site_id])
+        else:
+            before, carrier, after = blind_reference(row, self._targets)
         verdict = self.verdicts.get(row.site.site_id)
         view = {
             "key": page_key(row.site.site_id),

@@ -472,4 +472,3 @@ def test_a_word_item_marks_its_whole_word_and_shows_its_context_unvocalized(tmp_
     for view in views.values():
         assert not [char for char in view["before"] + view["carrier"] + view["after"]
                     if unicodedata.category(char) == "Mn"]
-

@@ -13,9 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -34,8 +31,6 @@ from training.external_corpus import read_decode_file
 
 C95 = "c95"
 QOTHER = ag.QUD_OTHER_SET
-#: The box-side launcher #176 commits (the test mocks `git`, `ssh` and `flock`).
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "issue-176-decode.sh"
 
 
 @pytest.fixture(scope="module")
@@ -203,6 +198,7 @@ def test_the_committed_qother_decode_is_the_complement_under_the_round_s_pin(cb)
                                 spec=asp.CONSONANT1) == _pin()["identity"]
 
 
+@pytest.mark.archive("#179 coverage, finished consonant round")
 @pytest.mark.xdist_group("coverage")
 def test_the_qud_other_coverage_is_the_frozen_population(cb, coverage_record):
     """The waqf/leen exclusions both models share: the reading's denominator."""
@@ -333,84 +329,3 @@ def test_an_unpinned_harness_is_refused_before_any_input_is_read(cb, monkeypatch
                         lambda self, models: pytest.fail("read an input before the pins"))
     with pytest.raises(SystemExit, match="harness pin"):
         cb.read()
-
-
-# --- the launcher -------------------------------------------------------------------------------
-
-
-def _mock(path: Path, body: str) -> None:
-    """An executable stand-in for the launcher's `git`, `ssh` or `flock`."""
-    path.write_text(body, encoding="utf-8")
-    path.chmod(0o755)
-
-
-def test_the_launch_starts_the_detached_run_with_the_remote_pid(tmp_path):
-    """`launch` hands the nohup line to the remote shell with `$!` unexpanded — the local
-    `set -u` shell has no background pid — and the job the remote shell starts really runs
-    (#176 R1.1)."""
-    root = tmp_path / "issue"
-    (root / "logs").mkdir(parents=True)
-    (root / "repo" / "scripts").mkdir(parents=True)
-    marker = tmp_path / "started"
-    _mock(root / "repo" / "scripts" / "issue-176-decode.sh",
-          f"#!/bin/sh\nprintf 'ran\\n' > '{marker}'\n")
-    bindir, log = tmp_path / "bin", tmp_path / "ssh.log"
-    bindir.mkdir()
-    _mock(bindir / "git",
-          '#!/bin/sh\ncase "$*" in *rev-parse*) printf "%s\\n" "$PWD";; esac\n')
-    _mock(bindir / "ssh", '#!/bin/sh\n'
-          'printf "%s\\n" "$2" >> "$SSH_LOG"\n'
-          'case "$2" in\n'
-          '  *nohup*) exec sh -c "$2" ;;\n'
-          '  *tar\\ -x*) cat >/dev/null ;;\n'
-          'esac\n')
-    _mock(bindir / "flock", '#!/bin/sh\nshift\nexec "$@"\n')
-    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "HOST": "box",
-           "ISSUE_ROOT": str(root), "SSH_LOG": str(log)}
-    done = subprocess.run(["bash", str(SCRIPT), "launch"], env=env, capture_output=True,
-                          text=True, stdin=subprocess.DEVNULL, timeout=30)
-    assert done.returncode == 0, done.stderr
-    assert re.fullmatch(r"started: \d+", done.stdout.strip()), done.stdout
-    assert "nohup flock" in log.read_text(encoding="utf-8")
-    deadline = time.monotonic() + 10
-    while not marker.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert marker.exists()
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-def test_the_run_stops_the_decode_group_at_the_gpu_budget(tmp_path):
-    """A pass still decoding at the deadline is stopped with every decode under it; the run
-    writes the distinct budget-exceeded result and the per-item output already on disk stays
-    (#176 R1.2)."""
-    root = tmp_path / "issue"
-    (root / "repo" / "tools").mkdir(parents=True)
-    (root / "decodes").mkdir()
-    shard = root / "decodes" / "qud_other.0.c95.jsonl"
-    shard.write_text('{"key": "decoded-before-expiry"}\n', encoding="utf-8")
-    bindir, pids = tmp_path / "bin", tmp_path / "pids"
-    bindir.mkdir()
-    _mock(bindir / "python", f'#!/bin/sh\nprintf "%s\\n" "$$" >> "{pids}"\nsleep 60\n')
-    conda = tmp_path / "conda.sh"
-    conda.write_text("conda() { :; }\n", encoding="utf-8")
-    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}",
-           "ISSUE_ROOT": str(root), "CONDA": str(conda), "BUDGET": "2", "PARALLEL": "1"}
-    done = subprocess.run(["bash", str(SCRIPT), "run"], env=env, capture_output=True,
-                          text=True, stdin=subprocess.DEVNULL, timeout=60)
-    assert done.returncode == 2, (done.returncode, done.stdout, done.stderr)
-    assert (root / "logs" / "baseline.exit").read_text(encoding="utf-8").strip() == "2"
-    assert "budget-exceeded" in (root / "logs" / "baseline.done").read_text(encoding="utf-8")
-    assert shard.read_text(encoding="utf-8") == '{"key": "decoded-before-expiry"}\n'
-    recorded = [int(pid) for pid in pids.read_text(encoding="utf-8").split()]
-    assert recorded, "the pass never started a decode"
-    deadline = time.monotonic() + 5
-    while any(_alive(pid) for pid in recorded) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert not [pid for pid in recorded if _alive(pid)], "a decode survived the deadline"

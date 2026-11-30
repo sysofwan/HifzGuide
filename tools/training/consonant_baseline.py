@@ -21,8 +21,10 @@ This module produces those baseline decodes, before any candidate exists:
   C95's false flags per 1,000, and G6's frozen site count and C95's flagged count — through
   #175's readout (:func:`training.consonant_readout.g6_scope` pins G6 to its frozen ids).
 
-Usage (on the GPU box from a copy of ``tools/``, under ``flock /root/scratch/gpu.lock``; the
-launcher and its done-file check are ``scripts/issue-176-decode.sh``)::
+The finished run's launcher and done-file check, ``scripts/issue-176-decode.sh``, were deleted with
+their tests; recover them with ``git show 6866896c:scripts/issue-176-decode.sh``.
+
+Usage (on the GPU box from a copy of ``tools/``, under ``flock /root/scratch/gpu.lock``)::
 
   python -m training.consonant_baseline qother --shard 3 --out-dir <decodes> --cache-dir <hf>
   python -m training.consonant_baseline held-out --audio-dir <clips> [--model <model>]

@@ -99,18 +99,23 @@ Publishing a new asset release is handled by the **`hifzguide-asset-release`** s
 ### Tests (`tools/`)
 
 - One command, from the repo root: `scripts/test.sh` (inner loop — everything but the `slow`
-  tier, thread-pinned xdist); `scripts/test.sh --full` adds the `slow` tier. Both resolve the
-  test interpreter themselves: the worktree's `.venv-test`, else the primary checkout's, else
-  `python`; `TEST_PYTHON` overrides, `TEST_WORKERS` sets the worker count (default 6).
+  and `archive` tiers, thread-pinned xdist); `scripts/test.sh --full` adds the `slow` tier;
+  `scripts/test.sh --all` adds `archive` too. All three resolve the test interpreter themselves:
+  the worktree's `.venv-test`, else the primary checkout's, else `python`; `TEST_PYTHON`
+  overrides, `TEST_WORKERS` sets the worker count (default 6). Every run writes its junit
+  durations report to `tools/.test-durations/`.
 - The full run is a judgment call, not a fixed merge gate. Before a merge, the reviewer decides
   whether the change needs it: yes when it could break code the targeted tests don't exercise
   (shared modules or helpers, public interfaces, test infrastructure such as `conftest.py`,
   fixtures, `pytest.ini` or `scripts/test.sh`, dependencies, or data, schemas and generated
   artifacts other code reads); no when it stays inside code the targeted tests cover, or is
   docs-only.
-- Mark a test `@pytest.mark.slow` only when it regenerates a full-corpus artifact or re-derives
-  a whole frozen result (a parity pass); the tier is declared in `tools/pytest.ini` and only
-  `--full` runs it. See `tools/README.md` "Tests".
+- Tier a heavy test by whether its work is active, not by its runtime. `@pytest.mark.slow` = it
+  regenerates a full-corpus artifact or re-derives a whole frozen result (a parity pass) over
+  **active** work; `--full` runs it. `@pytest.mark.archive("<the parked or finished work>")` =
+  the same for work that is parked or finished; only `--all` runs it, weekly on an idle machine
+  and before resuming that work. Both markers are declared in `tools/pytest.ini`; when parked
+  work resumes, move its tests back to `slow`. See `tools/README.md` "Tests".
 
 ### Data & assets
 
@@ -135,7 +140,8 @@ Publishing a new asset release is handled by the **`hifzguide-asset-release`** s
   and §10 requires deleting it if the licence is revoked. See
   [`docs/adr/0013-no-quran-lab-comparisons.md`](docs/adr/0013-no-quran-lab-comparisons.md).
   `tools/test_no_quran_lab_material.py` fails, naming file and line, when a tracked file mentions
-  a banned name; the ADR, this file and the test itself are the only exceptions.
+  a banned name; the ADR, this file, the test itself and the frozen owner-approved
+  `docs/tlog-fresh-slices-amendment.md` are the only exceptions.
 
 ### Lineage guard
 

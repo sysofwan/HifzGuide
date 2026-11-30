@@ -1249,6 +1249,7 @@ def approval(tmp_path, calibration):
     return path
 
 
+@pytest.mark.slow
 def test_the_calibration_rederives_from_its_committed_inputs(ident, calibration):
     assert calibration["schema"] == "tadabur.tlog_ident/calibration-v1"
     assert calibration["issue"] == 204

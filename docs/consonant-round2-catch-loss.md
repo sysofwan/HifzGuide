@@ -9,6 +9,10 @@ audit"), frozen 2026-10-28; this note does not restate them, it records the tool
 
 ## The tooling
 
+**Finished sitting.** The launcher `scripts/issue-225-audit.sh` was deleted with its tests; recover
+it with `git show 6866896c:scripts/issue-225-audit.sh`. The commands below are the record of what
+ran, not a rerun recipe.
+
 `tools/tadabur/catch_loss_audit.py`
 
 * **`draw`** reads the look sitting's committed per-word export (`consonant2_readout/

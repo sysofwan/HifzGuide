@@ -139,7 +139,7 @@ def test_the_doc_states_the_rules_a_reader_needs_to_read_a_catch():
         assert phrase in text
 
 
-@pytest.mark.slow
+@pytest.mark.archive("follow-along audit, parked (#306)")
 def test_regenerating_the_sweep_from_the_harness_reproduces_the_committed_report():
     harness = Harness.locate(commit=CURRENT_COMMIT)
     if harness is None:

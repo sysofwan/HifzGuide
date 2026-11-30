@@ -9,6 +9,10 @@ launched from `9257c9b` at `18:05:29Z` (`logs/launch.txt`), which the launcher a
 candidate is the final step. The checkpoint stays in cuda-dev scratch, backed up to the NAS
 (`/Volumes/NetBackup/HifzGuide/checkpoints/consonant3-candidate-issue254`).
 
+**Finished runs.** The launchers `scripts/issue-252-train.sh` (this training run) and
+`scripts/issue-256-decode.sh` (the gates sitting below) were deleted with their tests; recover
+either with `git show 6866896c:scripts/<name>`.
+
 This is #254's candidate for round 3: round 2's averaged weights, round 2's recipe unchanged, the
 **leftover 194-shard Tadabur frame** and the tlog walk from row 73,991 at the pre-registered 3:1
 mix. There is no round-3 control arm: the round reads C95 as its baseline and round 2's EMA as its
@@ -146,8 +150,9 @@ clips cut from shard 150. The launch assertions above and `assert_monitor` are t
 
 ## Launch
 
-- **Script:** `scripts/issue-252-train.sh launch|check|report`. `launch` refuses while
-  `/root/scratch/gpu.lock` is held, below `MIN_FREE_GB` on `/root/scratch`, when the run directory
+- **Script:** `scripts/issue-252-train.sh launch|check|report` (deleted after the run; above).
+  `launch` refuses while `/root/scratch/gpu.lock` is held, below `MIN_FREE_GB` on `/root/scratch`,
+  when the run directory
   already exists, and when the freeze record is not committed in HEAD with `power_rule.satisfied`
   (`freeze: 5 artefacts committed in HEAD, power_rule satisfied`); it archives HEAD to
   `/root/scratch/issue-252/repo`, stages the validation clips, and starts `run` detached under
@@ -298,10 +303,10 @@ line); the rule text in `look.json` is the only defect.
 
 ## The gates sitting (#256)
 
-`scripts/issue-256-decode.sh gates` decoded the committed choice (`r3_candidate_ema`, EMA) on the
-four non-tlog guard sets and wrote G6's held-out caches. Round 3 has no control arm, so nothing
-else was decoded: the teacher, C95 and round 2's EMA are context columns read from their committed
-decodes.
+`scripts/issue-256-decode.sh gates` (deleted after the run; above) decoded the committed choice
+(`r3_candidate_ema`, EMA) on the four non-tlog guard sets and wrote G6's held-out caches. Round 3
+has no control arm, so nothing else was decoded: the teacher, C95 and round 2's EMA are context
+columns read from their committed decodes.
 
 | item | value |
 |---|---|

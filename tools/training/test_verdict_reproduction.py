@@ -4,7 +4,7 @@ The pre-registration's reproduction check (not a bar) re-grades C95 on #95's Tar
 (1,971 / 41,572) and qdat (670 / 11,502) and stops on any mismatch. Round 1 runs it inside its
 claim (``aug_readout.run_confirm``); the pooled verdict must too, and must record the SHA-256 of
 every file the check opened. The check itself is the real :func:`training.aug_readout.reproduction`
-in the slow tier; the fast tier plants its totals and its input files around the verdict, whose
+in the archive tier; the fast tier plants its totals and its input files around the verdict, whose
 fixtures are ``test_consonant2_verdict.py``'s.
 """
 
@@ -187,6 +187,7 @@ def _harness():
     return Harness.locate()
 
 
+@pytest.mark.archive("rounds 2-3 verdict, finished (#249)")
 def test_the_inputs_are_the_files_the_check_reads_and_the_database(monkeypatch):
     """Collected from what the readers open, not from a hand list: #95's eight decode files, in
     its readout directory and the committed baselines, and the harness's ``quran.db``."""
@@ -214,7 +215,7 @@ def test_the_inputs_are_the_files_the_check_reads_and_the_database(monkeypatch):
     assert sorted(path.name for path in inputs) == sorted(INPUT_NAMES)
 
 
-@pytest.mark.slow
+@pytest.mark.archive("rounds 2-3 verdict, finished (#249)")
 def test_the_verdict_runs_the_real_check_and_digests_the_committed_inputs(cv, tmp_path,
                                                                           monkeypatch):
     from training.aug_readout_gate import input_name, sha256_file

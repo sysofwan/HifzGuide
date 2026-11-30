@@ -30,7 +30,7 @@ import pytest
 
 from tadabur.test_tlog_mining_launcher import PLAN, _box, _merge_box, _run, _ssh_log
 from training import round2_verdict_fixtures as rv
-from training.test_consonant2_confirm_launcher import _round
+from training.launcher_fixtures import _round
 
 REPO = Path(__file__).resolve().parents[2]
 AMENDMENT = REPO / "docs" / "tlog-mining-amendment.md"

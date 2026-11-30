@@ -85,7 +85,10 @@ No setting can be right both ways while one symbol means two things. So:
   in advance.
 - The output vocabulary may change. It is kept in lockstep with Muraja's
   `PhonemeVocabulary` snapshot (`tadabur.phoneme_vocab`, `fixtures/muraja_phoneme_vocabulary.json`),
-  and a model with a new vocabulary ships only together with the matching Muraja change.
+  and a model with a new vocabulary ships only together with the matching Muraja change. The
+  snapshot is Muraja's 44-class head as of `18d300b4` (ids 0-42 as the 43-class teacher has
+  them, class 43 = sukun); it is refreshed only together with the harness pin
+  `training.muraja_policy.SUKUN_COMMIT`, whose sukun parity fixtures replay against it.
 
 #### Amendment (2026-10-09): how Muraja grades, read from its code (#123)
 
@@ -134,10 +137,13 @@ still carry errors in its record (a forgiven soft pair or a suppressed geminate 
 heard badly enough to be graded wrong or uncertain waits in the hold buffer
 (`GradeStore.swift:130, 543-600`) and is usually replaced by the engine's skip marking.
 
-This amendment corrects the description of Muraja only; sukun said and nothing emitted still
-arrive as the same `heard: nil`. Because of the ratchet, the app outcome is not a function of
-one decode: it is graded by Muraja's own engine over the checks (`docs/truth-baseline.md`,
-*The app outcome*).
+This amendment corrects the description of Muraja only, and reads a 43-class head: there, sukun
+said and nothing emitted still arrive as the same `heard: nil`. A 44-class head adds
+sukun as class 43 and grades it behind `modelHearsSukun` (Muraja#296, the squash `18d300b4`):
+an empty slot is then not graded and a heard sukun is a mark, whose cells are pinned in
+`tools/muraja_harness/sukun_parity_fixtures.json`. Because of the ratchet, the app outcome is
+not a function of one decode: it is graded by Muraja's own engine over the checks
+(`docs/truth-baseline.md`, *The app outcome*).
 
 ### 3. Where training signal may come from
 

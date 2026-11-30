@@ -125,11 +125,18 @@ MURAJA_COMMIT = "99c326f3fb7c6c53ff525568976c7e2442ccde3c"
 #: The commit the follow-along audit grades with (Muraja ``main``, v1.0.28, issue #306). New
 #: work passes it explicitly; the frozen readouts stay on :data:`MURAJA_COMMIT`.
 CURRENT_COMMIT = "028bc513eeb233caa7240a5c37c423da59f3d9d7"
+#: Muraja#296 (squash 18d300b4): the 44-class head's sukun grading, behind ``modelHearsSukun``.
+#: The vocabulary snapshot is pinned to it (``tadabur/fixtures/muraja_phoneme_vocabulary.json``,
+#: asserted in ``test_muraja_sukun_pin.py``) and the flag-on parity fixtures are recorded against
+#: the harness built from it (``muraja_harness/sukun_parity_fixtures.json``).
+SUKUN_COMMIT = "18d300b4f9fe15da9cf50108695849fc7c7c44fd"
 #: Where ``tools/muraja_harness/build.sh`` puts the checkout, the binary and ``harness.json``.
 HARNESS_ROOT = Path(os.environ.get("MURAJA_HARNESS_DIR", Path.home() / ".cache/hifzguide/muraja-harness"))
 BUILD_SCRIPT = Path(__file__).parent.parent / "muraja_harness" / "build.sh"
-#: How many harness binaries grade at once (each request is an independent session).
-HARNESS_WORKERS = os.cpu_count() or 1
+#: How many harness binaries grade at once (each request is an independent session). The suite
+#: exports ``HIFZ_HARNESS_WORKERS`` so its xdist workers share the cores instead of each forking
+#: ``cpu_count`` binaries; read at import because :meth:`Harness.run` binds it as its default.
+HARNESS_WORKERS = int(os.environ.get("HIFZ_HARNESS_WORKERS") or (os.cpu_count() or 1))
 #: ``harness.json``'s keys for the two binaries ``build.sh`` builds: the item harness
 #: (``muraja_harness/main.swift``) and the device-log replay (``muraja_harness/log_replay.swift``).
 ITEM_BINARY = "binary"
@@ -184,6 +191,10 @@ class Scoring:
     #: The FT grading folds to apply, in :data:`FT_FOLD_GROUPS` order; empty keeps Muraja's own
     #: normalization exactly (:func:`ft_fold_scorings` enumerates the report's four sets).
     ft_folds: tuple[str, ...] = ()
+    #: Whether the model's head has the sukun class (44 classes, Muraja#296): an empty tashkeel
+    #: slot is then not graded and a heard ْ or ڇ is a mark like a haraka. Off grades every
+    #: 43-class model exactly as before, and records and requests no such key.
+    model_hears_sukun: bool = False
 
     def __post_init__(self) -> None:
         folds = tuple(self.ft_folds)
@@ -201,6 +212,8 @@ class Scoring:
             name += f"|not_forgiven={','.join(self.soft_pairs_disabled)}"
         if self.ft_folds:
             name += f"|ft_folds={','.join(self.ft_folds)}"
+        if self.model_hears_sukun:
+            name += "|model_hears_sukun=True"
         return name
 
     def as_dict(self, commit: str = MURAJA_COMMIT) -> dict:
@@ -214,6 +227,7 @@ class Scoring:
             "tashkeel_shown": self.tashkeel_shown,
             **({"soft_pairs_disabled": list(self.soft_pairs_disabled)} if self.soft_pairs_disabled else {}),
             **({"ft_folds": list(self.ft_folds)} if self.ft_folds else {}),
+            **({"model_hears_sukun": True} if self.model_hears_sukun else {}),
         }
 
 
@@ -737,6 +751,7 @@ def engine_runs(scorings: Sequence[Scoring]) -> list[dict]:
             "shaddah_suppression": s.shaddah_suppression,
             **({"soft_pairs_disabled": list(s.soft_pairs_disabled)} if s.soft_pairs_disabled else {}),
             **({"ft_folds": list(s.ft_folds)} if s.ft_folds else {}),
+            **({"model_hears_sukun": True} if s.model_hears_sukun else {}),
         }
         for name, s in sorted(engines.items())
     ]

@@ -1,12 +1,13 @@
-"""Canonical 43-class Muaalem phoneme vocabulary and CTC greedy decode.
+"""Canonical 43-class Muaalem teacher phoneme vocabulary and CTC greedy decode.
 
-This is the phoneme head's output vocabulary — the single source of truth shared
-by three places that must agree exactly:
+This is the teacher phoneme head's output vocabulary — the single source of truth
+shared by three places that must agree exactly on ids 0-42:
 
 1. The upstream model ``obadx/muaalem-model-v3_2`` (its ``vocab.json`` ``phonemes``
    level, and ``config.level_to_vocab_size["phonemes"] == 43``).
 2. Muraja's on-device ``PhonemeVocabulary`` / ``phonemeMap`` (Swift), which mirrors
-   the model so decoded ids map to the same characters the scorer expects.
+   the model's ids 0-42 and appends the student's sukun as class 43, so decoded ids
+   map to the same characters the scorer expects.
 3. This repo's Tadabur filter, which decodes the model's phoneme logits into the
    character strings the ported ``.balanced`` scorer (``tadabur.normalization`` /
    ``tadabur.scorer``) compares against the ``quran-transcript`` reference.
@@ -14,9 +15,10 @@ by three places that must agree exactly:
 If any of these drift, the fine-tune labels or the on-device decode would be
 silently corrupted. The authoritative reference is a committed Muraja snapshot
 (``fixtures/muraja_phoneme_vocabulary.json``, exported from Muraja's Swift
-``PhonemeVocabulary``); ``test_phoneme_vocab.py`` asserts *both* this constant and
-the live model (1) equal that snapshot exactly and fails loudly on any mismatch — so
-this constant and the model can no longer silently agree while drifting from Muraja.
+``PhonemeVocabulary``, now its 44-class head); ``test_phoneme_vocab.py`` asserts *both*
+this constant and the live model (1) equal the snapshot's ids 0-42, and
+``test_phoneme_vocab_student.py`` asserts the whole student head equals it — so this
+constant and the model can no longer silently agree while drifting from Muraja.
 
 Index ``0`` (``[PAD]``) is the CTC blank (``config.pad_token_id == 0``); greedy
 decode collapses repeats and drops it.

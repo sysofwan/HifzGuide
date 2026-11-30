@@ -21,6 +21,11 @@
 // to shipped*; this file wraps each with its side's fold applied first. Muraja's normalization
 // is not wrapped: the reference never passes through a heard-side fold. No scoring logic is
 // edited, and an empty fold set is a pass-through.
+//
+// The sukun flag (Muraja#296, HifzGuide #347) is passed to the engine, not overridden here:
+// `modelHearsSukunInstalled` carries it from the scoring to `FollowAlongEngine.init`, and nil or
+// false keeps every 43-class model's grading. It is compiled only under -DSUKUN_GATE, which
+// build.sh defines only for a checkout that has the flag, so the 43-class pins still build.
 
 import Foundation
 
@@ -28,6 +33,13 @@ nonisolated(unsafe) var softPairsOverride: Bool?
 nonisolated(unsafe) var shaddahSuppressionOverride: Bool?
 /// The soft pairs not forgiven, each as "x↔y" in either order.
 nonisolated(unsafe) var disabledSoftPairs: Set<String> = []
+
+#if SUKUN_GATE
+/// Whether the engine being built grades a heard sukun (Muraja#296, 18d300b4): the flag the app
+/// sets from a 44-class head. build.sh defines SUKUN_GATE only for a checkout that has the flag,
+/// so the pinned 43-class checkouts still build and their binaries keep declaring no such key.
+nonisolated(unsafe) var modelHearsSukunInstalled = false
+#endif
 
 extension ScoringParameters {
   static func forMode(_ mode: ScoringMode) -> ScoringParameters {
@@ -161,6 +173,9 @@ struct Scoring: Decodable {
   /// Every key a scoring may carry; the build record declares them.
   enum CodingKeys: String, CodingKey, CaseIterable {
     case name, mode, softPairsEnabled, shaddahSuppression, softPairsDisabled, ftFolds
+    #if SUKUN_GATE
+    case modelHearsSukun
+    #endif
   }
 
   let name: String
@@ -171,12 +186,20 @@ struct Scoring: Decodable {
   let softPairsDisabled: [String]?
   /// The FT grading folds this scoring normalizes with (training/muraja_policy.py's groups).
   let ftFolds: [String]?
+  #if SUKUN_GATE
+  /// Whether the model's head can say sukun (44 classes); nil and false grade as every 43-class
+  /// model did (Muraja#296).
+  let modelHearsSukun: Bool?
+  #endif
 
   /// The mode, with this scoring's flags installed for every engine built from now on.
   func install() -> ScoringMode {
     softPairsOverride = softPairsEnabled
     shaddahSuppressionOverride = shaddahSuppression
     disabledSoftPairs = Set(softPairsDisabled ?? [])
+    #if SUKUN_GATE
+    modelHearsSukunInstalled = modelHearsSukun ?? false
+    #endif
     for pair in disabledSoftPairs {
       let scalars = Array(pair.unicodeScalars)
       guard scalars.count == 3, scalars[1] == "↔",

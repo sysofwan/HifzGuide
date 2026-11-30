@@ -23,9 +23,10 @@ manifest, split, worklist, the run's commands). The crop is
 | `run-note.md` | the run's environment, counts, determinism evidence and the page | hand |
 
 The eval half has been generated (400 clips, 116 pairs: see `summary.json` and
-`run-note.md`); the train half waits for its own staging (#346), so `plants.jsonl` holds the
-eval half alone and `planted_edit.train` stays empty until then. The owner's admission
-verdicts are committed after the sitting.
+`run-note.md`); the train half's staging and generation are still pending under this issue
+(architect r8 rulings 3-4, background after the eval sitting), so `plants.jsonl` holds the
+eval half alone and `planted_edit.train` stays empty until then. Train admission is the #346
+prerequisite; the owner's admission verdicts are committed after the sitting.
 
 ## The site: CV.CV inside one word, where the drop makes CVC.CV
 
@@ -156,24 +157,28 @@ it sounds natural. The verdicts are committed to a later file, after the sitting
 
 ## Reproducing (cuda-dev or NAS scratch; never the Mac's internal disk)
 
-From `tools/`, with the shard index of the 40 `h448`-unseen shards:
+From `tools/`, with the scratch root defined once and the shard index of the 40
+`h448`-unseen shards under it:
 
 ```bash
+SCRATCH=/root/scratch/issue-343
 # The eval selection: select writes the clips and how it made them; both are committed.
-python -m tadabur.planted_edits select --index stage/shard_index.jsonl \
+python -m tadabur.planted_edits select --index "$SCRATCH/stage/shard_index.jsonl" \
     --out tadabur/planted_edits/eval_clips.jsonl --count 400 \
     --provenance tadabur/planted_edits/eval_selection.json
-python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \
-    --clips tadabur/planted_edits/eval_clips.jsonl --audio-dir stage/clips \
-    --shard-cache stage/hf_cache --workers 4
+python -m tadabur.planted_edits stage --index "$SCRATCH/stage/shard_index.jsonl" \
+    --clips tadabur/planted_edits/eval_clips.jsonl --audio-dir "$SCRATCH/stage/clips" \
+    --shard-cache "$SCRATCH/stage/hf_cache" --workers 4
 python -m tadabur.planted_edits decode --clips tadabur/planted_edits/eval_clips.jsonl \
-    --audio-dir stage/clips --out stage/eval_frames.json
+    --audio-dir "$SCRATCH/stage/clips" --out "$SCRATCH/stage/eval_frames.json"
 # The eval half alone first (its page is served before #88's frame is staged), then both.
 python -m tadabur.planted_edits generate --half eval \
-    --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
+    --eval-timed "$SCRATCH/stage/eval_frames.json" --audio-dir "$SCRATCH/stage/clips" \
+    --out-dir "$SCRATCH/stage/plants"
 python -m tadabur.planted_edits generate \
     --train-timed tadabur/synthetic_edits/base_frames.json \
-    --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
+    --eval-timed "$SCRATCH/stage/eval_frames.json" --audio-dir "$SCRATCH/stage/clips" \
+    --out-dir "$SCRATCH/stage/plants"
 python -m tadabur.planted_edits blind-check   # redraw the worklist, no audio needed
 ```
 

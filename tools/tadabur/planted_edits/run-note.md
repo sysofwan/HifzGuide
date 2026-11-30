@@ -2,26 +2,30 @@
 
 Generated 2026-11-30 on `cuda-dev` (LAN 10.0.1.195) in the architect r8 eval-first order: the
 eval half is rendered and served before #88's frame is staged, so the owner can sit the blind
-listen while the train half waits for its own staging (#346).
+listen while the train half's staging and generation run later in the background (pending
+under #343, r8 rulings 3-4).
 
 ## Commands
 
-From `/root/scratch/issue-343/repo/tools`, with the scratch root `/root/scratch/issue-343`:
+From `/root/scratch/issue-343/repo/tools` (the working directory the Python modules resolve
+from), with the scratch root defined once:
 
 ```bash
-python -m tadabur.planted_edits select --index stage/shard_index.jsonl \
+SCRATCH=/root/scratch/issue-343
+python -m tadabur.planted_edits select --index "$SCRATCH/stage/shard_index.jsonl" \
     --out tadabur/planted_edits/eval_clips.jsonl --count 400 \
     --provenance tadabur/planted_edits/eval_selection.json
-python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \
-    --clips tadabur/planted_edits/eval_clips.jsonl --audio-dir stage/clips \
-    --shard-cache stage/hf_cache --workers 1
+python -m tadabur.planted_edits stage --index "$SCRATCH/stage/shard_index.jsonl" \
+    --clips tadabur/planted_edits/eval_clips.jsonl --audio-dir "$SCRATCH/stage/clips" \
+    --shard-cache "$SCRATCH/stage/hf_cache" --workers 1
 python -m tadabur.planted_edits decode --clips tadabur/planted_edits/eval_clips.jsonl \
-    --audio-dir stage/clips --out stage/eval_frames.json --device cpu
-python -m tadabur.planted_edits generate --half eval --eval-timed stage/eval_frames.json \
-    --audio-dir stage/clips --out-dir stage/plants
+    --audio-dir "$SCRATCH/stage/clips" --out "$SCRATCH/stage/eval_frames.json" --device cpu
+python -m tadabur.planted_edits generate --half eval \
+    --eval-timed "$SCRATCH/stage/eval_frames.json" --audio-dir "$SCRATCH/stage/clips" \
+    --out-dir "$SCRATCH/stage/plants"
 ```
 
-`stage/shard_index.jsonl` is the 40 `h448`-unseen shards' rows filtered out of
+`$SCRATCH/stage/shard_index.jsonl` is the 40 `h448`-unseen shards' rows filtered out of
 `/root/scratch/issue-89/stage/full_index.jsonl` (384,450 rows, sha256 `a20ad072...`); the
 selection records the sha256 of its own copy (`dbc82520...`).
 
@@ -74,6 +78,7 @@ It serves the 232 items in the worklist's own order (`--keep-edit-order`), with 
 ## Still open
 
 The owner's admission verdicts (the sitting is not part of this run), and the train half:
-staging, generation and its admission rule follow the eval admission rate (#346). Sizes remain
-an owner question; 116 candidate pairs is the prefix built for the recommended 100 admitted
-pairs.
+its staging and generation stay under this issue and run later in the background (architect
+r8 rulings 3-4), with train admission becoming the #346 prerequisite, screened according to
+the eval admission rate. Sizes remain an owner question; 116 candidate pairs is the prefix
+built for the recommended 100 admitted pairs.

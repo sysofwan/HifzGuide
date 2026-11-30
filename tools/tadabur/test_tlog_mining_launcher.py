@@ -47,7 +47,7 @@ from pathlib import Path
 import pytest
 
 from training import round2_verdict_fixtures as rv
-from training.test_consonant2_confirm_launcher import _env, _mock, _round
+from training.launcher_fixtures import _env, _mock, _round
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "issue-263-mining-decode.sh"
 PLAN = ["align look base at 2 processes", "align confirm.1 base at 2 processes",

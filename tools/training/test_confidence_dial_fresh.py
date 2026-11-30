@@ -19,7 +19,8 @@ Contract this file pins (``training.confidence_dial_fresh``)
   of ``SKIP_REASONS`` that occurred; ``Frame.look_rows`` is how many look rows went in.
   Skip reasons and their precedence are the panel's (``straddles``, ``no_ayah``,
   ``not_decoded``, ``unphraseable``), plus ``word_parity`` (the realized reference's word count
-  differs from Muraja's). More than ``MAX_PARITY_SHARE`` (2%) of the *frame* (rows the panel
+  differs from Muraja's) and ``frames_short`` (the reference has no CTC alignment in the frames
+  its decode has). More than ``MAX_PARITY_SHARE`` (2%) of the *frame* (rows the panel
   can phrase, refused or not) refused on parity raises ``ParityStop`` (a ``ValueError``).
   ``gating`` is the manifest's frozen ``stratum == "gating"``.
 * ``Frame.summary()`` is ``{"look_rows", "items", "gating_items", "skipped"}``.
@@ -124,8 +125,9 @@ def test_every_phraseable_row_is_in_the_frame_in_row_key_order():
     assert (first.start_word, first.reference, tuple(first.offsets)) == (3, REFERENCE, (0, 2, 4))
 
 
-def test_skip_reasons_are_the_panels_plus_word_parity():
-    assert SKIP_REASONS == ("straddles", "no_ayah", "not_decoded", "unphraseable", "word_parity")
+def test_skip_reasons_are_the_panels_plus_the_carves_and_producers_refusals():
+    assert SKIP_REASONS == ("straddles", "no_ayah", "not_decoded", "unphraseable", "word_parity",
+                            "frames_short")
 
 
 def test_skips_are_counted_per_reason_with_the_panels_precedence():

@@ -12,6 +12,11 @@
 # the 2% stop is checked before any GPU time. `produce` stages the current branch as a bundle,
 # writes one log, a PID and an exit file (the done file last), and runs under setsid with stdin
 # closed, so it survives the ssh session. It holds /root/scratch/gpu.lock like every GPU job.
+#
+# Each shard's decoded items are kept in $ROOT/groups-<commit>, outside the staged clone (which
+# is replaced on every launch), so a killed, timed-out or relaunched run resumes at the shard it
+# had reached. The directory is per commit: a code change starts a fresh decode rather than
+# mixing two versions' margins.
 set -euo pipefail
 
 HOST=${HOST:-root@cuda-dev}
@@ -29,6 +34,7 @@ FRESH_DIR=tools/tadabur/tlog/fresh
 
 job=${1:-}
 action=${2:-}
+REVISION=
 
 remote() { ssh -n "$HOST" "$@"; }
 
@@ -36,6 +42,7 @@ stage_repo() {
   local branch sha
   branch=$(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)
   sha=$(git -C "$REPO_DIR" rev-parse HEAD)
+  REVISION=$sha
   [ "$branch" = HEAD ] && branch=HEAD
   remote "mkdir -p '$ROOT' '$LOGS' '$CACHE' && rm -rf '$REPO' '$ROOT/repo.bundle'"
   git -C "$REPO_DIR" bundle create - "$branch" | ssh "$HOST" "cat > '$ROOT/repo.bundle'"
@@ -68,7 +75,7 @@ runner_command() {
   case "$job" in
     frame) echo "python -u -m training.confidence_dial_fresh frame $(frame_arguments)" ;;
     produce)
-      echo "flock /root/scratch/gpu.lock timeout 28800 python -u -m training.confidence_dial_fresh produce $(frame_arguments) --cache-dir '$CACHE' --out-dir '$REPO/$OUT'
+      echo "flock /root/scratch/gpu.lock timeout 86400 python -u -m training.confidence_dial_fresh produce $(frame_arguments) --cache-dir '$CACHE' --out-dir '$REPO/$OUT' --groups-dir '$ROOT/groups-$REVISION'
 code=\$?
 echo \"\$code\" > '$LOGS/$job.exit'
 printf 'dial produce done %s exit %s\\n' \"\$(date -u +%FT%TZ)\" \"\$code\" > '$LOGS/$job.done'

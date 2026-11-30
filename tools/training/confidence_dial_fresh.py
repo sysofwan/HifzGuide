@@ -11,10 +11,12 @@ that caller, under the architect's phase-1 rulings for #338:
   so a panel verdict joins these margins by row key and word index. The gating subset is
   reported beside the frame by the sweep (:mod:`training.confidence_dial_sweep`).
 * **Skips are the panel's own reasons**, in its precedence (``straddles``, ``no_ayah``,
-  ``not_decoded``, ``unphraseable``), plus ``word_parity``: an item whose realized reference
-  word count is not Muraja's phoneme word count for that placement would number its margins on
-  the wrong words, so it is refused. More than :data:`MAX_PARITY_SHARE` of the frame refusing
-  raises :class:`ParityStop` -- a systematic misalignment must be fixed, not reported.
+  ``not_decoded``, ``unphraseable``), plus the two the carve and the producer add: ``word_parity``
+  (an item whose realized reference word count is not Muraja's phoneme word count for that
+  placement would number its margins on the wrong words) and ``frames_short`` (the reference has
+  no CTC alignment in the frames its audio decodes to, so it has no margins at all). More than
+  :data:`MAX_PARITY_SHARE` of the frame refusing either raises :class:`ParityStop` -- a
+  systematic misalignment must be fixed, not reported.
 * **The manifest is committed** as deterministic ``.json.gz`` (:func:`write_manifest`): sorted
   keys, gzip ``mtime=0``, no file name, Arabic kept as UTF-8. Phase 2 and S6's later re-grade
   are then CPU-only on the committed file, with no second GPU decode.
@@ -25,14 +27,16 @@ that caller, under the architect's phase-1 rulings for #338:
 The carve never loads a model and never phonetizes: the decode tree, the ident tree and the
 reference provider are arguments (the CLI wires them to the real ones), and audio is streamed
 shard by shard by :func:`produce_manifests`, which decodes every baseline over one download
-pass so the models share a byte-identical frame.
+pass so the models share a byte-identical frame and writes each shard's items before reading
+the next, so a killed run resumes rather than restarts.
 
 Usage (from ``tools/``; ``produce`` on cuda-dev, ``frame`` is CPU-only)::
 
   python -m training.confidence_dial_fresh frame --ident-dir /scratch/ident \\
       --decodes-dir /scratch/decode
   python -m training.confidence_dial_fresh produce --ident-dir /scratch/ident \\
-      --decodes-dir /scratch/decode --cache-dir /scratch/cache --out-dir out
+      --decodes-dir /scratch/decode --cache-dir /scratch/cache --out-dir out \\
+      --groups-dir /scratch/groups
 """
 
 from __future__ import annotations
@@ -40,9 +44,10 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,6 +64,7 @@ from training.confidence_dial_produce import (
     producer_record,
 )
 from training.confidence_dial_sweep import BASELINE_MODELS, require_baseline_model
+from training.ctc_paths import NoAlignment
 
 #: The checkout this module lives in: the manifest's and provenance's paths are relative to it.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -69,12 +75,19 @@ QURAN_DB = REPO_ROOT / "data" / "quran.db"
 #: The committed manifest's name inside each model's directory.
 MANIFEST_NAME = "manifest.json.gz"
 
-#: Why a look row yields no item, the panel's reasons first and in its precedence, then the
-#: carve's own word-parity refusal.
-SKIP_REASONS = ("straddles", "no_ayah", "not_decoded", "unphraseable", "word_parity")
-#: The largest share of the phraseable frame that may be refused on word parity. Above it the
-#: run stops: a systematic misalignment would bias every τ, so it is fixed, not reported.
+#: The refusal a produced item can still earn: its reference has no CTC alignment in the frames
+#: its audio decodes to (:class:`training.ctc_paths.NoAlignment`), so it has no margins to read.
+FRAMES_SHORT = "frames_short"
+#: Why a look row yields no item: the panel's own reasons in its precedence, the carve's
+#: word-parity refusal, then the producer's short-frame refusal.
+SKIP_REASONS = ("straddles", "no_ayah", "not_decoded", "unphraseable", "word_parity",
+                FRAMES_SHORT)
+#: The largest share of the frame that may be refused on a placement or alignment check. Above
+#: it the run stops: a systematic misalignment would bias every τ, so it is fixed, not reported.
 MAX_PARITY_SHARE = 0.02
+#: One decoded shard's items, kept beside the manifests (or in ``--groups-dir``) so a killed run
+#: resumes the shards it has not decoded instead of restarting the sweep's audio pass.
+GROUPS_DIR = "groups"
 
 #: A directory name that seals a fresh slice this run may not read.
 _CONFIRM = re.compile(r"(?:^|\.)confirm(?:\.|$)")
@@ -89,7 +102,21 @@ _REFUSALS = (KeyError, IndexError, ValueError)
 
 
 class ParityStop(ValueError):
-    """More than :data:`MAX_PARITY_SHARE` of the frame refused on word parity."""
+    """More than :data:`MAX_PARITY_SHARE` of the frame refused a placement or alignment check."""
+
+
+def _stop_over_budget(refused: int, frame_rows: int, reason: str) -> None:
+    """Stop the run when ``refused`` exceeds :data:`MAX_PARITY_SHARE` of ``frame_rows``.
+
+    A refusal rate that high is a systematic misalignment between the frame's references and
+    what was decoded, and it biases every τ, so it is fixed rather than reported.
+    """
+    if refused > MAX_PARITY_SHARE * frame_rows:
+        raise ParityStop(
+            f"{refused} of {frame_rows} frame rows refuse {reason}, above the "
+            f"{MAX_PARITY_SHARE:.0%} stop: the frame's references do not line up with what was "
+            "decoded, so a sweep over them would be misaligned"
+        )
 
 
 @dataclass(frozen=True)
@@ -121,6 +148,23 @@ class Frame:
             "gating_items": sum(1 for row in self.rows if row.gating),
             "skipped": dict(self.skipped),
         }
+
+    def without(self, keys: Collection[str], *, reason: str) -> "Frame":
+        """This frame without the rows ``keys`` name, refused and counted under ``reason``.
+
+        The producer applies the refusals only its own decode can find (``frames_short``)
+        through here, so the manifest's frame summary accounts for them exactly as the carve's
+        own skips, and the same budget stops a systematic misalignment.
+        """
+        refused = set(keys)
+        known = {item_key(row.row) for row in self.rows}
+        unknown = refused - known
+        if unknown:
+            raise ValueError(f"{min(unknown)} is in no frame row, so refusing it would miscount")
+        _stop_over_budget(len(refused), len(self.rows), reason)
+        return Frame(
+            rows=tuple(row for row in self.rows if item_key(row.row) not in refused),
+            skipped={**self.skipped, reason: len(refused)}, look_rows=self.look_rows)
 
 
 def item_key(row: Mapping) -> str:
@@ -175,13 +219,7 @@ def carve_frame(
         rows.append(FrameRow(
             row=row, surah=surah, ayah=ayah, start_word=start_word, reference=reference,
             offsets=tuple(offsets), gating=row.get("stratum") == "gating"))
-    refused = skipped.get("word_parity", 0)
-    if refused > MAX_PARITY_SHARE * phraseable:
-        raise ParityStop(
-            f"{refused} of {phraseable} frame rows refuse word parity, above the "
-            f"{MAX_PARITY_SHARE:.0%} stop: the realized references do not line up with "
-            "Muraja's phoneme words, so a sweep over them would be misaligned"
-        )
+    _stop_over_budget(skipped.get("word_parity", 0), phraseable, "word_parity")
     return Frame(rows=tuple(rows), skipped=dict(sorted(skipped.items())),
                  look_rows=len(look_rows))
 
@@ -338,49 +376,123 @@ def _by_shard(frame: Frame) -> dict[tuple[str, str], list[FrameRow]]:
     return groups
 
 
+def _group_path(groups_dir: Path, split: str, shard_file: str) -> Path:
+    """Where one shard's decoded items live: its split's directory, its shard's name."""
+    return Path(groups_dir) / split / f"{shard_file}.json.gz"
+
+
+def _read_group(path: Path, models: Sequence[str]) -> dict | None:
+    """The complete group at ``path`` for ``models``, or None if it was never written.
+
+    A group decoded for another model set is a configuration error, not something to resume:
+    the two runs would mix.
+    """
+    if not path.is_file():
+        return None
+    group = read_manifest(path)
+    if group.get("models") != list(models):
+        raise ValueError(
+            f"{path} was decoded for models {group.get('models')}, not {list(models)}: resume "
+            "into a fresh groups directory when the model set changes")
+    return group
+
+
+def _write_group(path: Path, group: Mapping) -> None:
+    """Write ``group`` atomically, so a killed run leaves no half-written group to resume."""
+    temporary = path.with_name(path.name + ".tmp")
+    write_manifest(group, temporary)
+    os.replace(temporary, path)
+
+
+def _produce_group(decoders: Mapping[str, object], records: Sequence[FrameRow], *,
+                   resource: str, cache_dir: Path,
+                   stream: Callable[[str, Path], Iterator[dict]]) -> dict:
+    """One shard's selected rows decoded with every decoder: their items and their refusals.
+
+    A row whose reference has no alignment in its decode (:class:`NoAlignment`) is refused for
+    every model -- its margins do not exist, and the baselines must grade the same items -- and
+    counted under :data:`FRAMES_SHORT`.
+    """
+    from tadabur.nonpro_sources import audio_sha256
+
+    by_index = {record.row["row"]: record for record in records}
+    items: dict[str, list[dict]] = {model: [] for model in decoders}
+    refused: list[str] = []
+    for index, entry in enumerate(stream(resource, Path(cache_dir))):
+        record = by_index.pop(index, None)
+        if record is None:
+            continue
+        data = entry["audio"]["bytes"]
+        digest = audio_sha256(data)
+        if digest != record.row["audio_sha256"]:
+            raise ValueError(
+                f"{item_key(record.row)} is {digest}, not the recorded "
+                f"{record.row['audio_sha256']}")
+        source = AudioItem(
+            key=item_key(record.row), surah=record.surah, ayah=record.ayah,
+            start_word=record.start_word, samples=tlog_pool.default_audio(data),
+            reference=record.reference, offsets=record.offsets, gating=record.gating)
+        try:
+            produced = {model: produced_item(decoder, source)
+                        for model, decoder in decoders.items()}
+        except NoAlignment:
+            refused.append(source.key)
+            continue
+        for model in decoders:
+            items[model].append(produced[model])
+    if by_index:
+        raise ValueError(
+            f"{resource}: {len(by_index)} selected rows were not in the streamed shard, "
+            f"e.g. row {min(by_index)}")
+    return {"models": list(decoders), FRAMES_SHORT: refused, "items": items}
+
+
 def produce_manifests(frame: Frame, *, decoders: Mapping[str, object], cache_dir: Path,
+                      out_dir: Path, groups_dir: Path | None = None,
                       stream: Callable[[str, Path], Iterator[dict]] | None = None) -> dict:
     """Decode the frame with every decoder over one shard pass; the manifests, one per model.
 
     Each shard is streamed once and every clip is checked against the digest its look row
     recorded before it is decoded, so the baselines share an identical frame and audio -- and
-    one download pass, which is the run's dominant cost. ``stream`` is
-    :func:`tadabur.tlog_pool.shard_rows` unless a test injects a fake.
+    one download pass, which is the run's dominant cost. A shard's items are written to
+    ``groups_dir`` (default ``out_dir/groups``) before the next shard is read, and a complete
+    group is read back instead of decoded again: a killed run resumes at the shard it had
+    reached. Items with no alignment in their own decode are refused for every model and
+    counted under :data:`FRAMES_SHORT`. ``stream`` is :func:`tadabur.tlog_pool.shard_rows`
+    unless a test injects a fake.
     """
-    from tadabur.nonpro_sources import audio_sha256
-
     stream = tlog_pool.shard_rows if stream is None else stream
+    groups_dir = Path(out_dir) / GROUPS_DIR if groups_dir is None else Path(groups_dir)
+    models = tuple(decoders)
     producers = {model: producer_record(model, decoder) for model, decoder in decoders.items()}
-    items: dict[str, list[dict]] = {model: [] for model in decoders}
-    groups = _by_shard(frame)
-    for position, ((split, shard_file), records) in enumerate(sorted(groups.items()), start=1):
-        by_index = {record.row["row"]: record for record in records}
-        for index, entry in enumerate(stream(f"data/{shard_file}.parquet", Path(cache_dir))):
-            record = by_index.get(index)
-            if record is None:
-                continue
-            data = entry["audio"]["bytes"]
-            digest = audio_sha256(data)
-            if digest != record.row["audio_sha256"]:
-                raise ValueError(
-                    f"{item_key(record.row)} is {digest}, not the recorded "
-                    f"{record.row['audio_sha256']}")
-            source = AudioItem(
-                key=item_key(record.row), surah=record.surah, ayah=record.ayah,
-                start_word=record.start_word, samples=tlog_pool.default_audio(data),
-                reference=record.reference, offsets=record.offsets, gating=record.gating)
-            for model, decoder in decoders.items():
-                items[model].append(produced_item(decoder, source))
-            by_index.pop(index)
-        if by_index:
-            raise ValueError(
-                f"{shard_file}: {len(by_index)} selected rows were not in the streamed shard, "
-                f"e.g. row {min(by_index)}")
-        print(f"[{position}/{len(groups)}] {split}/{shard_file}: {len(records)} items",
+    groups = sorted(_by_shard(frame).items())
+    produced: list[dict] = []
+    refused: list[str] = []
+    for position, ((split, shard_file), records) in enumerate(groups, start=1):
+        path = _group_path(groups_dir, split, shard_file)
+        group = _read_group(path, models)
+        if group is None:
+            group = _produce_group(decoders, records, resource=f"data/{shard_file}.parquet",
+                                   cache_dir=Path(cache_dir), stream=stream)
+            _write_group(path, group)
+            note = ""
+        else:
+            note = " (resumed)"
+        produced.append(group)
+        refused.extend(group[FRAMES_SHORT])
+        print(f"[{position}/{len(groups)}] {split}/{shard_file}: {len(records)} items{note}",
               flush=True)
+    if refused:
+        frame = frame.without(refused, reason=FRAMES_SHORT)
+    items = {model: [item for group in produced for item in group["items"][model]]
+             for model in models}
+    for model in models:
+        if len(items[model]) != len(frame.rows):
+            raise ValueError(
+                f"{model} produced {len(items[model])} items, not the frame's {len(frame.rows)}")
     return {
         model: {"producer": producers[model], "frame": frame.summary(), "items": items[model]}
-        for model in decoders
+        for model in models
     }
 
 
@@ -438,6 +550,9 @@ def main(argv: list[str] | None = None) -> None:
                                  help="the tlog shard cache the audio is streamed from")
     produce_command.add_argument("--out-dir", type=Path, required=True,
                                  help="one subdirectory per model receives its manifest")
+    produce_command.add_argument("--groups-dir", type=Path, default=None,
+                                 help="where each shard's decoded items are kept, so a killed "
+                                      "run resumes (default: --out-dir's groups directory)")
     produce_command.add_argument("--models", default=",".join(BASELINE_MODELS))
     args = parser.parse_args(argv)
 
@@ -447,7 +562,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     models = tuple(name.strip() for name in args.models.split(",") if name.strip())
     manifests = produce_manifests(frame, decoders=_load_decoders(models),
-                                  cache_dir=Path(args.cache_dir))
+                                  cache_dir=Path(args.cache_dir), out_dir=Path(args.out_dir),
+                                  groups_dir=args.groups_dir)
     for model in models:
         directory = Path(args.out_dir) / model
         path = write_manifest(manifests[model], directory / MANIFEST_NAME)

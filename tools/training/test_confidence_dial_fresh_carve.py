@@ -19,7 +19,12 @@ import pytest
 
 from tadabur import tlog_pool, truth_panel
 from tadabur import truth_panel_fixtures as fx
-from training.confidence_dial_fresh import carve_frame, window_placement
+from training.confidence_dial_fresh import (
+    ParityStop,
+    carve_frame,
+    item_key,
+    window_placement,
+)
 
 REFERENCE = "بَنَ"
 OFFSETS = [0, 2, 4]
@@ -114,3 +119,39 @@ def test_a_reference_two_windows_disagree_on_is_refused():
 def test_a_reference_the_provider_never_built_is_refused():
     place = window_placement(_Text({}), [], _provider({}))
     assert place(1, 1, "REALIZED") == (1, 0)
+
+
+# --- a refusal the producer finds only after its decode ----------------------------------------
+def _whole_frame(count: int):
+    """``count`` frame rows whose two realized words Muraja reads as two words."""
+    rows = _rows(count)
+    return carve_frame(
+        rows, decodes={tlog_pool.row_key(row): REFERENCE for row in rows},
+        reference_of=lambda facts: (REFERENCE, list(OFFSETS), [False, False]),
+        muraja_placement=lambda surah, ayah, reference: (1, 2))
+
+
+def test_a_post_decode_refusal_is_counted_like_a_carve_skip():
+    frame = _whole_frame(60)
+    refused = [item_key(row) for row in _rows(60)[:1]]
+
+    kept = frame.without(refused, reason="frames_short")
+
+    assert kept.skipped == {**frame.skipped, "frames_short": 1}
+    assert len(kept.rows) == 59
+    assert (kept.look_rows, frame.summary()["items"]) == (60, 60)  # the frame itself is untouched
+
+
+def test_the_budget_stops_a_post_decode_refusal_above_two_percent():
+    frame = _whole_frame(60)
+    refused = [item_key(row) for row in _rows(60)[:2]]
+
+    with pytest.raises(ParityStop, match=r"2 of 60"):
+        frame.without(refused, reason="frames_short")
+
+
+def test_a_key_in_no_frame_row_is_refused_rather_than_miscounted():
+    frame = _whole_frame(2)
+
+    with pytest.raises(ValueError, match="in no frame row"):
+        frame.without(["clean:nowhere:0"], reason="frames_short")

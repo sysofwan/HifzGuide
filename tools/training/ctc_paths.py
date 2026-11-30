@@ -26,6 +26,12 @@ import numpy as np
 from tadabur.phoneme_vocab import PHONEME_PAD_ID as BLANK_ID
 
 
+class NoAlignment(ValueError):
+    """``labels`` has no CTC alignment in these posteriors: too few frames for its length and
+    the blanks its repeats need. Callers that can count such an item as a refusal catch this;
+    a transcript that cannot fit its audio is a row to refuse, not a run to abort."""
+
+
 def _extended(labels: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
     """The blank-interleaved label sequence and, per state, whether it may skip back two.
 
@@ -85,7 +91,7 @@ def ctc_best_path(log_posteriors: np.ndarray, labels: Sequence[int]) -> list[tup
         score = candidates[best, index] + emit[t]
     state = width - 1 if score[-1] >= score[-2] else width - 2
     if not np.isfinite(score[state]):
-        raise ValueError(f"{frames} frames cannot hold the {len(labels)}-label transcript")
+        raise NoAlignment(f"{frames} frames cannot hold the {len(labels)}-label transcript")
     path = [state]
     for t in range(frames - 1, 0, -1):
         state = back[t, state]

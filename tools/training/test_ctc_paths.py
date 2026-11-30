@@ -7,7 +7,7 @@ import itertools
 import numpy as np
 import pytest
 
-from training.ctc_paths import ctc_best_path, ctc_log_likelihood
+from training.ctc_paths import NoAlignment, ctc_best_path, ctc_log_likelihood
 
 BLANK, A, B = 0, 1, 2
 
@@ -70,6 +70,13 @@ def test_a_repeated_label_needs_a_blank_between_the_two():
     assert np.isfinite(ctc_log_likelihood(log_posteriors, (A, B)))
     with pytest.raises(ValueError, match="cannot hold"):
         ctc_best_path(log_posteriors, (A, A))
+
+
+def test_a_transcript_that_cannot_fit_its_frames_raises_the_named_error():
+    log_posteriors = np.log(np.full((2, 3), 1 / 3))
+    with pytest.raises(NoAlignment, match="cannot hold"):
+        ctc_best_path(log_posteriors, (A, A))
+    assert issubclass(NoAlignment, ValueError)  # callers that only know ValueError still stop
 
 
 def test_the_blank_is_not_a_label():

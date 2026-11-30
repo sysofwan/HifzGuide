@@ -380,6 +380,42 @@ def test_two_clips_of_one_ayah_with_different_windows_show_their_own_letters(tmp
         assert reference[0] in text
 
 
+def test_a_panel_site_shows_every_letter_of_its_word_unvocalized(tmp_path):
+    """`قَالَ` reaches the page as `قال`: blanking a site's marks keeps the madd alef."""
+    from tadabur.truth_panel_worklist import PanelClip, PanelRow
+
+    reference, offsets = "قَالَ", (0, 5)
+    row = PanelRow(PanelClip("clip-alef", "1:1", reference, "0" * 64, 0), TASHKEEL_MODE,
+                   "site", offsets, None)
+    state = SessionState(rows=[row], verdicts_path=tmp_path / "verdicts.jsonl",
+                         audio_dir=tmp_path)
+
+    (view,) = state.payload()["sites"]
+
+    assert view["before"] + view["carrier"] + view["after"] == "قال"
+
+
+def test_the_served_committed_panel_keeps_every_letter_of_its_reference(tmp_path):
+    """On the committed draw, blanking the marks never drops a letter (alef, ghunna, …)."""
+    from tadabur.tashkeel_audit_ui import queue_panel
+    from tadabur.truth_panel_worklist import read_panel_worklist
+    from tadabur.truth_sites import CONSONANTS
+
+    rows = queue_panel(read_panel_worklist(truth_panel.PANEL_DIR / "worklist.jsonl"))
+    state = SessionState(rows=rows, verdicts_path=tmp_path / "verdicts.jsonl",
+                         audio_dir=tmp_path)
+    shown = {view["key"]: view["before"] + view["carrier"] + view["after"]
+             for view in state.payload()["sites"]}
+    # The letters the page shows unvocalized: the core consonants and the madd alef / ghunna
+    # spellings. The phonetizer's ۥ/ۦ madd marks are blanked with the other marks.
+    letters = CONSONANTS | frozenset("اٲں۾")
+
+    for row in rows:
+        text = shown[page_key(row.site.site_id)]
+        assert [char for char in text if char in letters] == [
+            char for char in row.site.reference if char in letters]
+
+
 def test_a_word_item_does_not_show_a_same_clip_site_s_marks(tmp_path):
     """The word item keeps its own word's vocalization but blanks the surrounding reference,
     so the fatha/kasra a site on the same clip asks about never reach the page."""

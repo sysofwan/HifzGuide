@@ -532,6 +532,38 @@ def test_the_cli_skips_the_rows_the_panel_cannot_phrase_and_counts_them(tmp_path
     assert {item["row"] for item in manifest["items"]}.isdisjoint({0, 1, 2})
 
 
+def test_a_row_the_phonetizer_refuses_is_skipped_and_counted(tmp_path, monkeypatch):
+    from tadabur import waqf_segments
+
+    fresh = fx.write_fresh_dir(tmp_path / "fresh")
+    rows = fx.look_rows()
+    refused = rows[0]["assigned_label"]
+
+    def realized(words):
+        if words[0] == refused:
+            raise ValueError("outside the phonetizer's alphabet")
+        return fx.REFERENCE, list(fx.OFFSETS)
+
+    monkeypatch.setattr(waqf_segments, "uthmani_words", lambda label: [label, "ك"])
+    monkeypatch.setattr(waqf_segments, "hafs_segment_reference", lambda: realized)
+    monkeypatch.setattr(listening_session, "uthmani_tanween",
+                        lambda: lambda label: list(fx.TANWEEN))
+    decodes = fx.decodes()
+    decodes_dir = _write_tree(tmp_path / "decodes", [
+        _keyed(row, spans=decodes[fx.key(row)]) for row in rows], decoded=True)
+    ident_dir = _write_tree(tmp_path / "ident", [
+        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+               straddles=False) for row in rows],
+        data_slices=[{"path": str(decodes_dir / "fresh.look" / "clean.jsonl.gz"),
+                      "sha256": sha256_file(decodes_dir / "fresh.look" / "clean.jsonl.gz")}])
+
+    manifest = _cli_draw(tmp_path, fresh, decodes_dir, ident_dir)
+
+    refused_rows = {row["row"] for row in rows if row["assigned_label"] == refused}
+    assert manifest["skipped"] == {"unphraseable": len(refused_rows)}
+    assert {item["row"] for item in manifest["items"]}.isdisjoint(refused_rows)
+
+
 # --- an empty panel is refused ----------------------------------------------------------------
 
 

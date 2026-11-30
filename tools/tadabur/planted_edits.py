@@ -29,8 +29,8 @@ or source clip — and a plant and its decoy sit half a list apart; the page mus
 worklist's order (:func:`tadabur.edit_check.check_page_order` refuses it otherwise) or its
 seeded shuffle would undo that. The owner's verdicts are committed after the sitting, not here.
 
-Usage (from ``tools/``; ``stage`` and ``decode`` need the shard store and the GPU, and run on
-``cuda-dev`` or NAS scratch, never the Mac's disk)::
+Usage (from ``tools/``; ``stage`` and ``stage-train`` need the shard store and ``decode``
+the GPU, so they run on ``cuda-dev`` or NAS scratch, never the Mac's disk)::
 
   python -m tadabur.planted_edits select --index stage/shard_index.jsonl \\
       --out tadabur/planted_edits/eval_clips.jsonl --count 400 \\
@@ -40,6 +40,9 @@ Usage (from ``tools/``; ``stage`` and ``decode`` need the shard store and the GP
       --shard-cache stage/hf_cache
   python -m tadabur.planted_edits decode --clips tadabur/planted_edits/eval_clips.jsonl \\
       --audio-dir stage/clips --out stage/eval_frames.json
+  python -m tadabur.planted_edits stage-train --index stage/full_index.jsonl \\
+      --train-timed tadabur/synthetic_edits/base_frames.json \\
+      --audio-dir stage/clips --shard-cache stage/hf_cache
   python -m tadabur.planted_edits generate --half eval \\
       --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
   python -m tadabur.planted_edits generate \\
@@ -589,6 +592,19 @@ def requested_clips(path: Path) -> list[str]:
         return sorted({json.loads(raw)["audio_filename"] for raw in f if raw.strip()})
 
 
+def carrier_clips(
+    clips: Iterable[TimedClip], registry: Mapping[str, StagedClip],
+    words_path: Path | None = None,
+) -> list[str]:
+    """The timed clips that carry at least one candidate pair, sorted by file name.
+
+    :func:`plan_half` plans from the reference and the base teacher's step grid alone, never
+    from audio, so the train half's staging can read only the shards those clips sit on:
+    #88's 600 frame clips are spread one or two per shard, and most carry no site.
+    """
+    return sorted({pair.audio_filename for pair in plan_half(clips, registry, words_path)})
+
+
 def _select_eval_clips(
     rows: Iterable[IndexRow], count: int | None
 ) -> tuple[list[IndexRow], Counter]:
@@ -673,6 +689,34 @@ def _select(args) -> None:
     print(f"Selected {len(chosen)} eval clips into {args.out}")
 
 
+def _stage_shards(
+    requests: Mapping[str, frozenset[str]], index: Mapping[str, IndexRow], args,
+    known: Mapping[str, StagedClip], write: Callable[[dict[str, StagedClip]], None],
+) -> tuple[dict[str, StagedClip], list[str]]:
+    """Stage ``requests`` from the shards ``index`` names: ``--workers`` shards at a time,
+    each read once and deleted with only the requested rows materialized, and ``write``
+    called after every shard with the clips it has staged so far."""
+    from .shard_reader import iter_selected_rows
+
+    wanted: dict[int, set[int]] = {}
+    for name in requests:
+        wanted.setdefault(index[name].shard, set()).add(index[name].row_index)
+    groups: dict[int, dict[str, frozenset[str]]] = {}
+    for name in sorted(requests):
+        groups.setdefault(index[name].shard % args.workers, {})[name] = requests[name]
+
+    def shard_rows(shard: int):
+        return iter_selected_rows(shard, wanted[shard], cache_dir=args.shard_cache,
+                                  columns=["audio", "reciter_id"])
+
+    def run(group, checkpoint):
+        return stage_clips(group, index, args.audio_dir, shard_rows, known,
+                           on_shard_done=checkpoint)
+
+    return stage_in_parallel([groups[k] for k in sorted(groups)], dict(known), run, write,
+                             args.workers)
+
+
 def _stage(args) -> None:
     """Stage named clips of the ``h448``-unseen shards for the eval half, and register them
     with use :data:`tadabur.staged_audio.PLANTED_EDIT`.
@@ -683,40 +727,58 @@ def _stage(args) -> None:
     (:func:`tadabur.synthetic_edits.stage_in_parallel`), so a resumed run re-verifies what
     it staged rather than re-downloading it.
     """
-    from .shard_reader import iter_selected_rows
-
     index = read_shard_index(args.index)
     requests = {name: frozenset({PLANTED_EDIT}) for name in requested_clips(args.clips)}
     if unknown := sorted(set(requests) - set(index)):
         raise SystemExit(f"{len(unknown)} requested clips are in no indexed shard, e.g. "
                          f"{unknown[0]}")
-    wanted: dict[int, set[int]] = {}
-    for name in requests:
-        wanted.setdefault(index[name].shard, set()).add(index[name].row_index)
     registry = load_staged_clips()
     others = {n: c for n, c in registry.items() if PLANTED_EDIT not in c.uses}
     if taken := sorted(set(requests) & set(others)):
         raise SystemExit(f"{taken[0]} is already registered for another use")
     known = {n: c for n, c in registry.items() if PLANTED_EDIT in c.uses}
-    groups: dict[int, dict[str, frozenset[str]]] = {}
-    for name in sorted(requests):
-        groups.setdefault(index[name].shard % args.workers, {})[name] = frozenset({PLANTED_EDIT})
-
-    def shard_rows(shard: int):
-        return iter_selected_rows(shard, wanted[shard], cache_dir=args.shard_cache,
-                                  columns=["audio", "reciter_id"])
 
     def write(entries: dict[str, StagedClip]) -> None:
         write_staged_clips([*others.values(), *entries.values()])
         print(f"  {len(entries)} planted-edit clips registered", flush=True)
 
-    def run(requests, checkpoint):
-        return stage_clips(requests, index, args.audio_dir, shard_rows, known,
-                           on_shard_done=checkpoint)
-
-    staged, _ = stage_in_parallel(
-        [groups[k] for k in sorted(groups)], known, run, write, args.workers)
+    staged, _ = _stage_shards(requests, index, args, known, write)
     print(f"Staged {len(staged)} planted-edit clips into {args.audio_dir}")
+
+
+def _stage_train(args) -> None:
+    """Stage only the train half's clips that carry a candidate pair, from #88's frame.
+
+    The frame's clips are spread one or two per Tadabur shard, so staging all of them reads
+    every shard they touch; :func:`carrier_clips` needs no audio, so the shards whose clips
+    carry no pair are never read: the rest are read one at a time and each cut and deleted
+    (architect r8 ruling 4; ``--workers 1`` because the box SIGKILLs multi-shard staging).
+
+    No registry row is written. #88 already recorded every frame clip's checksum and length,
+    and :func:`tadabur.staged_audio.stage_clips` refuses a clip whose re-staged bytes differ
+    from the registry's, so the audio on disk is exactly the audio the registry names.
+    """
+    registry = load_staged_clips()
+    carriers = carrier_clips(read_timed_clips(args.train_timed), registry, args.words)
+    if wrong := sorted(n for n in carriers if SYNTHETIC_EDIT not in registry[n].uses):
+        raise SystemExit(f"{wrong[0]} is not staged for the train half")
+    requests = {name: frozenset(registry[name].uses) for name in carriers}
+    index = read_shard_index(args.index)
+    if unknown := sorted(set(requests) - set(index)):
+        raise SystemExit(f"{len(unknown)} pair-bearing frame clips are in no indexed "
+                         f"shard, e.g. {unknown[0]}")
+
+    def report(entries: dict[str, StagedClip]) -> None:
+        # ``entries`` also carries the requested clips still waiting on a later shard (the
+        # checkpoint's contract), so count what is on disk rather than what it holds.
+        done = sum((args.audio_dir / name).exists() for name in requests)
+        print(f"  {done} of {len(requests)} frame clips on disk", flush=True)
+
+    staged, unlocatable = _stage_shards(requests, index, args, registry, report)
+    if unlocatable:
+        raise SystemExit(f"{len(unlocatable)} frame clips are in no indexed shard")
+    print(f"Staged {len(staged)} of {len(requests)} pair-bearing frame clips into "
+          f"{args.audio_dir}")
 
 
 def _decode(args) -> None:
@@ -917,6 +979,21 @@ def main() -> None:
     stage.add_argument("--shard-cache", type=Path, required=True)
     stage.add_argument("--workers", type=int, default=4,
                        help="shards read at once (each 2.4 GB one is read once)")
+    stage_train = commands.add_parser("stage-train", help="stage only the frame clips that "
+                                                          "carry a candidate pair")
+    stage_train.add_argument("--index", type=Path, required=True,
+                             help="the shard index the frame's clips are looked up in")
+    stage_train.add_argument("--train-timed", type=Path, required=True,
+                             help="#88's timed frame clips (synthetic_edits/base_frames.json)")
+    stage_train.add_argument("--audio-dir", type=Path, required=True)
+    stage_train.add_argument("--shard-cache", type=Path, required=True)
+    stage_train.add_argument("--workers", type=int, default=1,
+                             help="shards read at once; the box killed multi-shard staging "
+                                  "with exit 137, so one")
+    stage_train.add_argument("--words", type=Path, default=None,
+                             help="the words of the frame's ayat (the edit-check words "
+                                  "format); default: phonetize them with the installed "
+                                  "quran-transcript")
     decode = commands.add_parser("decode", help="time the staged eval clips (GPU, or CPU at "
                                                 "fp32)")
     decode.add_argument("--clips", type=Path, default=None,
@@ -945,8 +1022,8 @@ def main() -> None:
                                "phonetize them with the installed quran-transcript")
     commands.add_parser("blind-check", help="redraw the worklist from the manifest")
     args = parser.parse_args()
-    commands_by_name = {"select": _select, "stage": _stage, "decode": _decode,
-                        "generate": _generate, "blind-check": _blind_check}
+    commands_by_name = {"select": _select, "stage": _stage, "stage-train": _stage_train,
+                        "decode": _decode, "generate": _generate, "blind-check": _blind_check}
     commands_by_name[args.command](args)
 
 

@@ -1,24 +1,75 @@
 {
   "outputs": {
-    "blind_check_sha256": "0423dd46607e78f7b9abb8c275953615d82a9939e8b5c81862dc8ef38529722a",
     "halves": [
-      "eval"
+      "eval",
+      "train"
     ],
-    "items": 232,
-    "pairs": 116,
-    "plants_sha256": "f2efabf63472113b91689aa393e96949534c0d41606af1135bd19623eb4b8f3f",
-    "reciters": 79,
+    "items": 600,
+    "pairs": 300,
+    "plants_sha256": "c6b63396f6bb7c8cf20f0dea88b969a86a5a9e35cfe97b0a02ec0db1adbfa177",
+    "summary_sha256": "278f047b85b351f13fb7f2b999426577ab3f058d3eac2f896b72be31b40d0ffe",
     "refused": {
       "eval not_periodic": 2
     },
-    "source_clips": 100,
-    "words_sha256": "6a6981d6817b166ececb23a5c7dbb665e211f93e237f9799069a7472b27bd714"
+    "union_worklist": {
+      "items": 600,
+      "blind_check_sha256": "2ee29f2bf953329858ff179798b6a6cb9fb8d1ba8607f935dda57cbc833d056b",
+      "words_sha256": "c0c540028c3094bbd1c1bb047c8b1a18e499e17dbe705b29260a5e857da1d88d"
+    },
+    "eval_sitting_worklist": {
+      "items": 232,
+      "blind_check_sha256": "0423dd46607e78f7b9abb8c275953615d82a9939e8b5c81862dc8ef38529722a",
+      "words_sha256": "6a6981d6817b166ececb23a5c7dbb665e211f93e237f9799069a7472b27bd714"
+    },
+    "halves_detail": {
+      "eval": {
+        "clips": 400,
+        "items": 232,
+        "pairs": 116,
+        "reciters": 79,
+        "source_clips": 100,
+        "seconds": 3882.6
+      },
+      "train": {
+        "timed_clips": 600,
+        "distinct_recordings": 576,
+        "pair_bearing_clips": 150,
+        "items": 368,
+        "pairs": 184,
+        "reciters": 53,
+        "source_clips": 150,
+        "seconds": 7351.5
+      }
+    }
   },
   "parents": {
     "audio": {
       "config": "default",
       "dataset": "FaisaI/tadabur",
-      "shard_index_sha256": "dbc825205d01de51f3b2ec0d9bc7abc0556217229cabaea798cf06c434e5ea4d"
+      "revision": "unpinned: the shard reader fetches the dataset's main at read time",
+      "eval": {
+        "shard_index_sha256": "dbc825205d01de51f3b2ec0d9bc7abc0556217229cabaea798cf06c434e5ea4d",
+        "shards": "the 40 h448-unseen shards, 40000 rows"
+      },
+      "train": {
+        "shard_index_sha256": "a20ad072beca3b339824db321b87fda0d8b3e32a338f3aeca9cd05643aea493a",
+        "shards_staged": 121,
+        "shards": "the 121 shards that carry the frame's pair-bearing clips",
+        "timing": {
+          "file": "tadabur/synthetic_edits/base_frames.json",
+          "sha256": "581fed6465452ded2e9ab6188ab75532ae451cfdb0951601059f96818a43652c",
+          "decode_fingerprint": {
+            "autocast": true,
+            "batch_size": 1,
+            "device_type": "cuda",
+            "mode": "whole-spans",
+            "model": "obadx/muaalem-model-v3_2",
+            "policy": "fp32-features-v1",
+            "weights_dtype": "bf16"
+          },
+          "phonetizer_revision": "1"
+        }
+      }
     },
     "base_teacher": {
       "decode_fingerprint": {
@@ -43,7 +94,7 @@
     "fade_samples": 160,
     "min_periods": 4
   },
-  "run": "planted_edits generate --half eval (#343)",
+  "run": "planted_edits generate (both halves) (#343)",
   "salt": "issue-343-planted-edits-v1",
   "selection": {
     "clips": 400,

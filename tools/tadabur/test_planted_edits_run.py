@@ -32,7 +32,7 @@ from tadabur.exposure import (
     write_use,
 )
 from tadabur.phoneme_vocab import PHONEME_ID_TO_CHAR
-from tadabur.planted_edits import check_unused_eval_sources, read_items
+from tadabur.planted_edits import carrier_clips, check_unused_eval_sources, read_items
 from tadabur.planted_fixtures import (
     OFFSETS,
     REFERENCE,
@@ -41,9 +41,10 @@ from tadabur.planted_fixtures import (
     UNSEEN_SHARD,
     hexdigest,
     plant_items,
+    recitation,
 )
 from tadabur.resegment import WEIGHTS_DTYPE
-from tadabur.staged_audio import StagedClip
+from tadabur.staged_audio import IndexRow, StagedClip
 from tadabur.synthetic_edits import evaluation_reciters
 from tadabur.truth_sites import PENDING, audio_sha256, load_truth_sites
 
@@ -265,3 +266,152 @@ def test_an_eval_plant_on_a_probable_copy_of_another_uses_clip_is_refused(tmp_pa
              for item in plant_items("eval7.wav", "eval", reciter=9, shard=7)]
     with pytest.raises(ValueError, match="another use"):
         check_unused_eval_sources(items, staged)
+
+
+# --- the train half's staging ----------------------------------------------------------------
+
+
+def _frame_clip(
+    tmp_path, name: str, reference: str = REFERENCE, ayah: str = "2:2",
+    shard: int = TRAINED_SHARD, row: int = 1, reciter: int = 7,
+) -> tuple[StagedClip, dict, Path]:
+    """One frame clip: its WAV under ``source/``, its timed record and its source path."""
+    clip, samples = recitation(name, reference=reference, reciter=reciter)
+    source = tmp_path / "source"
+    source.mkdir(exist_ok=True)
+    path = source / name
+    sf.write(path, samples, 16000, subtype="PCM_16")
+    staged = StagedClip(name, shard, row, reciter, ayah, sf.info(path).frames,
+                        audio_sha256(path), ("synthetic_edit",))
+    timed = {"clips": {name: {"reference": reference, "steps": [
+        [TOKEN_ID[token.char], token.start // 640, token.end // 640 - 1]
+        for token in clip.tokens]}}}
+    return staged, timed, path
+
+
+def _words_file(tmp_path, ayahs: dict[str, tuple[str, list[int]]]) -> Path:
+    path = tmp_path / "words-in.json"
+    path.write_text(json.dumps({"ayahs": {
+        ayah: {"reference": reference, "word_offsets": offsets}
+        for ayah, (reference, offsets) in ayahs.items()}}), encoding="utf-8")
+    return path
+
+
+def _shard_rows(monkeypatch, shards: dict[int, dict[int, dict]], read: list[int]) -> None:
+    """Serve the wanted rows of ``shards`` at their row indices, nothing else.
+
+    ``iter_selected_rows`` materializes only the requested positions and hands ``None`` for
+    every other row, so the fake does the same; ``read`` records which shards were opened.
+    """
+
+    def iter_selected_rows(shard, rows, *, cache_dir, columns):
+        read.append(shard)
+        by_row = {position: shards[shard][position] for position in rows}
+        for position in range(max(by_row) + 1):
+            yield by_row.get(position)
+
+    monkeypatch.setattr("tadabur.shard_reader.iter_selected_rows", iter_selected_rows)
+
+
+def _row(path: Path, name: str, reciter: int) -> dict:
+    return {"audio_filename": name, "audio": {"bytes": path.read_bytes(), "path": name},
+            "reciter_id": reciter}
+
+
+def _run_stage_train(monkeypatch, tmp_path, index: Path, timed: Path, words: Path) -> None:
+    monkeypatch.setattr("sys.argv", [
+        "planted_edits", "stage-train", "--index", str(index), "--train-timed", str(timed),
+        "--audio-dir", str(tmp_path / "audio"), "--shard-cache", str(tmp_path / "cache"),
+        "--words", str(words)])
+    planted_edits.main()
+
+
+def test_only_the_frame_clips_that_carry_a_pair_are_named_for_staging(tmp_path):
+    """``carrier_clips`` plans from the committed timing alone: #88's frame holds six hundred
+    clips one or two per shard, and the ones with no site need no audio read for them."""
+    carrying, _ = recitation("carrying.wav")
+    empty, _ = recitation("empty.wav", reference="بَ")
+    registry = {
+        "carrying.wav": StagedClip("carrying.wav", TRAINED_SHARD, 1, 7, "2:2",
+                                   carrying.num_samples, carrying.audio_sha256,
+                                   ("synthetic_edit",)),
+        "empty.wav": StagedClip("empty.wav", TRAINED_SHARD + 1, 1, 7, "2:3",
+                                empty.num_samples, empty.audio_sha256, ("synthetic_edit",)),
+    }
+    words = _words_file(tmp_path, {"2:2": (REFERENCE, OFFSETS), "2:3": ("بَ", [0, 2])})
+
+    assert carrier_clips([empty, carrying], registry, words) == ["carrying.wav"]
+
+
+def test_the_train_staging_reads_only_the_shards_that_carry_a_pair(tmp_path, monkeypatch):
+    """The pair-bearing clip is cut out of its shard and verified against the registry; the
+    shard of a clip with no site is never opened, and no registry row is added."""
+    carrying, carrying_timed, carrying_path = _frame_clip(tmp_path, "carrying.wav", row=1)
+    empty, empty_timed, empty_path = _frame_clip(
+        tmp_path, "empty.wav", reference="بَ", ayah="2:3", shard=TRAINED_SHARD + 1, row=3)
+    registry = {clip.audio_filename: clip for clip in (carrying, empty)}
+    index = {clip.audio_filename: IndexRow(clip.audio_filename, clip.shard, clip.row_index,
+                                           clip.reciter_id, clip.surah_ayah, 1.0)
+             for clip in registry.values()}
+    shards = {
+        carrying.shard: {carrying.row_index: _row(carrying_path, "carrying.wav", 7)},
+        empty.shard: {empty.row_index: _row(empty_path, "empty.wav", 7)},
+    }
+    read: list[int] = []
+    _shard_rows(monkeypatch, shards, read)
+    monkeypatch.setattr(planted_edits, "load_staged_clips", lambda: registry)
+    monkeypatch.setattr(planted_edits, "read_shard_index", lambda path: index)
+    monkeypatch.setattr(planted_edits, "write_staged_clips",
+                        lambda *a, **k: pytest.fail("the train half adds no registry row"))
+    timed = tmp_path / "frames.json"
+    timed.write_text(json.dumps({"clips": {**carrying_timed["clips"],
+                                           **empty_timed["clips"]}}), encoding="utf-8")
+    words = _words_file(tmp_path, {"2:2": (REFERENCE, OFFSETS), "2:3": ("بَ", [0, 2])})
+
+    _run_stage_train(monkeypatch, tmp_path, tmp_path / "index.jsonl", timed, words)
+
+    assert (tmp_path / "audio" / "carrying.wav").exists()
+    assert not (tmp_path / "audio" / "empty.wav").exists()
+    assert read == [carrying.shard]
+
+
+def test_the_train_staging_refuses_a_clip_the_registry_disowns(tmp_path, monkeypatch):
+    """#88's rows are the train half's provenance: a re-staged clip whose bytes differ from
+    the recorded checksum is refused, never accepted under the old row."""
+    carrying, carrying_timed, carrying_path = _frame_clip(tmp_path, "carrying.wav")
+    disowned = StagedClip(carrying.audio_filename, carrying.shard, carrying.row_index,
+                          carrying.reciter_id, carrying.surah_ayah, carrying.num_samples,
+                          hexdigest("another.wav"), carrying.uses)
+    registry = {disowned.audio_filename: disowned}
+    index = {disowned.audio_filename: IndexRow(
+        disowned.audio_filename, disowned.shard, disowned.row_index, disowned.reciter_id,
+        disowned.surah_ayah, 1.0)}
+    _shard_rows(monkeypatch, {carrying.shard: {
+        carrying.row_index: _row(carrying_path, "carrying.wav", 7)}}, [])
+    monkeypatch.setattr(planted_edits, "load_staged_clips", lambda: registry)
+    monkeypatch.setattr(planted_edits, "read_shard_index", lambda path: index)
+    words = _words_file(tmp_path, {"2:2": (REFERENCE, OFFSETS)})
+    timed = tmp_path / "frames.json"
+    timed.write_text(json.dumps(carrying_timed), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="registry records"):
+        _run_stage_train(monkeypatch, tmp_path, tmp_path / "index.jsonl", timed, words)
+
+
+def test_the_train_staging_refuses_a_clip_not_staged_for_the_train_half(tmp_path, monkeypatch):
+    """The train half is #88's frame's audio: a clip registered for another use is refused
+    before any shard is opened."""
+    clip, timed_record, _ = _frame_clip(tmp_path, "other.wav")
+    elsewhere = StagedClip(clip.audio_filename, clip.shard, clip.row_index, clip.reciter_id,
+                           clip.surah_ayah, clip.num_samples, clip.audio_sha256,
+                           ("planted_edit",))
+    monkeypatch.setattr(planted_edits, "load_staged_clips",
+                        lambda: {clip.audio_filename: elsewhere})
+    monkeypatch.setattr("tadabur.shard_reader.iter_selected_rows",
+                        lambda *a, **k: pytest.fail("no shard is opened"))
+    timed = tmp_path / "frames.json"
+    timed.write_text(json.dumps(timed_record), encoding="utf-8")
+    words = _words_file(tmp_path, {"2:2": (REFERENCE, OFFSETS)})
+
+    with pytest.raises(SystemExit, match="not staged for the train half"):
+        _run_stage_train(monkeypatch, tmp_path, tmp_path / "index.jsonl", timed, words)

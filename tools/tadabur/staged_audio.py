@@ -382,14 +382,23 @@ def as_staged(waveform: "np.ndarray") -> "np.ndarray":
 
 
 def stage_row(row: dict, entry: IndexRow, audio_dir: Path, uses: frozenset[str]) -> StagedClip:
-    """Decode one row to 16 kHz mono, write it as PCM_16 WAV and record its provenance."""
+    """Decode one row to 16 kHz mono, write it as PCM_16 WAV and record its provenance.
+
+    The WAV is written under a ``.partial`` name and renamed into place, so an interrupted
+    stage never leaves a torn file under the name the registry would then claim.
+    """
     import soundfile as sf
 
     from .audio import TARGET_SAMPLE_RATE, decode_to_mono_16k
 
     waveform = decode_to_mono_16k(row["audio"]["bytes"])
     path = audio_dir / entry.audio_filename
-    sf.write(path, waveform, TARGET_SAMPLE_RATE, subtype="PCM_16")
+    partial = path.with_name(f"{path.name}.partial")
+    try:
+        sf.write(partial, waveform, TARGET_SAMPLE_RATE, format="WAV", subtype="PCM_16")
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
     return StagedClip(
         audio_filename=entry.audio_filename,
         shard=entry.shard,

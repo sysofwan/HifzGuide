@@ -9,6 +9,9 @@ It launched from `ec69695` at `04:58:51Z` (`logs/launch.txt`), which the launche
 control is the final step. The checkpoint stays in cuda-dev scratch, backed up to the NAS
 (`/Volumes/NetBackup/HifzGuide/checkpoints/consonant2-control-issue223`).
 
+**Finished run.** The launcher `scripts/issue-223-control.sh` was deleted with its tests; recover
+it with `git show 6866896c:scripts/issue-223-control.sh`.
+
 This is #223's control arm for round 2's tlog candidate: #178's recipe one round further, on
 Tadabur alone. It trains the same warm start under the same schedule and seed as the candidate, so
 candidate − control shows what the tlog data added rather than what 10,000 more steps did. It never
@@ -121,9 +124,10 @@ The val numbers are a health signal on training-set audio, not a generalisation 
 
 ## Launch
 
-- **Script:** `scripts/issue-223-control.sh launch|check|report`, mirroring #178's launcher.
-  `launch` refuses while `/root/scratch/gpu.lock` is held, below `MIN_FREE_GB` on `/root/scratch`,
-  when the run directory already exists, and when `--resume` names no checkpoint; it archives HEAD
+- **Script:** `scripts/issue-223-control.sh launch|check|report` (deleted after the run; above),
+  mirroring #178's launcher. `launch` refuses while `/root/scratch/gpu.lock` is held, below
+  `MIN_FREE_GB` on `/root/scratch`, when the run directory already exists, and when `--resume`
+  names no checkpoint; it archives HEAD
   to `/root/scratch/issue-223/repo`, stages the validation clips, and starts `run` detached under
   `flock /root/scratch/gpu.lock`.
 - **Smoke first:** 300 steps with `--eval-every 150`, so the staged validation clips are exercised

@@ -39,7 +39,7 @@ import pytest
 from tadabur.test_tlog_mining_launcher import PLAN, SCRIPT, _box, _run, _ssh_log
 from tadabur.test_tlog_mining_phase_b_launcher import AMENDMENT, _nohup_line, _with_amendment
 from tadabur.test_tlog_mining_phase_c_launcher import PLAN_C, _phase_c_round
-from training.test_consonant2_confirm_launcher import _env, _mock, _round
+from training.launcher_fixtures import _env, _mock, _round
 
 PLAN_D = ["align confirm.1 base at 2 processes", "align confirm.2 base at 2 processes",
           "merge mined word_times"]

@@ -49,7 +49,7 @@ from tadabur.test_tlog_mining_launcher import (PLAN, SCRIPT, _box, _run, _ssh_lo
 from tadabur.test_tlog_mining_phase_b_launcher import _nohup_line, _with_amendment
 from training import round2_verdict_fixtures as rv
 from training.aug_readout_spec import R3_CANDIDATE_SHA256
-from training.test_consonant2_confirm_launcher import _env, _mock
+from training.launcher_fixtures import _env, _mock
 
 REPO = Path(__file__).resolve().parents[2]
 ROUND3 = REPO / "tools" / "tadabur" / "consonant3_readout"

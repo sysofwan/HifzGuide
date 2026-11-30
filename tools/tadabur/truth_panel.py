@@ -5,7 +5,8 @@ clean-tlog readout gains a human reference the base teacher can be scored agains
 three strata:
 
 * ``teacher_flagged`` and ``teacher_passed`` partition the frame by a flag rule the caller
-  supplies (:func:`draw_panel` has none: #338's dial threshold decides it);
+  supplies (:func:`draw_panel` has none: the real draw passes
+  :func:`tadabur.panel_rules.teacher_disagrees_here`);
 * ``random`` is drawn from the whole frame, at most one item per leakage group, so it is a
   probability sample of every item.
 
@@ -23,8 +24,8 @@ per word holding no such site. A site asks which mark was heard
 (:data:`tadabur.listening_session.TASHKEEL_MODE`); a word asks whether it was recited correctly
 (:data:`tadabur.word_sample.WORD_MODE`).
 
-The gate, and why a real run refuses today
-------------------------------------------
+The gate
+--------
 ``run_draw`` writes nothing unless the look slice's ``meta.json`` records the SHA-256 of the
 **committed, owner-approved** amendment (:func:`tadabur.tlog_fresh.require_approved_amendment`) —
 ``docs/tlog-fresh-slices-amendment.md``, which lands with the real carve. A synthetic or test-salt
@@ -259,8 +260,8 @@ def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
                is_flagged: Callable[[dict], bool]) -> dict:
     """The draw manifest: the strata with their populations and weights, and the drawn items.
 
-    ``sizes`` and ``is_flagged`` are the caller's: the dial's threshold (#338) decides the flag
-    rule, so this module has no default one. An item drawn by more than one stratum is listed
+    ``sizes`` and ``is_flagged`` are the caller's: this module has no default flag rule, so a
+    draw always records the one it used. An item drawn by more than one stratum is listed
     once, with every membership, and each stratum keeps its own weight."""
     sizes = _checked_sizes(sizes)
     items = sorted(frame, key=lambda item: item["item_id"])
@@ -313,6 +314,7 @@ def draw_panel(frame: Sequence[dict], *, seed: str, sizes: Mapping[str, int],
             "row": by_id[item_id]["row"],
             "group_key": by_id[item_id]["group_key"],
             "group_items": len(groups[by_id[item_id]["group_key"]]),
+            "audio_sha256": by_id[item_id]["audio_sha256"],
             "teacher": by_id[item_id]["teacher"],
             **_place_of(by_id[item_id]),
         } for item_id in sorted(memberships)],
@@ -557,8 +559,9 @@ def _teacher_decode_mismatch(item: dict) -> bool:
     """The synthetic flag rule: the teacher's whole-clip decode differs from the reference.
 
     Whole-clip inequality flags every item of a clip when one mark differs, so a real draw may
-    not use it: #338's thresholded rule lands as a ``module:function`` rule. The draw takes the
-    rule as a parameter, and the CLI records the rule it used in the manifest."""
+    not use it: a real draw passes a per-item rule as ``module:function``
+    (:func:`tadabur.panel_rules.teacher_disagrees_here`). The draw takes the rule as a
+    parameter, and the CLI records the rule it used in the manifest."""
     return item["teacher"] != item["reference"]
 
 
@@ -614,8 +617,15 @@ def _look_inputs(decodes_dir: Path, ident_dir: Path, look_rows: Sequence[Mapping
         window = uthmani_words(label)[word_from:word_to + 1]
         if not window:
             raise UnphraseableRow(f"{key}'s word window {word_from}..{word_to} is empty")
-        reference, offsets = realized(window)
-        return reference, offsets, tanween_of(label)[word_from:word_to + 1]
+        try:
+            reference, offsets = realized(window)
+            tanween = tanween_of(label)[word_from:word_to + 1]
+        except (KeyError, IndexError, ValueError) as error:
+            # The phonetizer refuses a few ayat (quran-transcript 0.5.2 raises on some
+            # mappings, ``hafs_phonetizer.phonetize`` on text outside its alphabet). One such
+            # window must cost its row, not the whole slice's draw.
+            raise UnphraseableRow(f"{key}'s words are not phonetizable: {error!r}") from error
+        return reference, offsets, tanween
 
     return decodes, reference_of, citations
 
@@ -683,7 +693,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"draw needs {', '.join(missing)}")
     if not args.allow_synthetic and args.flag_rule == MISMATCH_RULE:
         parser.error(f"{MISMATCH_RULE} flags every item of a clip for one difference; a real "
-                     "draw needs #338's thresholded rule as --flag-rule module:function")
+                     "draw needs a per-item rule, e.g. --flag-rule "
+                     "tadabur.panel_rules:teacher_disagrees_here")
     look_rows = read_jsonl(Path(args.fresh_dir) / "look.jsonl")
     provenance = Path(args.fresh_dir) / lineage.FILENAME
     bound = _bound_label_files(args.fresh_dir, ROOT) if provenance.is_file() else {}

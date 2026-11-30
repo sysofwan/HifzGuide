@@ -15,6 +15,7 @@ Every flagged decode carries :data:`TEACHER_SENTINEL`, which must never reach th
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import io
 import json
@@ -24,6 +25,7 @@ import numpy as np
 import soundfile as sf
 
 from tadabur.tlog_tranches import MANIFEST_FIELDS
+from tadabur.truth_panel_worklist import PanelText, without_tashkeel
 
 CLIPS = 40
 #: The synthetic amendment SHA-256 a synthetic ``meta.json`` records: bound to no committed document.
@@ -39,6 +41,24 @@ SHARD = "clean-00000-of-00411"
 def reference_of(row) -> tuple[str, list[int], list[bool]]:
     """What the draw's reference provider returns for every synthetic row."""
     return REFERENCE, list(OFFSETS), list(TANWEEN)
+
+
+def panel_text(row):
+    """The page's words for a synthetic row: its reference words, marks stripped, and where
+    the questioned place sits in them.
+
+    The fixture's reference is not a phonetization of its ``1:1`` label, so the production
+    provider (:func:`tadabur.truth_panel_worklist.panel_text`) cannot locate it in the ayah;
+    the page tests give each row its own text instead."""
+    offsets = row.word_offsets
+    words = tuple(without_tashkeel(row.site.reference[first:last].strip())
+                  for first, last in zip(offsets, offsets[1:]))
+    if row.word_index is not None:
+        return PanelText(words, None)
+    index = row.site.reference_index
+    word = bisect.bisect_right(offsets, index) - 1
+    carrier = len(without_tashkeel(row.site.reference[offsets[word]:index]))
+    return PanelText(words, (word, carrier))
 
 
 def key(row) -> tuple[str, str, int]:

@@ -80,6 +80,14 @@ MAX_PARITY_SHARE = 0.02
 _CONFIRM = re.compile(r"(?:^|\.)confirm(?:\.|$)")
 
 
+#: What a reference provider refuses a row with: :class:`tadabur.truth_panel.UnphraseableRow`
+#: (a ``ValueError``) and the phonetizer's own documented failures (``ValueError``,
+#: ``KeyError``, ``IndexError`` -- ``hafs_phonetizer.phonetize`` raises them on the ayat it
+#: cannot handle). The panel's provider reaches the phonetizer before it can wrap it, so one
+#: unhandleable window would otherwise abort the whole frame instead of counting as skipped.
+_REFUSALS = (KeyError, IndexError, ValueError)
+
+
 class ParityStop(ValueError):
     """More than :data:`MAX_PARITY_SHARE` of the frame refused on word parity."""
 
@@ -153,7 +161,7 @@ def carve_frame(
         if reason is None:
             try:
                 reference, offsets, _tanween = reference_of(row)
-            except truth_panel.UnphraseableRow:
+            except _REFUSALS:
                 reason = "unphraseable"
         if reason is not None:
             skipped[reason] += 1

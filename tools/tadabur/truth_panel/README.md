@@ -91,7 +91,10 @@ revising before the sitting rather than after it.
 The panel is served by the existing listening UI (no new server), from the look clip cache where
 each clip's source bytes are `<audio_sha256>.audio`, in one seeded queue with the word questions
 last. The page is blind: no stratum, weight, teacher output, prescribed mark, audio path or item
-id is sent, and each clip is checked against its SHA-256 before the server starts.
+id is sent, and each clip is checked against its SHA-256 before the server starts. It shows each
+item's words as regular Quran text — the Uthmani window the clip recites, every tashkeel
+stripped — with the questioned place marked on that text; the worklist's phoneme reference never
+reaches the page.
 
 The draw never reads audio, so the cache must be populated before the sitting. From `tools/` with
 the `hifzguide` env active, this joins `draw.json`'s items to `look.jsonl` and caches exactly the

@@ -4,16 +4,22 @@
 look clip cache, asking each drawn item its question. This module is that file's shape and the
 checks the UI runs before the owner hears anything.
 
-The page is told only what a row holds: an opaque id, the ayah, the reference, the word offsets,
-the place questioned and the clip's SHA-256. The stratum, the sampling weight, the teacher's
-output and the prescribed mark live in the draw's ``draw.json`` and never reach this file, so
+The page is told only what a row holds: an opaque id, the ayah, the word offsets, the place
+questioned and the clip's SHA-256. The stratum, the sampling weight, the teacher's output and the
+prescribed mark live in the draw's ``draw.json`` and never reach this file, so
 :func:`read_panel_worklist` refuses a row carrying any other field rather than serve a leak.
+
+The reference in a row is the phonetizer's, not the mushaf's text: :func:`panel_text` turns it
+back into the clip's Uthmani words — the one window of the ayah the reference was realized from
+— and :func:`without_tashkeel` strips every mark from them. The page shows that regular Quran
+text, never the reference, so nothing on it can spell out the haraka a site asks about.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -55,8 +61,8 @@ class PanelRow:
     """One worklist item as the #61 UI asks it: a site's mark, or a word's recitation.
 
     ``site_id`` is the worklist's id, so the readout joins the verdicts to the draw. A site's
-    :attr:`PanelClip.reference_index` places its carrier, and the answer of every site in a
-    shared word is hidden from the page; a word item highlights ``word_index`` whole.
+    :attr:`PanelClip.reference_index` places its carrier, and its page marks that one letter of
+    :func:`panel_text`; a word item marks ``word_index`` whole.
     """
 
     site: PanelClip
@@ -65,15 +71,96 @@ class PanelRow:
     word_offsets: tuple[int, ...]
     word_index: int | None
 
-    @property
-    def word_start(self) -> int:
-        return 0  # the reference is the whole clip
 
-    @property
-    def word_span(self) -> tuple[int, int]:
-        if self.word_index is None:
-            raise ValueError("a site row highlights its carrier, not a whole word")
-        return self.word_offsets[self.word_index], self.word_offsets[self.word_index + 1]
+#: The Quranic annotation signs (U+06D6–U+06ED): small marks and symbols the page must not
+#: show, a few of which are not combining (category Lm or So).
+_QURANIC_SIGNS = ("\u06d6", "\u06ed")
+#: The tatweel elongation: a stretch, not a letter.
+_TATWEEL = "\u0640"
+
+
+def _is_mark(char: str) -> bool:
+    """Whether ``char`` is a mark the page hides: a combining mark (haraka, sukun, shadda,
+    tanween, dagger alif, a Quranic sign), a Quranic annotation sign, or a tatweel."""
+    return (unicodedata.category(char) == "Mn" or _QURANIC_SIGNS[0] <= char <= _QURANIC_SIGNS[1]
+            or char == _TATWEEL)
+
+
+def without_tashkeel(text: str) -> str:
+    """``text`` with every mark removed, only its base letters left: what the page shows."""
+    return "".join(char for char in text if not _is_mark(char))
+
+
+@dataclass(frozen=True)
+class PanelText:
+    """An item's words as the blind page shows them: Uthmani base letters, no tashkeel at all.
+
+    ``carrier`` is where a site's letter sits, ``(word, character)`` into ``words``; a word item
+    marks its whole word and has none.
+    """
+
+    words: tuple[str, ...]
+    carrier: tuple[int, int] | None
+
+
+def panel_text(row: PanelRow) -> PanelText:
+    """The item's words for the page: the Uthmani window its clip recites, every mark stripped.
+
+    The worklist does not record where the window starts in its ayah, so it is recovered as the
+    window whose phonetization is exactly the row's reference — the reference was realized from
+    that window (:func:`tadabur.truth_panel.run_draw`'s provider). A row that no window
+    reproduces, or that more than one does, refuses rather than show other words.
+    """
+    from hafs_phonetizer import phonetize  # lazy: quran-transcript
+    from .waqf_segments import uthmani_words
+
+    words = tuple(uthmani_words(row.site.surah_ayah))
+    count = len(row.word_offsets) - 1
+    matches: list[tuple[tuple[str, ...], Any]] = []
+    for start in range(len(words) - count + 1):
+        window = words[start:start + count]
+        try:
+            realized = phonetize(" ".join(window))
+        except (KeyError, IndexError, ValueError):
+            continue  # the phonetizer refuses some words; the drawn window is not one
+        if realized.phonemes == row.site.reference:
+            matches.append((window, realized))
+            if len(matches) > 1:
+                break
+    if len(matches) != 1:
+        raise ValueError(
+            f"{row.site.site_id}: {len(matches)} windows of {row.site.surah_ayah} phonetize to "
+            f"its {count}-word reference")
+    window, realized = matches[0]
+    shown = tuple(without_tashkeel(word) for word in window)
+    carrier = None if row.word_index is not None else _carrier(row, window, realized)
+    return PanelText(shown, carrier)
+
+
+def _carrier(row: PanelRow, window: tuple[str, ...],
+             realized: Any) -> tuple[int, int]:
+    """Where the row's reference index sits in the shown words: ``(word, character)``."""
+    index = row.site.reference_index
+    source = next((i for i, mapping in enumerate(realized.mappings)
+                   if not mapping.deleted and mapping.pos[0] <= index < mapping.pos[1]), None)
+    if source is None:
+        raise ValueError(f"{row.site.site_id}: the phonetizer gives no letter at {index}")
+    word, char = _input_place(window, source)
+    while char and _is_mark(window[word][char]):
+        char -= 1  # a geminate's second half maps to the shadda: show the letter itself
+    if _is_mark(window[word][char]):
+        raise ValueError(f"{row.site.site_id}: no letter carries reference index {index}")
+    return word, len(without_tashkeel(window[word][:char]))
+
+
+def _input_place(window: tuple[str, ...], source: int) -> tuple[int, int]:
+    """The word and character of ``source`` in ``" ".join(window)``, the phonetizer's input."""
+    cursor = 0
+    for word, text in enumerate(window):
+        if cursor <= source < cursor + len(text):
+            return word, source - cursor
+        cursor += len(text) + 1  # the joining space
+    raise ValueError("the phonetizer's letter is not inside the window's words")
 
 
 def blind_row(item: dict) -> dict:

@@ -72,8 +72,10 @@ With it a verdict records whether the whole clip played (:func:`SessionState.aud
 
 The owner truth panel (#339) is the third single-worklist mode: its draw's blind worklist is
 served from the same look clip cache, each item playing its whole clip, and a site asks which
-mark was heard while a word item asks the word question. The page is told nothing the draw
-knows, and each answer is saved under the item's id::
+mark was heard while a word item asks the word question. The page shows each item's words as
+Uthmani text with every tashkeel stripped (:func:`tadabur.truth_panel_worklist.panel_text`);
+the row's phoneme reference never reaches it. The page is told nothing else the draw knows, and
+each answer is saved under the item's id::
 
   python -m tadabur.tashkeel_audit_ui --panel tadabur/truth_panel/worklist.jsonl \\
       --clip-cache /root/scratch/tlog/fresh-clips --host 0.0.0.0
@@ -90,7 +92,7 @@ import io
 import json
 import threading
 import wave
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -135,7 +137,7 @@ from .listening_session import (
 from .staged_audio import StagedClip, load_staged_clips, verify_staged
 from .sukun_reference import QALQALA
 from .truth_sites import CONSONANTS, HARAKA_CHARS, HELD, NOT_HELD, SUKUN, UNCLEAR
-from .truth_panel_worklist import PanelRow, read_panel_worklist
+from .truth_panel_worklist import PanelRow, PanelText, panel_text, read_panel_worklist
 from .word_sample import WORD_MODE, WORD_VERDICTS, WordSite, load_words
 from .word_snips import ALIGNMENT, WHOLE_CLIP, Snip, read_snips
 
@@ -267,31 +269,12 @@ def _hide_word(text: str, shown: list[str], start: int) -> None:
             shown[start + k] = ""
 
 
-def _blank_marks(shown: list[str], text: str, start: int) -> None:
-    """Blank every mark in one word, leaving its letters and spaces: a panel site's word is
-    shown unvocalized, so no mark of the reference word is on the page."""
-    for k, char in enumerate(text):
-        if char not in _LETTERS and not char.isspace():
-            shown[start + k] = ""
-
-
 def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
     """The row's reference as the page shows it, character by character, with the answer of
     every target in any of its words hidden, whichever realization of the word the target
     was found in (:func:`mapped_offset`). A target that cannot be placed in this row's
-    realization hides the whole word. A panel site shows no mark at all: its whole reference is
-    blanked of every mark. A panel word item keeps its queried word's marks and blanks the rest
-    of the reference, so same-clip site questions cannot be read off its context."""
+    realization hides the whole word."""
     reference = row.site.reference
-    if isinstance(row, PanelRow):
-        shown = list(reference)
-        _blank_marks(shown, reference, 0)
-        if judges_word(row):
-            # The word item keeps the vocalization it asks about; the rest of the clip's
-            # reference stays unmarked, so a site on the same clip cannot be answered from it.
-            start, end = row.word_span
-            shown[start:end] = reference[start:end]
-        return shown
     shown = list(reference)
     for word, text, start in _words(row):
         for target in targets.get(word, ()):
@@ -304,13 +287,18 @@ def masked(row: Row, targets: Mapping[Word, list[Target]]) -> list[str]:
 
 
 def blind_reference(
-    row: Row, targets: Mapping[Word, list[Target]]
+    row: Row, targets: Mapping[Word, list[Target]], text: PanelText | None = None
 ) -> tuple[str, str, str]:
     """:func:`masked` split around the row's carrier. The highlight runs from the first
     letter of the carrier's geminate (the carrier itself if it is single) to the carrier,
     then over what is read with it: the blanked answer and any harakat left after it. It
     stops at the next letter, even one equal to the carrier. A sampled word's highlight is
-    the whole word."""
+    the whole word. A panel item shows its Uthmani words with every mark stripped
+    (:func:`panel_reference`)."""
+    if isinstance(row, PanelRow):
+        if text is None:
+            raise ValueError(f"{row.site.site_id}: the panel's text was not resolved")
+        return panel_reference(row, text)
     reference, shown = row.site.reference, masked(row, targets)
     if judges_word(row):
         anchor, end = row.word_span
@@ -320,6 +308,26 @@ def blind_reference(
     while end < len(reference) and (not shown[end] or reference[end] in _HARAKAT):
         end += 1
     return "".join(shown[:anchor]), "".join(shown[anchor:end]), "".join(shown[end:])
+
+
+def panel_reference(row: PanelRow, text: PanelText) -> tuple[str, str, str]:
+    """A panel item's words split around its highlight: a site's carrier letter, or a word
+    item's whole word. Every character shown is a base letter, so no mark is on the page."""
+    words = text.words
+    if len(words) != len(row.word_offsets) - 1:
+        raise ValueError(f"{row.site.site_id}: its text has {len(words)} words, not "
+                         f"{len(row.word_offsets) - 1}")
+    if judges_word(row):
+        index = row.word_index
+        return (" ".join(words[:index]) + (" " if index else ""), words[index],
+                (" " if index + 1 < len(words) else "") + " ".join(words[index + 1:]))
+    if text.carrier is None:
+        raise ValueError(f"{row.site.site_id}: a site's text has no carrier")
+    word, char = text.carrier
+    return (" ".join(words[:word]) + (" " if word else "") + words[word][:char],
+            words[word][char],
+            words[word][char + 1:] + (" " if word + 1 < len(words) else "")
+            + " ".join(words[word + 1:]))
 
 
 def queue(
@@ -432,7 +440,10 @@ class SessionState:
     With ``snips`` (a catch-loss session's sidecar, :mod:`tadabur.word_snips`), a whole-word
     item plays the clip's snip, ``whole=1`` still plays the whole clip, and a verdict records
     whether the whole clip played. The page is told neither: the bounds are the reference
-    alignment's, and :meth:`view` is exactly what it is without them."""
+    alignment's, and :meth:`view` is exactly what it is without them.
+
+    ``texts`` is the truth panel's items' words (:class:`~tadabur.truth_panel_worklist.
+    PanelText`), keyed by site id: the page shows those, never the row's phoneme reference."""
 
     rows: list[Row]
     verdicts_path: Path
@@ -441,6 +452,7 @@ class SessionState:
     review_path: Path | None = None
     review: dict[str, str] = field(default_factory=dict)
     snips: Mapping[str, Snip] = field(default_factory=dict)
+    texts: Mapping[str, PanelText] = field(default_factory=dict)
     _by_key: dict[str, Row] = field(default_factory=dict)
     _targets: dict[Word, list[Target]] = field(default_factory=dict)
     _served_whole: set[str] = field(default_factory=set)
@@ -454,8 +466,8 @@ class SessionState:
         if kinds != sorted(kinds):
             raise ValueError("a sampled word is queued before a site whose answer it could show")
         for row in self.rows:
-            # A panel item's answer is its own clip's; its site view blanks the whole reference's
-            # marks already, so registering it would only collide across clips of one ayah.
+            # A panel item's answer is its own clip's; its page shows the clip's Uthmani words
+            # with no marks at all, so registering it would only collide across clips of one ayah.
             if not judges_word(row) and not isinstance(row, PanelRow):
                 target = target_of(row)
                 self._targets.setdefault(target.word, []).append(target)
@@ -506,25 +518,32 @@ class SessionState:
     @classmethod
     def load_panel(
         cls, worklist: Path, verdicts: Path, clip_cache: Path, review: Path | None = None,
+        text_of: Callable[[PanelRow], PanelText] | None = None,
     ) -> "SessionState":
         """The owner truth panel's worklist (#339) in its one seeded queue, once every look
         clip is verified against the SHA-256 its row records.
 
         A site asks which mark was heard; a word item asks whether it was recited correctly.
         The page never sees a stratum, a weight, the teacher's output or the prescribed mark:
-        the worklist carries none of them (:mod:`tadabur.truth_panel_worklist`)."""
+        the worklist carries none of them (:mod:`tadabur.truth_panel_worklist`). ``text_of``
+        gives an item's words for the page, defaulting to
+        :func:`tadabur.truth_panel_worklist.panel_text`: the clip's Uthmani words with every
+        mark stripped."""
         rows = read_panel_worklist(worklist)
         verify_clip_digests((row.site.audio_sha256 for row in rows), clip_cache)
+        provider = panel_text if text_of is None else text_of
         return cls(rows=queue_panel(rows), verdicts_path=verdicts, audio_dir=clip_cache,
                    verdicts=read_verdicts(verdicts), review_path=review,
-                   review={} if review is None else read_review(review))
+                   review={} if review is None else read_review(review),
+                   texts={row.site.site_id: provider(row) for row in rows})
 
     def row(self, key: str) -> Row:
         return self._by_key[key]
 
     def view(self, row: Row) -> dict:
         """Everything the page may know about one site, and nothing else."""
-        before, carrier, after = blind_reference(row, self._targets)
+        before, carrier, after = blind_reference(row, self._targets,
+                                                 self.texts.get(row.site.site_id))
         verdict = self.verdicts.get(row.site.site_id)
         view = {
             "key": page_key(row.site.site_id),

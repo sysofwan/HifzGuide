@@ -86,7 +86,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from tadabur import exposure, tlog_pool, tlog_schedule
+from tadabur import exposure, tlog_fresh, tlog_pool, tlog_schedule
 from tadabur.exposure import (
     EXTERNAL_USES,
     ClipExposure,
@@ -748,7 +748,10 @@ def test_the_loader_verifies_the_committed_use_against_the_committed_overlay():
 
 
 def test_the_committed_training_set_is_disjoint_from_every_evaluation_use():
-    exposure.check_row_set_disjoint(_real_training())
+    # #337: the rows training uses are ``tlog.training.v2``, the pool minus the fresh slices.
+    # The old ``tlog.training`` use is kept as provenance, and its row set now *holds* the
+    # slices' rows — precisely what the fresh uses and the default eval groups refuse.
+    exposure.check_row_set_disjoint(tlog_fresh.load_training_v2_rows(pool_rows=_real_pool()))
 
 
 def test_the_use_file_is_not_gitignored():

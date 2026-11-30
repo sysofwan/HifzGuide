@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # audit-launcher.sh — the operational half of a cuda-dev listening-audit launcher.
 #
-# Sourced by scripts/issue-225-audit.sh (the catch-loss audit) and scripts/issue-311-audit.sh
-# (the follow-along S5 audit). A round script sets its own config, defines three hooks, and
-# dispatches; everything the two rounds share lives here once, because it is the subtle half: the
-# bundle/clone/rev-parse staging, the setsid runner with its one log and exit file, the page
+# Sourced by scripts/issue-311-audit.sh (the follow-along S5 audit). The catch-loss launcher that
+# also sourced it was deleted with its tests after its sitting finished (recover it with
+# `git show 6866896c:scripts/issue-225-audit.sh`). A round script sets its own config, defines
+# three hooks, and dispatches; everything the round needs lives here once, because it is the
+# subtle half: the bundle/clone/rev-parse staging, the setsid runner with its one log and exit file,
+# the page
 # probe, the port's owner check, and a fetch that tells "absent" from "the box is unreachable".
 #
 # What a round script provides before it uses anything here:

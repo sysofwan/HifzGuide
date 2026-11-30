@@ -57,8 +57,9 @@ Usage (from ``tools/``; ``python -m tadabur.listening_session fetch`` copies the
   python -m tadabur.tashkeel_audit_ui --audio-dir <session audio> --host 0.0.0.0 [--port 8000] \
       [--worklist tadabur/ship_a/worklist.jsonl --words tadabur/ship_a/word_sample.jsonl]
 
-or the catch-loss audit's worklist alone from the box's look clip cache
-(``scripts/issue-225-audit.sh ui launch`` on cuda-dev), playing each item's snip when its
+or the catch-loss audit's worklist alone from the box's look clip cache (its launcher,
+``scripts/issue-225-audit.sh``, was deleted with its tests after the sitting finished; recover it
+with ``git show 6866896c:scripts/issue-225-audit.sh``), playing each item's snip when its
 sidecar is given and the whole look clip on the "Whole" control (``whole=1``) either way::
 
   python -m tadabur.tashkeel_audit_ui --catch-loss <catch_loss/worklist.jsonl> \

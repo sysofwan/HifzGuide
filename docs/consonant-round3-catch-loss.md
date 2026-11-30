@@ -28,6 +28,10 @@ pre-registration's disclosed counts.
 
 ## The tooling
 
+**Finished sitting.** The launcher `scripts/issue-225-audit.sh` was deleted with its tests; recover
+it with `git show 6866896c:scripts/issue-225-audit.sh`. The commands below are the record of what
+ran, not a rerun recipe.
+
 `tools/tadabur/catch_loss_audit.py`, unchanged from round 2 except that `draw` and `score` take
 `--spec` (the round's seed, reference model, root and bars):
 
@@ -116,6 +120,9 @@ page also starts a fresh session while the old answers stay in `verdicts.jsonl`;
 * 150 items, roughly an hour with breaks. Audio plays from the box; nothing is downloaded.
 
 ### After the sitting
+
+This sitting is finished (below). The launcher was deleted with its tests, so the recorded commands
+need `git show 6866896c:scripts/issue-225-audit.sh` first.
 
 ```
 SPEC=consonant3 scripts/issue-225-audit.sh ui fetch DIR

@@ -7,6 +7,9 @@ readings, taken from `metrics.jsonl` and the logs by `scripts/issue-178-train.sh
 nothing in them was chosen after seeing a result — the candidate is the final step. Checkpoints
 stay on cuda-dev.
 
+**Finished run.** The launcher `scripts/issue-178-train.sh` was deleted with its tests; recover
+it with `git show 6866896c:scripts/issue-178-train.sh`.
+
 This note is #174's pre-registration executed, under the amendment recorded on #178 on
 2026-10-23 (data: the shards the student has *not* trained on are the evaluation frame, so
 the run continues on the shards #94's C95 run did not consume). No bar, set or number in
@@ -155,9 +158,9 @@ comparable to #94's.
 
 ## Launch
 
-- **Script:** `scripts/issue-178-train.sh launch|check|report`, mirroring #176's launcher.
-  `launch` refuses while `/root/scratch/gpu.lock` is held, archives HEAD to
-  `/root/scratch/issue-178/repo`, stages the validation clips, and starts `run` detached
+- **Script:** `scripts/issue-178-train.sh launch|check|report` (deleted after the run; above),
+  mirroring #176's launcher. `launch` refuses while `/root/scratch/gpu.lock` is held, archives
+  HEAD to `/root/scratch/issue-178/repo`, stages the validation clips, and starts `run` detached
   under `flock /root/scratch/gpu.lock`.
 - **Smoke first:** 300 steps with `--eval-every 150`, so the staged validation clips are
   exercised before the gate rather than 40 minutes into the full arm. The gate requires

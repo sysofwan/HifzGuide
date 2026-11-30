@@ -9,6 +9,9 @@ It launched from `a9ba80c` at `10:32:19Z` (`logs/launch.txt`), which the launche
 candidate is the final step. The checkpoint stays in cuda-dev scratch, backed up to the NAS
 (`/Volumes/NetBackup/HifzGuide/checkpoints/consonant2-candidate-issue228`).
 
+**Finished run.** The launcher `scripts/issue-228-train.sh` was deleted with its tests; recover
+it with `git show 6866896c:scripts/issue-228-train.sh`.
+
 This is #228's candidate for round 2: #178's recipe plus the tlog app-user substream, at the
 pre-registered 3:1 mix. It trains the same warm start under the same schedule and seed as the
 control (#223, [`consonant-round2-control.md`](consonant-round2-control.md)), so candidate −
@@ -140,8 +143,9 @@ clips cut from shard 72. The launch assertions above and `assert_monitor` are th
 
 ## Launch
 
-- **Script:** `scripts/issue-228-train.sh launch|check|report`. `launch` refuses while
-  `/root/scratch/gpu.lock` is held, below `MIN_FREE_GB` on `/root/scratch`, when the run directory
+- **Script:** `scripts/issue-228-train.sh launch|check|report` (deleted after the run; above).
+  `launch` refuses while `/root/scratch/gpu.lock` is held, below `MIN_FREE_GB` on `/root/scratch`,
+  when the run directory
   already exists, and when the freeze record is not committed in HEAD (`freeze: 4 artefacts committed
   in HEAD`); it archives HEAD to `/root/scratch/issue-228/repo`, stages the validation clips, and
   starts `run` detached under `flock /root/scratch/gpu.lock`.

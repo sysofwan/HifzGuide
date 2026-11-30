@@ -58,6 +58,7 @@ a clip for one difference.
 Rows the panel cannot phrase from one ayah — straddling spans, unlabelled rows, rows above
 D_max — are skipped and counted in `draw.json`'s `skipped`, never silently dropped from the
 strata.
+
 Sizes larger than a stratum's population are clamped, and every stratum's size is a prefix of one
 fixed salted ordering, so enlarging a stratum later only appends items.
 
@@ -104,15 +105,14 @@ python -u -m tadabur.tashkeel_audit_ui \
     --clip-cache /root/scratch/tlog/fresh-clips \
     --verdicts tadabur/truth_panel/verdicts.jsonl \
     --review tadabur/truth_panel/review.jsonl \
-    --host 0.0.0.0 --port 8000
+    --host 0.0.0.0 --port 8001
 ```
 
-Open `http://cuda-dev:8000` (10.0.1.195) from the owner's device. Port 8000 may still be held by
-the #311 UI, which is left running; when it is busy, serve the panel on `--port 8001` instead and
-open `http://cuda-dev:8001`. `--verdicts` and `--review` default to
-`verdicts.jsonl` and `review.jsonl` beside the worklist, which is what the commands above use;
-each answer is written straight to `verdicts.jsonl`, keyed by the item's draw id, so the sitting
-resumes after a restart and after every sitting commit.
+Open `http://cuda-dev:8001` (10.0.1.195) from the owner's device. Port 8000 is held by another
+audit UI that is left running; when it is free, the panel serves on 8000 instead.
+`--verdicts` and `--review` default to `verdicts.jsonl` and `review.jsonl` beside the worklist,
+which is what the commands above use; each answer is written straight to `verdicts.jsonl`, keyed
+by the item's draw id, so the sitting resumes after a restart and after every sitting commit.
 
 ## After the sitting
 

@@ -19,9 +19,13 @@ manifest, split, worklist, the run's commands). The crop is
 | `words.json` | the reference and word offsets of each worklist ayah | `generate`, `blind-check` |
 | `eval_clips.jsonl` | the eval half's clips, in selection order | `select` |
 | `eval_selection.json` | the selection's provenance: index checksum, salt, cap, count, exclusion counts, selection checksum | `select` |
+| `provenance.json` | the run's parents (Tadabur index, base teacher, phonetizer) and output checksums | written from `run-note.md` |
+| `run-note.md` | the run's environment, counts, determinism evidence and the page | hand |
 
-No run has been made yet: this directory holds the README until the cuda-dev run renders the
-first manifest, and the owner's admission verdicts are committed after the sitting.
+The eval half has been generated (400 clips, 116 pairs: see `summary.json` and
+`run-note.md`); the train half waits for its own staging (#346), so `plants.jsonl` holds the
+eval half alone and `planted_edit.train` stays empty until then. The owner's admission
+verdicts are committed after the sitting.
 
 ## The site: CV.CV inside one word, where the drop makes CVC.CV
 

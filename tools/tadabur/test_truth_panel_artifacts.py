@@ -27,13 +27,15 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import unicodedata
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from tadabur import tlog_fresh, tlog_ident, truth_panel
 from tadabur.tlog_index import read_jsonl, sha256_file
-from tadabur.truth_panel_worklist import read_panel_worklist
+from tadabur.truth_panel_worklist import panel_text, read_panel_worklist
 from training import lineage
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,3 +126,33 @@ def test_the_draw_its_worklist_and_provenance_are_tracked_by_git():
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", str(path)], cwd=ROOT,
                                  capture_output=True).returncode
         assert tracked == 0, f"{name} is not committed"
+
+
+# --- the page's text is resolved for every drawn item ------------------------------------------
+
+
+@pytest.mark.slow
+def test_every_committed_panel_item_renders_its_unvocalized_window():
+    """The page's words come back for every committed row, so no item can stop the sitting from
+    loading: a row no window of its ayah reproduces would raise in ``load_panel``."""
+    pytest.importorskip("quran_transcript")
+    rows = read_panel_worklist(PANEL / "worklist.jsonl")
+    for row in rows:
+        text = panel_text(row)
+        assert len(text.words) == len(row.word_offsets) - 1
+        assert (text.carrier is None) == (row.word_index is not None)
+        assert all(text.words)
+        for word in text.words:
+            assert not [char for char in word if unicodedata.category(char) == "Mn"]
+            assert not [char for char in word if "\u06d6" <= char <= "\u06ed"]
+
+
+def test_a_row_no_window_of_its_ayah_reproduces_is_refused():
+    """The recovered window is the page's only guard: a reference no window phonetizes to must
+    fail loudly rather than show other words."""
+    pytest.importorskip("quran_transcript")
+    (row,) = read_panel_worklist(PANEL / "worklist.jsonl")[:1]
+    doctored = replace(row, site=replace(row.site, reference=row.site.reference + "x"))
+
+    with pytest.raises(ValueError, match="phonetize"):
+        panel_text(doctored)

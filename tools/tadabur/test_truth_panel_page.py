@@ -1,7 +1,10 @@
 """Acceptance tests for the owner truth panel's blind page and verdict save, phase 1 (#339).
 
 Committed before the code exists and **locked**: later turns may add tests but never weaken or
-rewrite these. The panel is served by the existing listening UI (:mod:`tadabur.tashkeel_audit_ui`),
+rewrite these. The one exception is the panel's display: the #340 owner request (2026-11-30) asks
+for regular Quran text with its tashkeel hidden instead of the reference's phoneme string, so the
+display tests below were rewritten for that (the verdict, queue and blindness tests are unchanged).
+The panel is served by the existing listening UI (:mod:`tadabur.tashkeel_audit_ui`),
 extended additively: ``SessionState.load_panel(worklist, verdicts, clip_cache, review=None)`` serves
 the draw's ``worklist.jsonl`` (see :mod:`test_truth_panel_draw` for the draw's contract) from the
 look clip cache, where each clip's source bytes are ``<audio_sha256>.audio`` (the shape
@@ -13,8 +16,9 @@ Pinned:
 * a mid-word sukun or haraka site asks the tashkeel question (fatha, damma, kasra, sukun, unclear,
   the same five for every site) and any other item the word question (correct, mistake, unclear);
 * the page gets the UI's blind fields only, and never a stratum, a weight, a teacher decode, an id,
-  a group or where a clip came from; the reference mark is hidden, in the site's own word and in the
-  other word of the same ayah;
+  a group or where a clip came from; its items' words are the clip's Uthmani text with every mark
+  stripped (:func:`tadabur.truth_panel_worklist.panel_text`), never the row's phoneme reference, and
+  the questioned letter or word is marked on that text;
 * one seeded queue independent of the worklist's order, the word questions after the site questions;
 * every clip is verified against its row's ``audio_sha256`` before the session loads, and plays whole
   at 16 kHz;
@@ -25,10 +29,12 @@ Pinned:
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import subprocess
 import threading
+import unicodedata
 import wave
 from http.client import HTTPConnection
 from pathlib import Path
@@ -46,6 +52,13 @@ from tadabur.tashkeel_audit_ui import (
     build_parser,
     page_key,
 )
+from tadabur.truth_panel_worklist import (
+    PanelClip,
+    PanelRow,
+    PanelText,
+    panel_text,
+    read_panel_worklist,
+)
 from tadabur.word_sample import WORD_MODE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,6 +70,8 @@ TASHKEEL_CHOICES = ["fatha", "damma", "kasra", "sukun", "unclear"]
 WORD_CHOICES = ["correct", "mistake", "unclear"]
 MARKED_WORD = "يَكذِب"
 BLANKED_WORD = "يكذب"  # the same word with every mark the page hides
+#: The 4:144 clip's words as the page shows them: Uthmani base letters, every mark stripped.
+SITE_TEXT = "ٱلذين ءامنوا لا تتخذوا ٱلكفرين أولياء من دون ٱلمؤمنين أتريدون"
 
 
 class Panel:
@@ -75,7 +90,8 @@ class Panel:
         self.items = {item["item_id"]: item for item in self.manifest["items"]}
 
     def load(self) -> SessionState:
-        return SessionState.load_panel(self.worklist, self.verdicts, self.cache, self.review)
+        return SessionState.load_panel(self.worklist, self.verdicts, self.cache, self.review,
+                                       text_of=fx.panel_text)
 
     def item(self, view: dict) -> dict:
         (found,) = [item for item_id, item in self.items.items()
@@ -311,6 +327,7 @@ def test_the_listening_ui_serves_a_panel_worklist_from_a_clip_cache(panel, monke
     monkeypatch.setattr(tashkeel_audit_ui, "serve",
                         lambda handler, state, port, host: served.append((state, port, host))
                         or type("Server", (), {"serve_forever": lambda self: None})())
+    monkeypatch.setattr(tashkeel_audit_ui, "panel_text", fx.panel_text)
     monkeypatch.setattr("sys.argv", [
         "tashkeel_audit_ui", "--panel", str(panel.worklist), "--clip-cache", str(panel.cache),
         "--host", "0.0.0.0", "--port", "8123"])
@@ -356,83 +373,102 @@ def test_the_panels_files_are_tracked_not_ignored(name):
     assert ignored == 1  # 0 is ignored, 1 is not ignored (128 is an error)
 
 
-# --- two clips of one ayah keep their own letters ----------------------------------------------
+# --- the page shows the clip's Uthmani words, never the phoneme reference ----------------------
 
 
-def test_two_clips_of_one_ayah_with_different_windows_show_their_own_letters(tmp_path):
-    """Two site items labelled with the same ayah but different word windows must not blank
-    each other: the page shows each one's letters, not a row of ◌."""
-    from tadabur.truth_panel_worklist import PanelClip, PanelRow
-
-    windows = [("هُوَ", (0, 4)), ("قَالَ", (0, 5))]
-    rows = [PanelRow(PanelClip(f"clip{n}", "1:1", reference, "0" * 64, 0), TASHKEEL_MODE,
-                     "site", offsets, None)
-            for n, (reference, offsets) in enumerate(windows)]
-    state = SessionState(rows=rows, verdicts_path=tmp_path / "verdicts.jsonl",
-                         audio_dir=tmp_path)
-
-    shown = {view["key"]: view["before"] + view["carrier"] + view["after"]
-             for view in state.payload()["sites"]}
-
-    for row, (reference, _) in zip(rows, windows):
-        text = shown[page_key(row.site.site_id)]
-        assert "◌" not in text
-        assert reference[0] in text
+def _panel_rows() -> list[dict]:
+    """The committed worklist's rows as written, for a real one-row serving test."""
+    path = truth_panel.PANEL_DIR / "worklist.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
 
 
-def test_a_panel_site_shows_every_letter_of_its_word_unvocalized(tmp_path):
-    """`قَالَ` reaches the page as `قال`: blanking a site's marks keeps the madd alef."""
-    from tadabur.truth_panel_worklist import PanelClip, PanelRow
-
-    reference, offsets = "قَالَ", (0, 5)
-    row = PanelRow(PanelClip("clip-alef", "1:1", reference, "0" * 64, 0), TASHKEEL_MODE,
-                   "site", offsets, None)
-    state = SessionState(rows=[row], verdicts_path=tmp_path / "verdicts.jsonl",
-                         audio_dir=tmp_path)
-
-    (view,) = state.payload()["sites"]
-
-    assert view["before"] + view["carrier"] + view["after"] == "قال"
+def _state(rows: list[PanelRow], tmp_path) -> SessionState:
+    """A panel session over ``rows`` whose page text the fixture gives each row itself."""
+    return SessionState(rows=rows, verdicts_path=tmp_path / "verdicts.jsonl", audio_dir=tmp_path,
+                        texts={row.site.site_id: fx.panel_text(row) for row in rows})
 
 
-def test_the_served_committed_panel_keeps_every_letter_of_its_reference(tmp_path):
-    """On the committed draw, blanking the marks never drops a letter (alef, ghunna, …)."""
-    from tadabur.tashkeel_audit_ui import queue_panel
-    from tadabur.truth_panel_worklist import read_panel_worklist
-    from tadabur.truth_sites import CONSONANTS
+def test_panel_text_is_the_clips_uthmani_window_with_every_mark_stripped():
+    pytest.importorskip("quran_transcript")
+    rows = read_panel_worklist(truth_panel.PANEL_DIR / "worklist.jsonl")
+    site = next(row for row in rows if row.site.site_id == "02558b030e2f4679")
+    word = next(row for row in rows if row.site.site_id == "37fe00802ed9cc40")
 
-    rows = queue_panel(read_panel_worklist(truth_panel.PANEL_DIR / "worklist.jsonl"))
-    state = SessionState(rows=rows, verdicts_path=tmp_path / "verdicts.jsonl",
-                         audio_dir=tmp_path)
-    shown = {view["key"]: view["before"] + view["carrier"] + view["after"]
-             for view in state.payload()["sites"]}
-    # The letters the page shows unvocalized: the core consonants and the madd alef / ghunna
-    # spellings. The phonetizer's ۥ/ۦ madd marks are blanked with the other marks.
-    letters = CONSONANTS | frozenset("اٲں۾")
+    text = panel_text(site)
+
+    assert text.words == (
+        "ٱلذين", "ءامنوا", "لا", "تتخذوا", "ٱلكفرين", "أولياء", "من",
+        "دون", "ٱلمؤمنين", "أتريدون")
+    assert text.carrier == (5, 3)  # the ي of أولياء
+    assert panel_text(word) == PanelText(
+        ("وجهة", "هو", "موليها", "فٱستبقوا", "ٱلخيرت", "أين", "ما"), None)
+
+
+def test_panel_text_never_shows_a_mark_or_a_phoneme_only_letter():
+    pytest.importorskip("quran_transcript")
+    rows = [row for row in read_panel_worklist(truth_panel.PANEL_DIR / "worklist.jsonl")
+            if row.site.surah_ayah in {"4:144", "9:24", "51:58"}]
 
     for row in rows:
-        text = shown[page_key(row.site.site_id)]
-        assert [char for char in text if char in letters] == [
-            char for char in row.site.reference if char in letters]
+        shown = " ".join(panel_text(row).words)
+        assert not [char for char in shown if unicodedata.category(char) == "Mn"]
+        assert not [char for char in shown if "\u06d6" <= char <= "\u06ed"]
+        assert not set(shown) & set("ں۾ڇ")
 
 
-def test_a_word_item_does_not_show_a_same_clip_site_s_marks(tmp_path):
-    """The word item keeps its own word's vocalization but blanks the surrounding reference,
-    so the fatha/kasra a site on the same clip asks about never reach the page."""
-    from tadabur.truth_panel_worklist import PanelClip, PanelRow
+def test_a_real_panel_serves_text_and_marks_the_carrier_with_no_phoneme_anywhere(tmp_path):
+    pytest.importorskip("quran_transcript")
+    sources = {row["id"]: row for row in _panel_rows()}
+    site, word = sources["02558b030e2f4679"], sources["37fe00802ed9cc40"]
+    cache = tmp_path / "clips"
+    cache.mkdir()
+    lines = []
+    for n, row in enumerate((site, word)):
+        data = f"a look clip {n}".encode()
+        row = {**row, "audio_sha256": hashlib.sha256(data).hexdigest()}
+        (cache / f"{row['audio_sha256']}.audio").write_bytes(data)
+        lines.append(json.dumps(row, ensure_ascii=False, sort_keys=True))
+    worklist = tmp_path / "worklist.jsonl"
+    worklist.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    payload = SessionState.load_panel(worklist, tmp_path / "verdicts.jsonl", cache).payload()
+    views = {view["mode"]: view for view in payload["sites"]}
+    body = json.dumps(payload, ensure_ascii=False)
+
+    site_view, word_view = views[TASHKEEL_MODE], views[WORD_MODE]
+    assert site_view["carrier"] == "ي"  # the carrier letter, marked on the text
+    assert word_view["carrier"] == "ما"  # a word item marks its whole word
+    assert "".join(site_view[name] for name in ("before", "carrier", "after")) == SITE_TEXT
+    for view in (site_view, word_view):
+        shown = "".join(view[name] for name in ("before", "carrier", "after"))
+        assert not [char for char in shown if unicodedata.category(char) == "Mn"]
+        assert not set(shown) & set("ں۾ڇ")
+    assert not [char for char in body if unicodedata.category(char) == "Mn"]
+    assert not set(body) & set("ں۾ڇۥۦ")
+    assert site["reference"] not in body and word["reference"] not in body
+
+
+def test_a_panel_site_shows_its_word_unvocalized_and_marks_the_carrier(tmp_path):
+    row = PanelRow(PanelClip("clip-alef", "1:1", "قَالَ", "0" * 64, 0), TASHKEEL_MODE,
+                   "site", (0, 5), None)
+
+    (view,) = _state([row], tmp_path).payload()["sites"]
+
+    assert (view["before"], view["carrier"], view["after"]) == ("", "ق", "ال")
+
+
+def test_a_word_item_marks_its_whole_word_and_shows_its_context_unvocalized(tmp_path):
     reference, offsets = fx.REFERENCE, tuple(fx.OFFSETS)
     site = PanelRow(PanelClip("clip-site", "1:1", reference, "0" * 64, 3), TASHKEEL_MODE,
                     "site", offsets, None)
     word = PanelRow(PanelClip("clip-word", "1:1", reference, "0" * 64, None), WORD_MODE,
                     "word", offsets, 0)
-    state = SessionState(rows=[site, word], verdicts_path=tmp_path / "verdicts.jsonl",
-                         audio_dir=tmp_path)
-    views = {view["mode"]: view for view in state.payload()["sites"]}
 
-    word_view = views[WORD_MODE]
-    context = word_view["before"] + word_view["after"]
-    assert "\u064e" not in context and "\u0650" not in context  # no site's mark in context
-    assert "\u064e" in word_view["carrier"]  # the queried word keeps its own mark
-    site_view = views[TASHKEEL_MODE]
-    assert "\u064e" not in site_view["before"] + site_view["after"]
+    views = {view["mode"]: view for view in _state([site, word], tmp_path).payload()["sites"]}
+
+    assert views[WORD_MODE]["carrier"] == "و"  # word 0 is the word item's whole word
+    assert views[WORD_MODE]["before"] + views[WORD_MODE]["after"] == " يكذب"
+    for view in views.values():
+        assert not [char for char in view["before"] + view["carrier"] + view["after"]
+                    if unicodedata.category(char) == "Mn"]

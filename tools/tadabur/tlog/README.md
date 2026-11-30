@@ -653,6 +653,13 @@ directories: `meta.json`, `gate_override.json`, `gate_phases.json`, `gate_projec
 - `consumed/`: the committed walk prefixes a later round continues after (#250) — round 2's
   keys (`consonant2.jsonl.gz`, the same `(split, shard_file, row)` join key) and its
   `meta.json`. They are keys only: no audio, label, decode or agreement.
+- `fresh/`: S1's (#337) fresh slice manifests (`look.jsonl`, `confirm.1.jsonl`,
+  `confirm.2.jsonl`), `meta.json`, their producer record and the identification run's
+  (`ident/provenance.json`) — rows carved from the training pool by the approved salted
+  draw. A manifest row is a pool row with the identification facts (`assigned_label`,
+  `label_source`, `straddles`, `decode_mode`, `id_floor_ok`), its `stratum` and its `u`
+  draw. Their registry side is in `../exposure/`: the `tlog.fresh.*` clip uses and
+  `tlog.training.v2`, the pool minus these rows.
 
 `schema_version` is the format's only version field; a reader that does not know it refuses
 the tree rather than guessing.

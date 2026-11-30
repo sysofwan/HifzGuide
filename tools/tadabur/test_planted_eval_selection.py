@@ -171,6 +171,17 @@ def test_a_clip_staged_only_for_this_work_stays_a_candidate(tmp_path, monkeypatc
     assert TARGET in _selected(_target_and_safe_rows())
 
 
+def test_a_staged_clip_whose_audio_is_another_uses_is_left_out(tmp_path, monkeypatch):
+    """A staged row's checksum is known, so a byte-identical copy of another use's audio is
+    refused on the re-selection, not only when ``generate`` reads the staged WAV."""
+    _environment(monkeypatch, tmp_path,
+                 evalset=[_barred("e.wav", UNSEEN_SHARD, 50, hexdigest("e.wav"))],
+                 staged=[StagedClip(TARGET, UNSEEN_SHARD, 1, TARGET_RECITER, "2:2", 100,
+                                    hexdigest("e.wav"), ("planted_edit",))])
+    chosen = _selected(_target_and_safe_rows())
+    assert TARGET not in chosen and set(SAFE) <= set(chosen)
+
+
 def test_every_reciter_of_the_train_frame_is_left_out(tmp_path, monkeypatch):
     """The two halves share no reciter (``check_split``): the frame's reciters are skipped
     whole, not just the frame's own clips."""
@@ -195,6 +206,16 @@ def test_a_clip_of_an_ayah_the_phonetizer_cannot_do_is_left_out(tmp_path, monkey
     _environment(monkeypatch, tmp_path)
     rows = [_row(TARGET, TARGET_RECITER, ayah=next(iter(FALLBACK_PHONEMES))),
             _row(SAFE[0], 20)]
+    assert _selected(rows) == [SAFE[0]]
+
+
+def test_a_row_of_a_shard_h448_trained_on_is_left_out_before_the_registry_says_so(
+        tmp_path, monkeypatch):
+    """The index may name trained shards too: membership alone drops them (an empty registry
+    lists no trained shard or row), so the selection never leans on ``check_split`` at
+    generate to keep the eval half unseen."""
+    _environment(monkeypatch, tmp_path)
+    rows = [_row(TARGET, TARGET_RECITER, TRAINED_SHARD), _row(SAFE[0], 20)]
     assert _selected(rows) == [SAFE[0]]
 
 

@@ -33,11 +33,15 @@ Usage (from ``tools/``; ``stage`` and ``decode`` need the shard store and the GP
 ``cuda-dev`` or NAS scratch, never the Mac's disk)::
 
   python -m tadabur.planted_edits select --index stage/shard_index.jsonl \\
-      --out stage/eval_clips.jsonl --count 400
+      --out tadabur/planted_edits/eval_clips.jsonl --count 400 \\
+      --provenance tadabur/planted_edits/eval_selection.json
   python -m tadabur.planted_edits stage --index stage/shard_index.jsonl \\
-      --clips stage/eval_clips.jsonl --audio-dir stage/clips --shard-cache stage/hf_cache
-  python -m tadabur.planted_edits decode --clips stage/eval_clips.jsonl \\
+      --clips tadabur/planted_edits/eval_clips.jsonl --audio-dir stage/clips \\
+      --shard-cache stage/hf_cache
+  python -m tadabur.planted_edits decode --clips tadabur/planted_edits/eval_clips.jsonl \\
       --audio-dir stage/clips --out stage/eval_frames.json
+  python -m tadabur.planted_edits generate --half eval \\
+      --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
   python -m tadabur.planted_edits generate \\
       --train-timed tadabur/synthetic_edits/base_frames.json \\
       --eval-timed stage/eval_frames.json --audio-dir stage/clips --out-dir stage/plants
@@ -47,6 +51,7 @@ Usage (from ``tools/``; ``stage`` and ``decode`` need the shard store and the GP
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
@@ -135,6 +140,8 @@ SALT = "issue-343-planted-edits-v1"
 #: The half a manifest item belongs to: #88's frame, or the ``h448``-unseen shards.
 TRAIN, EVAL = "train", "eval"
 SPLITS = (TRAIN, EVAL)
+#: ``generate --half``'s value for both halves at once.
+BOTH = "both"
 #: The label of a decoy: the haraka at the carrier is still there.
 UNCHANGED = "unchanged"
 #: The shortest vowel a pair may crop: four pitch periods, so the decoy keeps two.
@@ -346,12 +353,14 @@ def read_items(path: Path | None = None) -> list[dict]:
 
 
 def check_split(items: list[dict]) -> None:
-    """Fail unless the two halves are disjoint by reciter and by recording, every pair sits
+    """Fail unless the halves are disjoint by reciter and by recording, every pair sits
     whole in one half, and each clip is on the side its shard belongs to.
 
     The train half is audio ``h448`` trained on (so its plants add no new evaluation audio);
     the eval half is drawn from the 40 shards ``h448`` never saw. A recording is its audio
     checksum: Tadabur holds byte-identical clips under more than one file name and reciter id.
+    A manifest generated for one half alone (``generate --half``) is checked the same way;
+    the cross-half comparisons then have nothing on the other side.
     """
     unseen = set(h448_unseen_shards())
     halves: dict[str, list[dict]] = {split: [] for split in SPLITS}
@@ -366,8 +375,6 @@ def check_split(items: list[dict]) -> None:
         pair_splits.setdefault(item["pair_id"], set()).add(split)
     if split_apart := sorted(p for p, splits in pair_splits.items() if len(splits) != 1):
         raise ValueError(f"pairs on both sides of the split: {split_apart[:5]}")
-    if not all(halves.values()):
-        raise ValueError(f"one half of the split is empty: {[s for s in SPLITS if not halves[s]]}")
     train, evaluation = halves[TRAIN], halves[EVAL]
     for name, key in (("reciter", ("reciter_id",)), ("recording", ("audio_sha256",)),
                       ("shard row", ("shard", "row_index"))):
@@ -375,6 +382,13 @@ def check_split(items: list[dict]) -> None:
             tuple(item["source"][k] for k in key) for item in evaluation}
         if shared:
             raise ValueError(f"{name}(s) {sorted(shared)[:5]} are on both sides of the split")
+
+
+#: Why an eval source is barred, keyed by :meth:`EvalSourceBans.refusal`'s reason.
+REFUSAL_MESSAGES = {
+    "another_use": "its recording is another use's",
+    "h448_trained": "its recording is audio h448 trained on",
+}
 
 
 @dataclass(frozen=True)
@@ -389,7 +403,7 @@ class EvalSourceBans:
     #: The ``(shard, row_index)`` of another use's recording, or of a row the registry ties to
     #: one (a checksum alias or a probable copy).
     other_uses: frozenset[Source]
-    #: Their audio checksums, which refuse a row that has not been staged yet.
+    #: The audio checksums of :attr:`other_uses`, which refuse a staged row by its checksum.
     other_checksums: frozenset[str]
     #: ``(shard, row_index)`` of a row tied to a recording ``h448`` trained on.
     trained_rows: frozenset[Source]
@@ -415,13 +429,14 @@ class EvalSourceBans:
                    frozenset(trained_shards))
 
     def refusal(self, shard: int, row_index: int, checksum: str | None = None) -> str | None:
-        """Why an eval source on that row is refused, or ``None``. ``checksum`` is the row's
-        audio checksum where one is known."""
+        """Why an eval source on that row is barred, as a key of :data:`REFUSAL_MESSAGES`, or
+        ``None``. ``checksum`` is the row's audio checksum where one is known (a staged row
+        has one; an index row has not)."""
         if (shard, row_index) in self.other_uses or (
                 checksum is not None and checksum in self.other_checksums):
-            return "its recording is another use's"
+            return "another_use"
         if shard in self.trained_shards or (shard, row_index) in self.trained_rows:
-            return "its recording is audio h448 trained on"
+            return "h448_trained"
         return None
 
 
@@ -447,7 +462,7 @@ def check_unused_eval_sources(
             continue
         source = item["source"]
         if why := bans.refusal(source["shard"], source["row_index"], source["audio_sha256"]):
-            raise ValueError(f"{item['item_id']}: {why}")
+            raise ValueError(f"{item['item_id']}: {REFUSAL_MESSAGES[why]}")
 
 
 # --- the exposure registry -------------------------------------------------------------
@@ -574,18 +589,10 @@ def requested_clips(path: Path) -> list[str]:
         return sorted({json.loads(raw)["audio_filename"] for raw in f if raw.strip()})
 
 
-def select_eval_clips(rows: Iterable[IndexRow], count: int | None = None) -> list[IndexRow]:
-    """The eval half's clips, in selection order: eligible rows of the ``h448``-unseen
-    shards, salted-ranked by file name and capped at :data:`MAX_CLIPS_PER_RECITER` per
-    reciter; ``count`` cuts a prefix.
-
-    A row is eligible when it sits on an unseen shard, lasts 1.5-50 s
-    (``decode_evalset``'s bounds), has a phonetizable ayah, and is not an audio
-    :class:`EvalSourceBans` refuses, nor staged for another use. Reciters of #88's frame --
-    the clips staged with use ``synthetic_edit`` -- are left out whole, so the two halves
-    share no reciter (:func:`check_split`). The cap is applied in salted order and ``count``
-    only cuts, so selecting more later adds tail clips and changes no earlier one.
-    """
+def _select_eval_clips(
+    rows: Iterable[IndexRow], count: int | None
+) -> tuple[list[IndexRow], Counter]:
+    """:func:`select_eval_clips`'s selection and the rows it dropped, counted by rule."""
     import generate_phonemes
     from training.decode_evalset import MAX_CLIP_SECONDS, MIN_CLIP_SECONDS
 
@@ -595,29 +602,74 @@ def select_eval_clips(rows: Iterable[IndexRow], count: int | None = None) -> lis
     frame_reciters = {clip.reciter_id for clip in staged.values() if SYNTHETIC_EDIT in clip.uses}
     chosen: list[IndexRow] = []
     per_reciter: Counter = Counter()
+    excluded: Counter = Counter()
     for row in sorted(rows, key=lambda r: (rank(r.audio_filename, SALT), r.audio_filename)):
         if count is not None and len(chosen) >= count:
             break
-        if (row.shard not in unseen
-                or not MIN_CLIP_SECONDS <= row.duration_s <= MAX_CLIP_SECONDS
-                or row.surah_ayah in generate_phonemes.FALLBACK_PHONEMES
-                or row.reciter_id in frame_reciters
-                or bans.refusal(row.shard, row.row_index) is not None
-                or per_reciter[row.reciter_id] >= MAX_CLIPS_PER_RECITER):
-            continue
-        per_reciter[row.reciter_id] += 1
-        chosen.append(row)
-    return chosen
+        clip = staged.get(row.audio_filename)
+        if row.shard not in unseen:
+            excluded["not_unseen_shard"] += 1
+        elif row.reciter_id in frame_reciters:
+            excluded["frame_reciter"] += 1
+        elif not MIN_CLIP_SECONDS <= row.duration_s <= MAX_CLIP_SECONDS:
+            excluded["duration"] += 1
+        elif row.surah_ayah in generate_phonemes.FALLBACK_PHONEMES:
+            excluded["phonetizer_unsupported"] += 1
+        elif why := bans.refusal(row.shard, row.row_index,
+                                 clip.audio_sha256 if clip is not None else None):
+            excluded[why] += 1
+        elif per_reciter[row.reciter_id] >= MAX_CLIPS_PER_RECITER:
+            excluded["reciter_cap"] += 1
+        else:
+            per_reciter[row.reciter_id] += 1
+            chosen.append(row)
+    return chosen, excluded
+
+
+def select_eval_clips(rows: Iterable[IndexRow], count: int | None = None) -> list[IndexRow]:
+    """The eval half's clips, in selection order: eligible rows of the ``h448``-unseen
+    shards, salted-ranked by file name and capped at :data:`MAX_CLIPS_PER_RECITER` per
+    reciter; ``count`` cuts a prefix.
+
+    A row is eligible when it sits on an unseen shard, lasts 1.5-50 s
+    (``decode_evalset``'s bounds), has a phonetizable ayah, and is not an audio
+    :class:`EvalSourceBans` bars, nor staged for another use. Reciters of #88's frame -- the
+    clips staged with use ``synthetic_edit`` -- are left out whole, so the two halves share
+    no reciter (:func:`check_split`). The cap is applied in salted order and ``count`` only
+    cuts, so selecting more later adds tail clips and changes no earlier one.
+
+    A staged row is checked by its checksum as well; an index row not yet staged has none,
+    so a byte-identical copy of another use's audio is only caught once it is staged
+    (:func:`check_unused_eval_sources` refuses it at ``generate``).
+    """
+    return _select_eval_clips(rows, count)[0]
 
 
 def _select(args) -> None:
-    """Write the eval half's selection: the unseen shards' index, filtered and ordered by
-    :func:`select_eval_clips`, as the JSONL ``stage`` and ``decode`` read back."""
-    chosen = select_eval_clips(read_shard_index(args.index).values(), args.count)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with open(args.out, "w", encoding="utf-8") as f:
-        for row in chosen:
-            f.write(json.dumps(asdict(row), ensure_ascii=False, sort_keys=True) + "\n")
+    """Write the eval half's selection -- the unseen shards' index, filtered and ordered by
+    :func:`select_eval_clips`, as the JSONL ``stage`` and ``decode`` read back -- and, with
+    ``--provenance``, how it was made: the index's checksum, the salt and cap, the count, the
+    exclusion counts and the selection's own checksum, so a later run can be checked against
+    it and the eval half regenerated from a pinned index."""
+    rows = read_shard_index(args.index)
+    chosen, excluded = _select_eval_clips(rows.values(), args.count)
+    selection = "".join(json.dumps(asdict(row), ensure_ascii=False, sort_keys=True) + "\n"
+                        for row in chosen)
+    write_text_atomically(args.out, selection)
+    if args.provenance is not None:
+        record = {
+            "salt": SALT,
+            "max_clips_per_reciter": MAX_CLIPS_PER_RECITER,
+            "count": args.count,
+            "index_sha256": hashlib.sha256(args.index.read_bytes()).hexdigest(),
+            "index_rows": len(rows),
+            "selection_sha256": hashlib.sha256(selection.encode("utf-8")).hexdigest(),
+            "selected": len(chosen),
+            "reciters": len({row.reciter_id for row in chosen}),
+            "excluded": dict(sorted(excluded.items())),
+        }
+        write_text_atomically(args.provenance, json.dumps(
+            record, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     print(f"Selected {len(chosen)} eval clips into {args.out}")
 
 
@@ -747,13 +799,21 @@ def plan_half(clips: Iterable[TimedClip], registry: Mapping[str, StagedClip],
 
 
 def _generate(args) -> None:
-    """Plan, render and check both halves; write the manifest, the summary, the worklist and
-    its words. The audio goes to ``--out-dir/audio`` and stays there."""
+    """Plan, render and check the requested half(s); write the manifest, the summary, the
+    worklist and its words. The audio goes to ``--out-dir/audio`` and stays there.
+
+    ``--half`` renders one half alone -- the eval half first, so its page is served before
+    #88's frame is staged -- and its items are the bytes a full run gives them: item ids are
+    salted per pair, and neither half's planning or rendering reads the other.
+    """
     from .audio import read_audio
 
+    splits = SPLITS if args.half == BOTH else (args.half,)
+    timed_paths = {TRAIN: args.train_timed, EVAL: args.eval_timed}
+    if missing := [split for split in splits if timed_paths[split] is None]:
+        raise SystemExit(f"--{missing[0]}-timed is required with --half {args.half}")
     registry = load_staged_clips()
-    halves = {TRAIN: read_timed_clips(args.train_timed),
-              EVAL: read_timed_clips(args.eval_timed)}
+    halves = {split: read_timed_clips(timed_paths[split]) for split in splits}
     expected_use = {TRAIN: SYNTHETIC_EDIT, EVAL: PLANTED_EDIT}
     for split, clips in halves.items():
         for clip in clips:
@@ -785,7 +845,8 @@ def _generate(args) -> None:
         raise SystemExit("no pair survived rendering")
     check_manifest(items)
     check_split(items)
-    check_disjoint([item for item in items if item["split"] == TRAIN])
+    if TRAIN in halves:
+        check_disjoint([item for item in items if item["split"] == TRAIN])
     check_unused_eval_sources(items, registry)
 
     items.sort(key=lambda item: item["item_id"])
@@ -843,6 +904,8 @@ def main() -> None:
     select.add_argument("--count", type=int, default=None,
                         help="how many clips to keep (default: every eligible clip); a "
                              "longer selection only adds tail clips")
+    select.add_argument("--provenance", type=Path, default=None,
+                        help="a JSON record of the selection's inputs and exclusion counts")
     stage = commands.add_parser("stage", help="stage unseen-shard clips for the eval half")
     stage.add_argument("--index", type=Path, required=True,
                        help="shard index of the h448-unseen shards")
@@ -858,12 +921,17 @@ def main() -> None:
     decode.add_argument("--audio-dir", type=Path, required=True)
     decode.add_argument("--out", type=Path, required=True)
     decode.add_argument("--device", default="cuda")
-    generate = commands.add_parser("generate", help="render both halves, the manifest and the "
-                                                   "worklist")
-    generate.add_argument("--train-timed", type=Path, required=True,
-                          help="#88's timed frame clips (synthetic_edits/base_frames.json)")
-    generate.add_argument("--eval-timed", type=Path, required=True,
-                          help="the eval half's timed clips (decode --out)")
+    generate = commands.add_parser("generate", help="render a half or both, with the manifest "
+                                                   "and the worklist")
+    generate.add_argument("--half", choices=(*SPLITS, BOTH), default=BOTH,
+                          help="render one half alone (the eval half can be served before "
+                               "#88's frame is staged) or both")
+    generate.add_argument("--train-timed", type=Path, default=None,
+                          help="#88's timed frame clips (synthetic_edits/base_frames.json); "
+                               "needed with --half train or both")
+    generate.add_argument("--eval-timed", type=Path, default=None,
+                          help="the eval half's timed clips (decode --out); needed with "
+                               "--half eval or both")
     generate.add_argument("--audio-dir", type=Path, required=True,
                           help="where both halves' staged WAVs are")
     generate.add_argument("--out-dir", type=Path, required=True,

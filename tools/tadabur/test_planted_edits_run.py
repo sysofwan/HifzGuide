@@ -11,6 +11,7 @@ base teacher would.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -121,6 +122,44 @@ def test_generate_writes_a_checked_manifest_worklist_and_words(tmp_path, monkeyp
     monkeypatch.setattr("sys.argv", ["planted_edits", "blind-check"])
     planted_edits.main()
     assert worklist.read_text(encoding="utf-8") == drawn
+
+
+def test_a_half_renders_alone_with_the_bytes_a_full_run_gives_it(tmp_path, monkeypatch):
+    """r8's eval-first order: ``generate --half eval`` writes the eval sitting's worklist
+    before #88's frame is staged, and its items are the bytes the full run gives them."""
+    train, train_timed = _half(tmp_path, "train.wav", _free_train_reciter(), TRAINED_SHARD,
+                               1, ("synthetic_edit",))
+    evaluation, eval_timed = _half(tmp_path, "eval.wav", 9, UNSEEN_SHARD, 1,
+                                   ("planted_edit",), hz=125)
+    registry = {clip.audio_filename: clip for clip in (train, evaluation)}
+    words = tmp_path / "words-in.json"
+    words.write_text(json.dumps({"ayahs": {"2:2": {
+        "reference": REFERENCE, "word_offsets": OFFSETS}}}), encoding="utf-8")
+    monkeypatch.setattr(planted_edits, "load_staged_clips", lambda: registry)
+
+    def run(half: str, root: str, timed: dict[str, Path]) -> list[dict]:
+        out = tmp_path / root
+        out.mkdir()
+        for name, path in (("PLANTS_PATH", "plants.jsonl"), ("WORKLIST_PATH", "blind_check.jsonl"),
+                           ("WORDS_PATH", "words.json"), ("SUMMARY_PATH", "summary.json")):
+            monkeypatch.setattr(planted_edits, name, out / path)
+        argv = ["planted_edits", "generate", "--half", half, "--audio-dir",
+                str(tmp_path / "audio"), "--out-dir", str(out / "run"), "--words", str(words)]
+        for split, path in timed.items():
+            argv += [f"--{split}-timed", str(path)]
+        monkeypatch.setattr("sys.argv", argv)
+        planted_edits.main()
+        return read_items(out / "plants.jsonl")
+
+    alone = run("eval", "alone", {"eval": eval_timed})
+    both = run("both", "both", {"train": train_timed, "eval": eval_timed})
+
+    assert {item["split"] for item in alone} == {"eval"}
+    assert alone == [item for item in both if item["split"] == "eval"]
+    for item in alone:
+        name = item["output"]["audio_filename"]
+        assert ((tmp_path / "alone" / "run" / "audio" / name).read_bytes()
+                == (tmp_path / "both" / "run" / "audio" / name).read_bytes())
 
 
 def _registry_with(tmp_path, rows) -> object:

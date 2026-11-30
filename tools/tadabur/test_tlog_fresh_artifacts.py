@@ -126,8 +126,9 @@ def v2_rows(pool, manifests) -> list[dict]:
 def test_every_committed_artifact_exists():
     expected = [FRESH / f"{SHORT[role]}.jsonl" for role in FRESH_ROLES] + [
         FRESH / "meta.json", FRESH / "provenance.json", FRESH / "ident" / "provenance.json"]
-    missing = [path.relative_to(ROOT).as_posix() for path in expected if not path.is_file()]
-    require(not missing, f"missing committed artifacts: {missing}")
+    present = sorted(path for path in FRESH.rglob("*") if path.is_file())
+    require(present == sorted(expected),
+            f"fresh/ holds {len(present)} files, not the {len(expected)} expected ones")
 
 
 def test_the_amendment_is_the_approved_document_this_run_cites():
@@ -316,7 +317,8 @@ def test_training_v2_is_the_pool_minus_the_three_slices_and_cites_the_amendment(
     assert meta["training_v2"] == {"count": use.count, "rows_sha256": use.rows_sha256}
     assert dict(use.predicate) == tlog_fresh.training_v2_predicate(AMENDMENT_SHA256)
     assert AMENDMENT_SHA256 in use.predicate["text"]
-    in_fresh = sum(key_of(row) in set().union(*fresh_keys.values()) for row in v2_rows)
+    fresh_all = set().union(*fresh_keys.values())
+    in_fresh = sum(key_of(row) in fresh_all for row in v2_rows)
     require(in_fresh == 0, f"{in_fresh} v2 rows are in a fresh slice")
     pool_keys = {key_of(row) for row in pool}
     require({key_of(row) for row in v2_rows} <= pool_keys, "v2 holds a row outside the pool")

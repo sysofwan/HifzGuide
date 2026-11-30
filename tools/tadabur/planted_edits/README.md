@@ -106,12 +106,12 @@ re-derives `exposure/planted_edit.train.jsonl` and `exposure/planted_edit.eval.j
 is the reference and word offsets of each ayah it names. They feed the existing page:
 
 ```bash
+touch <scratch>/worklist.jsonl            # empty: no session rows are fetched or queued
 python -m tadabur.listening_session fetch --audio-dir <local dir> \
     --worklist <scratch>/worklist.jsonl \
     --edit-check tadabur/planted_edits/blind_check.jsonl \
     --edit-words tadabur/planted_edits/words.json \
     --edit-remote /root/scratch/issue-343/stage/plants/audio
-touch <scratch>/worklist.jsonl            # empty: no session rows are queued ahead of these
 python -m tadabur.tashkeel_audit_ui --audio-dir <the same local dir> \
     --edit-check tadabur/planted_edits/blind_check.jsonl \
     --edit-words tadabur/planted_edits/words.json \

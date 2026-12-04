@@ -43,6 +43,8 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
+import io
 import json
 import os
 import re
@@ -245,13 +247,19 @@ def manifest_of(frame: Frame, *, model: str, decoder, audio_of: Callable[[Mappin
 def write_manifest(manifest: Mapping, path: Path) -> Path:
     """Write ``manifest`` as deterministic ``.json.gz``; returns the path.
 
-    Sorted keys, UTF-8 Arabic, gzip ``mtime=0`` and no file name in the header, so equal
-    manifests are equal bytes whatever they are called or where they are written.
+    Sorted keys, UTF-8 Arabic, gzip ``mtime=0``, no file name and the canonical "unknown" OS
+    byte, so equal manifests are equal bytes whatever they are called, where they are written
+    and whichever supported Python compresses them. :func:`gzip.compress` keeps zlib's
+    per-platform OS byte and only normalizes it from 3.13 on, so the stream is written with
+    :class:`gzip.GzipFile`, whose header is the same on 3.11 and 3.13.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(manifest, ensure_ascii=False, sort_keys=True, allow_nan=False)
-    path.write_bytes(gzip.compress(payload.encode("utf-8"), mtime=0))
+    buffer = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0, compresslevel=9) as out:
+        out.write(payload.encode("utf-8"))
+    path.write_bytes(buffer.getvalue())
     return path
 
 
@@ -381,11 +389,26 @@ def _group_path(groups_dir: Path, split: str, shard_file: str) -> Path:
     return Path(groups_dir) / split / f"{shard_file}.json.gz"
 
 
-def _read_group(path: Path, models: Sequence[str]) -> dict | None:
-    """The complete group at ``path`` for ``models``, or None if it was never written.
+def _group_inputs(records: Sequence[FrameRow]) -> str:
+    """A digest of the exact rows a group decodes: their keys, audio and reference placement.
 
-    A group decoded for another model set is a configuration error, not something to resume:
-    the two runs would mix.
+    A frame that changes without changing a shard's item count -- another reference, another
+    span, another clip -- would otherwise be indistinguishable from the cached one.
+    """
+    payload = json.dumps(
+        [[item_key(record.row), record.row["audio_sha256"], record.reference,
+          list(record.offsets), record.start_word, record.surah, record.ayah, record.gating]
+         for record in records], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _read_group(path: Path, models: Sequence[str], producers: Mapping[str, Mapping],
+                inputs: str) -> dict | None:
+    """The group at ``path`` if it is this run's, or None if it was never written.
+
+    A group is reusable only when exactly these producers decoded exactly these rows. Any
+    other group is refused rather than resumed: reusing its measurements would publish them
+    under weights, a decode protocol or references that did not make them.
     """
     if not path.is_file():
         return None
@@ -394,6 +417,14 @@ def _read_group(path: Path, models: Sequence[str]) -> dict | None:
         raise ValueError(
             f"{path} was decoded for models {group.get('models')}, not {list(models)}: resume "
             "into a fresh groups directory when the model set changes")
+    if group.get("producers") != {model: dict(producer) for model, producer in producers.items()}:
+        raise ValueError(
+            f"{path} was decoded by other weights or another decode protocol than the ones "
+            "loaded now: resume into a fresh groups directory")
+    if group.get("inputs") != inputs:
+        raise ValueError(
+            f"{path} was decoded for other rows than this frame selects: resume into a fresh "
+            "groups directory")
     return group
 
 
@@ -405,13 +436,14 @@ def _write_group(path: Path, group: Mapping) -> None:
 
 
 def _produce_group(decoders: Mapping[str, object], records: Sequence[FrameRow], *,
-                   resource: str, cache_dir: Path,
+                   producers: Mapping[str, Mapping], inputs: str, resource: str, cache_dir: Path,
                    stream: Callable[[str, Path], Iterator[dict]]) -> dict:
     """One shard's selected rows decoded with every decoder: their items and their refusals.
 
     A row whose reference has no alignment in its decode (:class:`NoAlignment`) is refused for
     every model -- its margins do not exist, and the baselines must grade the same items -- and
-    counted under :data:`FRAMES_SHORT`.
+    counted under :data:`FRAMES_SHORT`. The group records the producers and the input digest it
+    was decoded under, so a later run can prove before reuse that it is resuming its own work.
     """
     from tadabur.nonpro_sources import audio_sha256
 
@@ -444,7 +476,9 @@ def _produce_group(decoders: Mapping[str, object], records: Sequence[FrameRow], 
         raise ValueError(
             f"{resource}: {len(by_index)} selected rows were not in the streamed shard, "
             f"e.g. row {min(by_index)}")
-    return {"models": list(decoders), FRAMES_SHORT: refused, "items": items}
+    return {"models": list(decoders),
+            "producers": {model: dict(producer) for model, producer in producers.items()},
+            "inputs": inputs, FRAMES_SHORT: refused, "items": items}
 
 
 def produce_manifests(frame: Frame, *, decoders: Mapping[str, object], cache_dir: Path,
@@ -455,11 +489,12 @@ def produce_manifests(frame: Frame, *, decoders: Mapping[str, object], cache_dir
     Each shard is streamed once and every clip is checked against the digest its look row
     recorded before it is decoded, so the baselines share an identical frame and audio -- and
     one download pass, which is the run's dominant cost. A shard's items are written to
-    ``groups_dir`` (default ``out_dir/groups``) before the next shard is read, and a complete
-    group is read back instead of decoded again: a killed run resumes at the shard it had
-    reached. Items with no alignment in their own decode are refused for every model and
-    counted under :data:`FRAMES_SHORT`. ``stream`` is :func:`tadabur.tlog_pool.shard_rows`
-    unless a test injects a fake.
+    ``groups_dir`` (default ``out_dir/groups``) before the next shard is read, and a group is
+    read back instead of decoded again -- but only when its recorded producers and input digest
+    are this run's, so a killed run resumes its own work and never another's. Items with no
+    alignment in their own decode are refused for every model and counted under
+    :data:`FRAMES_SHORT`. ``stream`` is :func:`tadabur.tlog_pool.shard_rows` unless a test
+    injects a fake.
     """
     stream = tlog_pool.shard_rows if stream is None else stream
     groups_dir = Path(out_dir) / GROUPS_DIR if groups_dir is None else Path(groups_dir)
@@ -470,9 +505,11 @@ def produce_manifests(frame: Frame, *, decoders: Mapping[str, object], cache_dir
     refused: list[str] = []
     for position, ((split, shard_file), records) in enumerate(groups, start=1):
         path = _group_path(groups_dir, split, shard_file)
-        group = _read_group(path, models)
+        inputs = _group_inputs(records)
+        group = _read_group(path, models, producers, inputs)
         if group is None:
-            group = _produce_group(decoders, records, resource=f"data/{shard_file}.parquet",
+            group = _produce_group(decoders, records, producers=producers, inputs=inputs,
+                                   resource=f"data/{shard_file}.parquet",
                                    cache_dir=Path(cache_dir), stream=stream)
             _write_group(path, group)
             note = ""

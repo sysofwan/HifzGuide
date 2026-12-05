@@ -71,7 +71,7 @@ WORD_CHOICES = ["correct", "mistake", "unclear"]
 MARKED_WORD = "يَكذِب"
 BLANKED_WORD = "يكذب"  # the same word with every mark the page hides
 #: The 4:144 clip's words as the page shows them: Uthmani base letters, every mark stripped.
-SITE_TEXT = "ٱلذين ءامنوا لا تتخذوا ٱلكفرين أولياء من دون ٱلمؤمنين أتريدون"
+SITE_TEXT = "يأيها ٱلذين ءامنوا لا تتخذوا ٱلكفرين أولياء من دون ٱلمؤمنين"
 
 
 class Panel:
@@ -393,16 +393,16 @@ def test_panel_text_is_the_clips_uthmani_window_with_every_mark_stripped():
     pytest.importorskip("quran_transcript")
     rows = read_panel_worklist(truth_panel.PANEL_DIR / "worklist.jsonl")
     site = next(row for row in rows if row.site.site_id == "02558b030e2f4679")
-    word = next(row for row in rows if row.site.site_id == "37fe00802ed9cc40")
+    word = next(row for row in rows if row.site.site_id == "e52868a51fcf41e3")
 
     text = panel_text(site)
 
     assert text.words == (
-        "ٱلذين", "ءامنوا", "لا", "تتخذوا", "ٱلكفرين", "أولياء", "من",
-        "دون", "ٱلمؤمنين", "أتريدون")
-    assert text.carrier == (5, 3)  # the ي of أولياء
+        "يأيها", "ٱلذين", "ءامنوا", "لا", "تتخذوا", "ٱلكفرين", "أولياء", "من",
+        "دون", "ٱلمؤمنين")
+    assert text.carrier == (5, 4)  # the ر of ٱلكفرين
     assert panel_text(word) == PanelText(
-        ("وجهة", "هو", "موليها", "فٱستبقوا", "ٱلخيرت", "أين", "ما"), None)
+        ("ما", "أريد", "منهم", "من", "رزق", "وما", "أريد", "أن", "يطعمون"), None)
 
 
 def test_panel_text_never_shows_a_mark_or_a_phoneme_only_letter():
@@ -420,7 +420,7 @@ def test_panel_text_never_shows_a_mark_or_a_phoneme_only_letter():
 def test_a_real_panel_serves_text_and_marks_the_carrier_with_no_phoneme_anywhere(tmp_path):
     pytest.importorskip("quran_transcript")
     sources = {row["id"]: row for row in _panel_rows()}
-    site, word = sources["02558b030e2f4679"], sources["37fe00802ed9cc40"]
+    site, word = sources["02558b030e2f4679"], sources["e52868a51fcf41e3"]
     cache = tmp_path / "clips"
     cache.mkdir()
     lines = []
@@ -437,7 +437,7 @@ def test_a_real_panel_serves_text_and_marks_the_carrier_with_no_phoneme_anywhere
     body = json.dumps(payload, ensure_ascii=False)
 
     site_view, word_view = views[TASHKEEL_MODE], views[WORD_MODE]
-    assert site_view["carrier"] == "ي"  # the carrier letter, marked on the text
+    assert site_view["carrier"] == "ر"  # the carrier letter, marked on the text
     assert word_view["carrier"] == "ما"  # a word item marks its whole word
     assert "".join(site_view[name] for name in ("before", "carrier", "after")) == SITE_TEXT
     for view in (site_view, word_view):

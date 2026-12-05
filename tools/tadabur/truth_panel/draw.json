@@ -3,12 +3,46 @@
  "flag_rule": "tadabur.panel_rules:teacher_disagrees_here",
  "items": [
   {
+   "audio_sha256": "59bdf38239fba5731a0f49494b1e61ccaab508e1236f56575666bb9bc1934d3d",
+   "group_items": 22,
+   "group_key": "21_10_3072068683.flac",
+   "item_id": "01db3a3141aa5473",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 12,
+   "row": 719,
+   "shard_file": "clean-00112-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "لءَنزَلنَااءِلَيكُمكِتَاابَفِۦۦهِذِكرُكُمءَفَلَااتَعقِلُۥۥۥۥن"
+  },
+  {
+   "audio_sha256": "b4ae1f865c01d330f4a28a91c8caf3719e03caec06d2cf662d6253ba9fcffe38",
+   "group_items": 6,
+   "group_key": "-1_-1_4625385899.wav",
+   "item_id": "02539cae7fe878f7",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 14,
+   "row": 536,
+   "shard_file": "unclean-00134-of-00332",
+   "split": "unclean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "مَاامُحَممَدُنءِللَارَسُل"
+  },
+  {
    "audio_sha256": "ca54647b969c92e914b89c6738baed4041e98debda8e4486582b71db33303c6a",
-   "group_items": 28,
+   "group_items": 26,
    "group_key": "-1_-1_3687862698.wav",
    "item_id": "02558b030e2f4679",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
    "reference_index": 57,
    "row": 870,
@@ -20,55 +54,89 @@
    "teacher": "يَااءَييُهَللَذِۦۦنَءَاامَنُۥۥلَااتَتتَخِذُلكَاافِرِۦۦنَءَولِيَااااءَمِںںںدُۥۥنِلمُءمِنِۦۦۦنيهب"
   },
   {
-   "audio_sha256": "c7b63736d4111c5df4d8fdf62eeca2da0b1892b9325fca225cf57e252e823aee",
-   "group_items": 72,
-   "group_key": "9_24_7873181894.flac",
-   "item_id": "059b3ed970460864",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 113,
-   "row": 433,
-   "shard_file": "clean-00405-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "يَاااءَييُهَللَذِۦۦنَءَاامَنُۥۥلَااتَتتَخِذُۥۥۥءَاابَااءَكُموَءِخوَاانَكُمءَولِيَاااءَءِنِستَحَببُلكُفرَعَلَلءِۦۦمَاااانوَمَييَتَوَللَهُممِںںںكُمفَءُلَاااءِكَهُمُظظَاالِمُۥۥۥن"
-  },
-  {
-   "audio_sha256": "c9e4d0453ca37774f77aeec1c5579d3cc804fe0f1a4a1f1b019b85efd49f2ae2",
-   "group_items": 10,
-   "group_key": "51_58_7179697794.flac",
-   "item_id": "09b410ddf10739e4",
+   "audio_sha256": "e41f7ee2ac7fa2a6c1fd36d00809765cc97b7275f0de5b2af8edd2fe56629bf0",
+   "group_items": 5,
+   "group_key": "1_4_7529240660.flac",
+   "item_id": "03661c506f017b61",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 6,
-   "row": 150,
-   "shard_file": "clean-00244-of-00411",
+   "reference_index": 0,
+   "row": 778,
+   "shard_file": "clean-00081-of-00411",
    "split": "clean",
    "strata": [
     "random"
    ],
-   "teacher": "لَهَهُوَررَزَااقُذُلقُوَتِلمَتِۦۦ"
+   "teacher": "مَالِكيَومِدتِۦۦ"
   },
   {
-   "audio_sha256": "8da39c7ecd6fbbde4ac7c67d3ec9a1d0691c1899fe1954a8b1eeef7fe93768aa",
-   "group_items": 29,
-   "group_key": "18_33_1250772537.flac",
-   "item_id": "0b3cb0af5582c00d",
+   "audio_sha256": "8eeb8d79f2ebcc6006c50e87abc13bee1bfb7f0d407a0afb7f11a1309db7daa0",
+   "group_items": 33,
+   "group_key": "67_2_8140274702.flac",
+   "item_id": "0528f25f3838f624",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 8,
-   "row": 655,
-   "shard_file": "clean-00053-of-00411",
+   "reference_index": 44,
+   "row": 99,
+   "shard_file": "clean-00284-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "تلجَنَتَينءَااتَتءُلُكءكُلَهَاولَتَضلمنفِوفجَنَخِلَلَهُمَاانَهرَاا"
+   "teacher": "ءَللَذِۦۦخَلَقَلمَوتَوَلهَيَااتَدڇيَبڇلُغَكُمءَييُكُمءَحسَنُعَمَلَااوَهُوَلعَزِۦۦزُلغَفُۥۥ"
+  },
+  {
+   "audio_sha256": "63782efe4bca7346034563561d132f47ab1a52642a652ba874502b7e1159892b",
+   "group_items": 11,
+   "group_key": "-1_-1_5753702450.wav",
+   "item_id": "06dd7b04c88f6963",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 16,
+   "row": 910,
+   "shard_file": "unclean-00175-of-00332",
+   "split": "unclean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "وَمَااكَاانَصَلَااتُهُمعِںںںدَلبَيتِمُكَااااءَن"
+  },
+  {
+   "audio_sha256": "38f4280a6ea6b35d4246ce92a17a11f9da477d5bd403f2425da7385512a00ada",
+   "group_items": 6,
+   "group_key": "18_3_5307871868.flac",
+   "item_id": "0891be81b2bcc717",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 22,
+   "row": 347,
+   "shard_file": "clean-00054-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "مَعكِسسِۦۦنَفِۦۦهَِبڇدَاا"
+  },
+  {
+   "audio_sha256": "d675c92a6cced1b8d4b59db1217e2856181085f1be093181b19acf378d6503a9",
+   "group_items": 12,
+   "group_key": "-1_-1_2838129342.wav",
+   "item_id": "091269db571ed5a9",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 22,
+   "row": 734,
+   "shard_file": "unclean-00068-of-00332",
+   "split": "unclean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "كِتَاابُمُۥۥسَااءِمَاموووَرَحمَتَوَهَااذَاكِتَاابڇ"
   },
   {
    "audio_sha256": "20365876bf0b0210579fe48a83c563121d11e77a477c16b3c78f9a9009a1cfc4",
@@ -88,140 +156,140 @@
    "teacher": "ءِننننَللَذِۦۦنَكَفَرُۥۥسَوَااااءُنعَلَيهِمءَءَنذَرتَهُمءَملَمتُنذِرهُملَاايُءمِنُۥۥۥن"
   },
   {
-   "audio_sha256": "bb49f0740268a3cd3609fd42c36d6a7d1faf30990611a02a5f3c24fa87ae00fb",
-   "group_items": 22,
-   "group_key": "-1_-1_6257034715.wav",
-   "item_id": "0ce66226560007d3",
+   "audio_sha256": "685d02fb31f8bcaf1d8ff55cf4f2dd905b21e6ee84f03e6982e711e3702589e6",
+   "group_items": 102,
+   "group_key": "2_255_9095854167.flac",
+   "item_id": "0e2a034897170bb7",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 85,
-   "row": 331,
-   "shard_file": "unclean-00194-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "ءِتتَقُللَااهَحَققَتُقَااتِهءِتتَقُللَااهَحَققَتُقَااتِۦوَلَااتَمُۥۥتُنءِللَااءںںںتُممممُسلِمَا"
-  },
-  {
-   "audio_sha256": "8add1dd0e9f099d630a588590ec2c913401d93ee842b830c5e3be45b338df603",
-   "group_items": 23,
-   "group_key": "7_178_2147754356.flac",
-   "item_id": "11d11850fbde0331",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 21,
-   "row": 393,
-   "shard_file": "clean-00343-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "مَيييَهدِللَااهُفَهُوَلمُعتَدِوَمَيييُضلِلفَءُلَاااءِكَهُمُلخَااسِرُ"
-  },
-  {
-   "audio_sha256": "19755c8615f657de041570237a258f444eba88875b65f60167c7250017f2b286",
-   "group_items": 28,
-   "group_key": "5_29_2025535977.flac",
-   "item_id": "12b7920d1f71bb48",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 82,
-   "row": 487,
-   "shard_file": "clean-00273-of-00411",
+   "reference_index": 208,
+   "row": 887,
+   "shard_file": "clean-00154-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "لَءِم۾۾بَصَططَءِلَييَيَدَكَلِتَقڇتُلَنِۦۦمَااااءَنَبِبَااصِقِيييَدِيَءِلَيكَلِءَقڇتُلَكَءِنننِۦۦءَخَاافُللَااهَرَببَلعَاالَمِۦۦۦۦن"
+   "teacher": "لَااءِلَااهَءِللَااهُوَلحييُلقَييُۥۥملَااتَءخُذُسنَتَنوَلَنَوملَهُمَفِسسَمَوَااتِوَمَفِلءَرضمَنذَللَذِۦيشفَعِندَهُۥۥءِللَبِءِذنِهِۦۦيَعلَمُمَاابَينَءيدِۦۦهِمومَااخَلفَهُموَلَاايُحِتُۥنَبِشَيءِنمِنعِلمِهِۦۦءِلبِمَشَااءوَسِعَاكرسِيَهُسسَمَوَااتِوَلءَرضووَلَاايَءُودُهُۥحِفذُهُمَاهوَهُوَلعَلِيُلعَظِۦۦم"
   },
   {
-   "audio_sha256": "fb48feeb1cacc89faed32c6e5c5f26a9b018ee45d423b7d9415e7226353ec1ee",
-   "group_items": 44,
-   "group_key": "-1_-1_5459864218.wav",
-   "item_id": "1402829d43ac43fc",
+   "audio_sha256": "0687ae4bd52256b2b7347e2ad912c64704cc5f1df5f5aef11c6ebf98800bec5d",
+   "group_items": 41,
+   "group_key": "62_11_4072710854.flac",
+   "item_id": "117539b66dec73ef",
    "kind": "site",
-   "prescribed": "sukun",
+   "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 41,
-   "row": 49,
-   "shard_file": "unclean-00165-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "وَلَااتَعزِمُۥۥءُقڇدَتُننننِكَااحِحَتتَاايَبڇلُغَلكِتَاابُءَجڇلَهوَعلَمُۥۥءَنننَللَااهَيَعلَمُمَاافِۦۦءَںںفُسِكُمتَحتَرُۥۥهوَعلَمُۥۥءَننننَللَااهَغَفُۥۥرُنحَلِۦۦم"
-  },
-  {
-   "audio_sha256": "1f0f664812d1d63db23526d89d2c5b8178064ff2a04982db4690a96208290e36",
-   "group_items": 6,
-   "group_key": "-1_-1_6771745664.wav",
-   "item_id": "153d79ff18f246b2",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 18,
-   "row": 174,
-   "shard_file": "unclean-00213-of-00332",
-   "split": "unclean",
+   "reference_index": 174,
+   "row": 600,
+   "shard_file": "clean-00276-of-00411",
+   "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "سَبِييَنعَلَااصِرَااتِممُستَقِۦۦم"
+   "teacher": "وَءِذَاارَءَوتِجَاارَتَنعولَاوَنِںںںفَضضُۥۥۥءِلَيهَااوَتَرَكُۥۥكَقَااااءِمَااكُلمَاااعِںںںدَللَااهِخَيرُممِنَللَهِوَمِنَتتِجَاارَهوَللَااهُخَيرُر"
   },
   {
-   "audio_sha256": "e79ddf95466392daf9158aabbadc534638f453f3eedde02ad869840d6f813b91",
-   "group_items": 34,
-   "group_key": "10_10_1184618860.flac",
-   "item_id": "1549d2bc155c4eef",
+   "audio_sha256": "0e70dbc5757f5d1fdbd72808158ecc11299c8a0338a27362904ef155cfed60c8",
+   "group_items": 9,
+   "group_key": "48_3_9885413333.flac",
+   "item_id": "170e55f87f08f9c6",
    "kind": "site",
-   "prescribed": "damma",
+   "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 9,
-   "row": 777,
-   "shard_file": "clean-00010-of-00411",
+   "reference_index": 2,
+   "row": 298,
+   "shard_file": "clean-00232-of-00411",
    "split": "clean",
    "strata": [
     "random"
    ],
-   "teacher": "دَعوَاهمفِۦهَاسُبڇحَنَكَلَااهُمَوَتَحِيَتُهُمفِهَسَلَااموَءَخِردَعوَاهمءنِلحَمدُلِلَهربِ"
+   "teacher": "ينصُركَللَااهُنَصرَنعَزِۦۦزَاا"
   },
   {
-   "audio_sha256": "e6d277a94f66b82b3759d3c875270f9b914dcb03f10842dfc676b82651731f8a",
-   "group_items": 25,
-   "group_key": "20_18_2419267217.flac",
-   "item_id": "1b3eef2f90d689b6",
+   "audio_sha256": "bb185403231ce92eab784f8b241edb1dfbcbf6ac5e8bd2eda50cb01163e65f1e",
+   "group_items": 116,
+   "group_key": "-1_-1_3536998561.wav",
+   "item_id": "1bc1044357bb483c",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 5,
-   "row": 693,
-   "shard_file": "clean-00102-of-00411",
-   "split": "clean",
+   "reference_index": 281,
+   "row": 363,
+   "shard_file": "unclean-00094-of-00332",
+   "split": "unclean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "قَاالَهِعصَاايَااءَتَوَككَءُعَلَيهَااوَءَهُششُبِهَااعَلَااغَنَمِۦۦوَلِيَفِۦۦهَاامَءَاارِبُءُخرَاا"
+   "teacher": "اءِفَتُممِنَللَذِۦنمَعكوَللَاهيُقَدِرللَيلَوَنَهَاارعَلِمَءَللَنتُحسُوفَتَبعلكفَقرُمَاتيَثَرَمَِلقُرءَاانعَلِمَءَنسَيكُنَمِكُمَرضَوَءَاخرُنََضرِبُۥنَفِلَرضِيتَغُنمِنفَضلِللَااهوَءاخرُنيقَتِلُنَفِۦسَبِۦلِلَفَقرمَاتَيسسَرَمهوَءقِمُصَلَتوعتزكَتوقردُلَهقردنحَسَنَااووقردُلَهقر"
   },
   {
-   "audio_sha256": "be20a51ac43ae990181a4e23b541e2f340577f4fe45ce9164fa78ac586996d21",
-   "group_items": 33,
-   "group_key": "67_19_7595384177.flac",
-   "item_id": "1cb5bddb7298e2b7",
+   "audio_sha256": "13fcb0f5fe0d0aa9516e92115fa37c4cd1429acc78c928303631932b7672f3ad",
+   "group_items": 51,
+   "group_key": "46_8_7018844225.flac",
+   "item_id": "1dd964cc7b0aea6b",
    "kind": "site",
    "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 61,
-   "row": 310,
-   "shard_file": "clean-00281-of-00411",
+   "reference_index": 187,
+   "row": 954,
+   "shard_file": "clean-00229-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "ءَوَلَميَروُلَططَيرِفَوقَهُمصَاااافَااتِوووَيَقبِدنمَاايُمسِكُهُننَءِللَررَحمَااانءِننننَهُۥۥبِكُللِشَيءِ۾۾۾بَصِۦۦۦۦر"
+   "teacher": "ءَميَقُۥۥلُۥنَفتَرَااااهقُلءِِفتَرَيتُهُفَلَااتَملِكُۥۥنَلِۦۦمِنَللَااهِشَيءَااهُوَءَعلَمُبِمَاتُفِۦۦضُۥۥنَفِۦۦۦۦهكَفَاابِهِۦۦشَهِۦدَ۾۾۾بَينِۦوَبَينَكُموَهُوَلغَفُۥۥرُررَحِۦۦۦۦم"
+  },
+  {
+   "audio_sha256": "e104c0857efab62b18a02037cd00289c6aeaf0fbf906428561de0c139e09648b",
+   "group_items": 12,
+   "group_key": "55_21_8782079589.flac",
+   "item_id": "20d59733a75e758f",
+   "kind": "site",
+   "prescribed": "damma",
+   "question": "tashkeel",
+   "reference_index": 28,
+   "row": 908,
+   "shard_file": "clean-00254-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "فَبِءييِءَاالَااااءِرَببِكُمَااتكَذذِبَ"
+  },
+  {
+   "audio_sha256": "67a094c770b92df3eca8dc58e683f200982a4bf66f1111ef8c72aae3f9f27375",
+   "group_items": 128,
+   "group_key": "12_67_896398092.flac",
+   "item_id": "260a35df4ad594dd",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 195,
+   "row": 712,
+   "shard_file": "clean-00035-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "وَقَاالَيَاابَنِييَلَااتَدڇخُلُۥۥمِمممبَاابِوووَااحِدِوووَدڇخُلُۥۥمِنءَبڇوَاابِمممُتَفَررِقَهوَءوَمَاااءُغنِۦۦعَنكُمممِنَللَااهِمِںںںشَيءءِنِلحُكمُءِللَاالِللَااعَلَيهِتَوَككَلتُعَلَيهِفَليَتَوَككَلِلمُتَوَككِلُۥۥن"
+  },
+  {
+   "audio_sha256": "e351875f5ac5abeadfc743102e9784287316194b6e4e79e771eb1272a2b8991f",
+   "group_items": 10,
+   "group_key": "1_6_4631639089.flac",
+   "item_id": "263cb226722e6f44",
+   "kind": "site",
+   "prescribed": "sukun",
+   "question": "tashkeel",
+   "reference_index": 2,
+   "row": 450,
+   "shard_file": "clean-00091-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "ءِتنَصصِرَااتَلمُستَقِۦۦم"
   },
   {
    "audio_sha256": "49b1d156779d570f10d5076f5021cfa1f9d5b462ccc248a0fa17f905a8889bc3",
@@ -241,46 +309,80 @@
    "teacher": "ءِننَللَااهَيَءمُربِلعدلِوَلهسَرِمَيِتَءِذقربَوينهعنِلفَحشَاوَلمُںكرَلبَيعِذُكلَعَلَكُتَذكُرُۥۥن"
   },
   {
-   "audio_sha256": "0f959f9fd4b0f6faddc8ef4586cc3caf56fc81b4182c9e360f3aadb3abb8105c",
-   "group_items": 15,
-   "group_key": "-1_-1_9479577255.wav",
-   "item_id": "274626d9823bf357",
+   "audio_sha256": "3d610bd00bcb8e12b0b1e7b9b05ca1acc085dbcdc02db79bc8acbbf46615b038",
+   "group_items": 9,
+   "group_key": "79_37_3088707349.flac",
+   "item_id": "28ce628c75afe6c7",
    "kind": "site",
-   "prescribed": "sukun",
+   "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 35,
-   "row": 737,
-   "shard_file": "unclean-00312-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "مِنَلخَوفِوَلجُۥۥعِوَنَءصِم"
-  },
-  {
-   "audio_sha256": "2d4957fbf28a484720214ec6e30a8c157f360e7062aa1fa1cbf905f63730abce",
-   "group_items": 26,
-   "group_key": "2_208_2950609681.flac",
-   "item_id": "285fb2265166d249",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 98,
-   "row": 614,
-   "shard_file": "clean-00150-of-00411",
+   "reference_index": 6,
+   "row": 171,
+   "shard_file": "clean-00339-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "للَذِۦۦنَءَاامَنُدڇخُلُۥۥفِسسِلمِكَااااففَتَااوَلَااتَتتَبِعُۥۥخُطُوَااتِششَيطَاانءِنننَهُۥۥلَكُمعَدُووُممممُبِۦۦۦۦ"
+   "teacher": "يَومَيَتَذَككَرُلءِںںںسَاا"
+  },
+  {
+   "audio_sha256": "8595e1ecb19a825e00715d29d4deff5fedc467b6066966b32d5f0da26de55eb9",
+   "group_items": 14,
+   "group_key": "-1_-1_3615447337.wav",
+   "item_id": "2b7f3a05f80e394a",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 5,
+   "row": 199,
+   "shard_file": "unclean-00097-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "نمَاايُوَففَصصَاابِرُۥۥنَءَجڇرَهُ۾۾۾بِغَيرِحِسَاابڇ"
+  },
+  {
+   "audio_sha256": "48fbc186237b879fd3861571259de3d9f9d4dc76d5f555d073b75ec9f9d78468",
+   "group_items": 46,
+   "group_key": "2_255_6119526037.flac",
+   "item_id": "2b945e9ad7bb80a5",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 124,
+   "row": 745,
+   "shard_file": "clean-00154-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "ءَللَااهُلَااااءِلَااهَءِللَااهُوَلحَييُلقَييُۥۥملَااتَءخُذُۥۥسِنَتُوووَلَاانَوملَهُۥۥمَاافِسسَمَااوَااتِوَمَاافِلءَرضمَںںںذَللَذِۦۦيَشفَعُعِںںںدَهُۥۥۥۥءِللَاابِءِذنِه"
+  },
+  {
+   "audio_sha256": "2e8f8a7fa2992827179f275df3ba01e500ab968e2d7d49d06035fd95feb5bf9c",
+   "group_items": 60,
+   "group_key": "7_2_740987904.flac",
+   "item_id": "2bf658e93d63d063",
+   "kind": "site",
+   "prescribed": "sukun",
+   "question": "tashkeel",
+   "reference_index": 24,
+   "row": 303,
+   "shard_file": "clean-00344-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "بنءُںںںزِلَءِلَيكَفَلَاايَكُںںںفِۦۦصَدڇرِكَحَرَجُممممِنهُولِتُںںںذِرَببِهِۦۦوَذِكرَاالِلمُءمِنِۦۦ"
   },
   {
    "audio_sha256": "2b30d31ceee2262e53e6f5d2d87c64233e1302764e60646daee10a7e54214fc5",
-   "group_items": 22,
+   "group_items": 23,
    "group_key": "31_11_6203593203.flac",
    "item_id": "2c0d8b898e4e7370",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "damma",
    "question": "tashkeel",
    "reference_index": 27,
    "row": 922,
@@ -292,113 +394,46 @@
    "teacher": "حَااذَااخَلَقُللَااهِفَعرُۥۥنِۦۦمَااذَااخَلَقَللَذِۦۦنَمِںںںدُۥۥنِهبَلِضضَاالِمُۥۥنَفِۦۦدَلَاالِممممُبِۦۦۦۦ"
   },
   {
-   "audio_sha256": "085110af2f6e8b8c10d6a406d7020d579325473161218fdb4645ea8e39f520aa",
-   "group_items": 138,
-   "group_key": "30_47_373326185.flac",
-   "item_id": "35eca09989ec9afc",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 113,
-   "row": 290,
-   "shard_file": "clean-00172-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَمِنءَاايَااتِهِۦۦۦۦءَيييُرسِلَررِيَااحَمُبَششِرَااتِوووَلِيُذِۦۦقَكُممممِررَحمَتِهِۦۦوَلِتَجڇرِيَلفُلكُبِءَمرِهِۦۦوَلِتَبڇدَقُۥۥمِںںںفَضلِهِۦۦوَلَعَللَكُمتَشكُرُۥۥۥن"
-  },
-  {
-   "audio_sha256": "98129e30a07ffbda3f90ccf1606bf67837ed01b3539839b8f9ea5d6935536ae2",
-   "group_items": 19,
-   "group_key": "-1_-1_9406046746.wav",
-   "item_id": "35f88c5f3c53a5bf",
+   "audio_sha256": "b34210cf7603a7f23be985d4b33fe25c50ff58c9158a4736ce6a85ed13fe8ed2",
+   "group_items": 27,
+   "group_key": "-1_-1_3225875244.wav",
+   "item_id": "31c15154f8605d16",
    "kind": "site",
    "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 66,
-   "row": 54,
-   "shard_file": "unclean-00310-of-00332",
+   "reference_index": 88,
+   "row": 914,
+   "shard_file": "unclean-00082-of-00332",
    "split": "unclean",
    "strata": [
-    "teacher_flagged"
+    "teacher_passed"
    ],
-   "teacher": "وَجڇعَلُلمَلَااءِكَتَللَذِۦۦنَهُمعِبَاادُررَحمَاانِءِنَااثَاا"
+   "teacher": "رببَنَاامَااخَلَقنَاامَارَببَنَاامَااخَلَقتَهَااذَاابَااطِلَںںںسُبڇحَاانَكَفَقِنَاعذَاابَنننا"
   },
   {
-   "audio_sha256": "88c496bf1ca973ba2fae00f637047d9a66058061746c21fdd7ec2083c8cf2488",
-   "group_items": 18,
-   "group_key": "2_148_7881317134.flac",
-   "item_id": "37fe00802ed9cc40",
-   "kind": "word",
-   "question": "word",
-   "row": 16,
-   "shard_file": "clean-00144-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "ءَلحَققُمِررَببِكَفَلَااتَكُۥنَنننَمِنَلمُمتَرِۦۦۦن",
-   "word_index": 6
-  },
-  {
-   "audio_sha256": "d675c92a6cced1b8d4b59db1217e2856181085f1be093181b19acf378d6503a9",
-   "group_items": 13,
-   "group_key": "-1_-1_2838129342.wav",
-   "item_id": "387a01f32dc8250d",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 54,
-   "row": 734,
-   "shard_file": "unclean-00068-of-00332",
-   "split": "unclean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "كِتَاابُمُۥۥسَااءِمَاموووَرَحمَتَوَهَااذَاكِتَاابڇ"
-  },
-  {
-   "audio_sha256": "951a4a95d84a67ff5e73be5612f64fe7d5820ae4f2c40605f31d18f75cb6a3f7",
-   "group_items": 7,
-   "group_key": "68_31_6121738770.flac",
-   "item_id": "39e111f4635150c5",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 22,
-   "row": 241,
-   "shard_file": "clean-00108-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "ُبڇحَاانَرَببِنَااءِننننَااكُننننَااظَاالِمِۦۦ"
-  },
-  {
-   "audio_sha256": "37c842d463a18936eb349cf265a294a0f8b46766983b6fbff7d9133d0433c4f4",
-   "group_items": 80,
-   "group_key": "3_112_undefined.flac",
-   "item_id": "39fd0ccf60157ee2",
+   "audio_sha256": "2e8f8a7fa2992827179f275df3ba01e500ab968e2d7d49d06035fd95feb5bf9c",
+   "group_items": 60,
+   "group_key": "7_2_740987904.flac",
+   "item_id": "3619972ced107d02",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 160,
-   "row": 734,
-   "shard_file": "clean-00206-of-00411",
+   "reference_index": 47,
+   "row": 303,
+   "shard_file": "clean-00344-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "ضُرِبَتعَلَيهِمُظضِلبَتُءينَمَااثُقِفُۥۥءِللَابِحَبڇلِممِنَللَااهِوَحَبڇلِممِنَننَاااسوَبَااءُۥۥبِغَضَبِممِنَللَااهِوَضرِبَتعَلَيهِمُلمَسكَنَذَاالِكَبِءَنننَهُمكَاانُۥۥيَكفلُنَبِءَاايَااتِللَااهِوَيَقڇتُلُۥۥنَلءَم۾مبِيَااءَبِغَيرِحَققڇذَاالِكَبِمَااعَصووَكَاانُۥيَعتَدُۥن"
+   "teacher": "بنءُںںںزِلَءِلَيكَفَلَاايَكُںںںفِۦۦصَدڇرِكَحَرَجُممممِنهُولِتُںںںذِرَببِهِۦۦوَذِكرَاالِلمُءمِنِۦۦ"
   },
   {
    "audio_sha256": "853017b382958bc41e6d02ab1b9f8fb85c56f37caeafbad1c93f1e9219109931",
-   "group_items": 164,
+   "group_items": 166,
    "group_key": "4_102_590608804.flac",
    "item_id": "3a9e0b0bc83cf51b",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "damma",
    "question": "tashkeel",
    "reference_index": 252,
    "row": 213,
@@ -410,96 +445,114 @@
    "teacher": "وَءِںكُںںتَفِۦۦهِمفَءَقَمتَلَهُمُصصَلَااهفَلتَكُمطَااااءِفَتُممممِنهُممممَعَكوَليَءخُذُۥۥءَسلِحَتَهُمفَءِذَااسَجَدُۥۥفَليَكُۥۥنُۥۥمِوووَرَاااءِكُموَلتَءتِطَاااءِفَتُنءُخرَااوَلتَءتِطَااااءِفَتُنءُخرَاالَميُصَللُۥۥفَليُصَللُۥۥمَعَكوَليَءخُذُۥۥحِذرَهُموَءَسلِحَتَهُموَددَللَذِۦۦنَكَفَرُۥۥلَوتَغفُلُۥۥنَعنِعَنءَسلِحَتِكُموَءَمتِعَتِكُمفَيَمِۦۦلُۥۥنَعَلَيكُممممَيلَتَوووَااحِدَاوَلَااجُنَااحَعَلَيكُمءِںكَاانَبِكُمءَذَمممِمممَطَرِنءَوكُںںتُمممَرضَااءَںںتَضَعُۥۥۥءَسلِحَتَكُموَخُذُۥۥحِذرَكُمءِننننَللَااهَءَعَددَلِلكَاافِرِۦۦنَعَذَاابَممممُهِۦ"
   },
   {
-   "audio_sha256": "735304bf34cee5e926bc088143d1aedf5a8a40e1edecae77a80fbd86c557f253",
-   "group_items": 7,
-   "group_key": "37_79_undefined_y8rbpEF.flac",
-   "item_id": "3ade20473ecdeb0d",
-   "kind": "word",
-   "question": "word",
-   "row": 407,
-   "shard_file": "clean-00200-of-00411",
+   "audio_sha256": "e79ddf95466392daf9158aabbadc534638f453f3eedde02ad869840d6f813b91",
+   "group_items": 34,
+   "group_key": "10_10_1184618860.flac",
+   "item_id": "3ae871f90219beaa",
+   "kind": "site",
+   "prescribed": "sukun",
+   "question": "tashkeel",
+   "reference_index": 2,
+   "row": 777,
+   "shard_file": "clean-00010-of-00411",
    "split": "clean",
    "strata": [
-    "teacher_passed"
+    "random"
    ],
-   "teacher": "سَلَاامُنعَلَاانُۥۥحِںںںفِلعَاالَمِۦۦۦۦن",
-   "word_index": 2
+   "teacher": "دَعوَاهمفِۦهَاسُبڇحَنَكَلَااهُمَوَتَحِيَتُهُمفِهَسَلَااموَءَخِردَعوَاهمءنِلحَمدُلِلَهربِ"
   },
   {
-   "audio_sha256": "e342083599c141a4514b48fcbc0d25d2563f8770b4d968b8179c63d090c1ae97",
-   "group_items": 45,
-   "group_key": "11_29_undefined.flac",
-   "item_id": "3b4879f1d33dd1da",
+   "audio_sha256": "0598dea4a1eb395655c09372ed8706d259961c2818ed567efc366dc6e9d741bf",
+   "group_items": 33,
+   "group_key": "2_257_4181377408.flac",
+   "item_id": "3af739668be7edc7",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 116,
-   "row": 730,
-   "shard_file": "clean-00030-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "وَيَااقَومِلَاااءَسءَلُكُمعَلَيهِمَاالَنءِنءَجڇرِيَءِللَااعَلَللَااااهوَمَااءَنَبِطَاارِدِللَذِۦۦنَءَاامَنُۥۥۥۥءِننننَهُممُلَااقُۥۥرَببِهِموَلَااكِننِۦۦۦۦءَرَااكُمقَومَںںںتَجڇهَلُۥۥۥۥ"
-  },
-  {
-   "audio_sha256": "daaece5f29f6a20d4c5250f1cdb54b0cebb231750cb51b0739125262b70b32f6",
-   "group_items": 79,
-   "group_key": "2_260_7182829062.flac",
-   "item_id": "3db1a4b418264aff",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 7,
-   "row": 648,
+   "reference_index": 33,
+   "row": 225,
    "shard_file": "clean-00155-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "وَِذخَلَيبرَهِمرَبِرِنكيتحِلمُتَقَلَولتُمقَلَبَوَلَكليطمَءِنَقَلبِۦقَلفقَدربَعتمَِطَيرفصرنَِلكثمَجعللَكُلِجَبِمهنجزَثُمَدعنيدِنَكسَيعوَعلَمَءَنَلَهَعَزِزحكِۦۦم"
+   "teacher": "ِجُهمنَننءَايخرِجڇنمنَزلمَتِلَنوَلَذِنَكَفَرُبِالَذِنكَفَرُوبيَاهمُتَغُتُيُخرِجُهمننوَلَزلمَتلَءكَنهرءه"
   },
   {
-   "audio_sha256": "9bd52b66fc9d918130725615984562746ddfdcf96676f9a20db326c59881f5f8",
-   "group_items": 28,
-   "group_key": "9_51_1103518884.flac",
-   "item_id": "3e80955ad13c369d",
+   "audio_sha256": "6ac0355924e4a727b416185349d3daefd911c4736ac6799a8d2715b34a538632",
+   "group_items": 72,
+   "group_key": "2_285_5073267267.flac",
+   "item_id": "3e1254c5039bd7ed",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 47,
-   "row": 149,
-   "shard_file": "clean-00406-of-00411",
+   "reference_index": 28,
+   "row": 540,
+   "shard_file": "clean-00157-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "ءِںںںتُصِبكَحَسَنَتُںںںتَسُءهُموَءِںںںتُصِبڇكَمُصِۦۦبَتُييَقُۥۥلُۥۥقَدءَخَذنَااءَمرَنَاامِںںںقَبڇلُوَيَتَوَللووَهُمفَرِحُۥۥۥن"
+   "teacher": "ءَاامَنَررَسُۥۥلُبِۦۦمَااںںدِلَينِيمرَبِهِۦۦمَلمُءمِنُۥۥنكُللَنَاامَنَبِللَااهمَلَااااءِكَتِهِۦۦوَكُتُبِهِۦۦوَرُسُلِهلَهَنُفَررِقُبَينَءهَدِممِررُسُلِۦۦوَقَاالُۥۥۥۥهفَقَاالُۥۥسَمِعنَااوَعتَعنَااهغَفرَانَكَرَببَنَااوَءِلَيكَلمَسِۦۦر"
   },
   {
-   "audio_sha256": "01b6c75f460f1395b0f03c7156c7a88bb2c5a010723a9c3118dfa56578d732cd",
-   "group_items": 14,
-   "group_key": "-1_-1_9998797007.wav",
-   "item_id": "443f26f1b1fd7e8b",
+   "audio_sha256": "a5a79ba1d6a8b64b666f5c3f05118674a19eb89c5ae94426aed31a71b7d2f2ed",
+   "group_items": 23,
+   "group_key": "-1_-1_4875198090.wav",
+   "item_id": "3ea94b6726c63dd1",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 56,
-   "row": 756,
-   "shard_file": "unclean-00331-of-00332",
+   "reference_index": 78,
+   "row": 669,
+   "shard_file": "unclean-00143-of-00332",
    "split": "unclean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "مَااكَاانَلِبَشَرِنءَنيُكَللِمَهُللَااهُءِللَااوَحيَن"
+   "teacher": "يَااااءَييُهَللَذِۦۦنَءَاامَنُۥۥءِذَاانُۥۥنِيَلِصصَلَااتِمِيييَومُذجُمعَهفَسعُۥۥ"
+  },
+  {
+   "audio_sha256": "e4dfa4c2c4cb5a718ef03c3c1b76027dba7dbe45ce97f33aaad8e8529b06e5b3",
+   "group_items": 101,
+   "group_key": "2_235_9702364804.flac",
+   "item_id": "4168c8dc43d5d9b4",
+   "kind": "site",
+   "prescribed": "kasra",
+   "question": "tashkeel",
+   "reference_index": 187,
+   "row": 87,
+   "shard_file": "clean-00153-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "علكُفِمَعرَطُمبِهِمِخَضَتِننِسَاايَكلَںںتُمفِۦۦءَںںفُسِكُمعلِمَلَهءَننَكُسَدَذكُرُنَهُننَوَلَكِلَتُعِدُهننَسررَِلَاتَقُلُقَولَممَعرُفَوَلَتَعزمُعقدَتَنِكَهحتَيَلغَلكِتَبءَجڇلَعلمَُنَلَهيعلمَفَِفسكُفَحذَرُۥۥعَلَمُۥۥءَنننَللَااهَااغَفُۥۥرنحَلِۦۦم"
+  },
+  {
+   "audio_sha256": "d68924998bb7817e8a388241bb1ebd4e716dba8a480de6dd00081442c4bb350c",
+   "group_items": 43,
+   "group_key": "25_68_4083169235.flac",
+   "item_id": "436a9fff36beed30",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 100,
+   "row": 951,
+   "shard_file": "clean-00123-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "ءَللَذِۦۦنَلَاايَدڇعُۥۥنَمَعَللَااهِءِلَااهَنءَااخَرَوَلَاايَقڇتُلُۥۥنَننننَفسَللَتِۦۦحَررَمَللَااهُءِللَاابِلحَققِوَلَاايَزنُۥۥۥۥنوَمَيييَفعَلذَاالِكَيَلقَءسَامَ"
   },
   {
    "audio_sha256": "a2e6d850f01bd69ebd6c0a78b684f6c712fe944913165f5885b029efb49d5a53",
-   "group_items": 7,
+   "group_items": 9,
    "group_key": "77_21_7424428336.flac",
    "item_id": "451f952723dc17e4",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "fatha",
    "question": "tashkeel",
    "reference_index": 0,
    "row": 124,
@@ -511,82 +564,99 @@
    "teacher": "ۦبڇفِۦۦهِهُدَللِلمُتتَقِۦۦ"
   },
   {
-   "audio_sha256": "8898c4dfb869216b830da9de3abfa55a0a575f1870816df7977b94457e540c28",
-   "group_items": 31,
-   "group_key": "12_4_4480191708.flac",
-   "item_id": "49a2a5fecf55e8df",
+   "audio_sha256": "ffcfb9e3d8453417aa7b2fe3cde271243d6a15e777fa526ac9942f9af77aa2ac",
+   "group_items": 68,
+   "group_key": "18_18_483895660.flac",
+   "item_id": "47921112ce644e00",
+   "kind": "site",
+   "prescribed": "sukun",
+   "question": "tashkeel",
+   "reference_index": 210,
+   "row": 82,
+   "shard_file": "clean-00051-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "وَتَحسَبُهُمءَيقَاازَنوَهُمرُقُۥۥدُووَنُكَلوَنُقَللِبُهُمذَااتَليَمِۦۦنِوَذَااتَششِمَاالوَكَلبُهُۥۥبَااسِطُمزِرَااعَيهِۦۦبِلوَصِۦۦروَللَوِتتَلَوِططَاالَعتَعَلَيهِملَوَللَيتَمِنهُمفِرَاارَنوَلوَلَموُللِءتَمِنهُمرُقبَه"
+  },
+  {
+   "audio_sha256": "d87b253be099c54c9f5afad0567c294438fe20dfa57482549d23b36afad6cff8",
+   "group_items": 29,
+   "group_key": "-1_-1_4809346745.wav",
+   "item_id": "47fd89c83964a85e",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 68,
-   "row": 940,
-   "shard_file": "clean-00034-of-00411",
-   "split": "clean",
+   "reference_index": 20,
+   "row": 293,
+   "shard_file": "unclean-00141-of-00332",
+   "split": "unclean",
    "strata": [
     "random"
    ],
-   "teacher": "ليُۥۥسُفُلِءَبِۦۦهِيَااءَبَتِءِننِۦۦرَءَيتُءَحَدَعَشَرَكَوكَبلِعمءمِيوَتمذع"
+   "teacher": "ءِننننَفِۦۦخَلقِسسَمَااوَااتِوَلءَرضِوَختِلَاافِللَيلِوَنننَهَاارِلَءَاايَااتِللِءُلِلءَلبَاابڇ"
   },
   {
-   "audio_sha256": "9fa1b4772f93a46757a4b22ec8c013be6b46746f67e8245fbc0c1730ef3553f1",
-   "group_items": 28,
-   "group_key": "-1_-1_6567395272.wav",
-   "item_id": "4d9c5ee7edc56e06",
+   "audio_sha256": "3748e728fa947991fe80e5f48802b9505eb85624fd8c41020ea370af209f037d",
+   "group_items": 20,
+   "group_key": "-1_-1_1785985339.wav",
+   "item_id": "5536488c3b093536",
    "kind": "site",
    "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 69,
-   "row": 601,
-   "shard_file": "unclean-00205-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "ننَجڇوَللَذِۦۦنَظَلَمُۥۥهَلهَااذَااءِللَاابَشَرُمممِثلُكُمءَفَتَءتُۥۥنَسسِحرَوَءَںںتُمتُبڇسِرُۥۥن"
-  },
-  {
-   "audio_sha256": "1ebe7e40508fa28184d2a0582154088ffc1d72796fee45d4912cffcc70025428",
-   "group_items": 10,
-   "group_key": "-1_-1_9058559134.wav",
-   "item_id": "4f4cfd0a3b1a126b",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 11,
-   "row": 295,
-   "shard_file": "unclean-00297-of-00332",
+   "reference_index": 78,
+   "row": 216,
+   "shard_file": "unclean-00030-of-00332",
    "split": "unclean",
    "strata": [
     "random"
    ],
-   "teacher": "تَعرِفُفِۦۦوُجُۥۥهِهِمنَدرَتَننننَعِۦۦم"
+   "teacher": "وَءَهلِۦۦهِميَومَلقِيَامَهءَلَااءِنَظظَلِمِنَفِعَذَاابِممُقِۦۦم"
   },
   {
-   "audio_sha256": "cee5c5bcb17e847ec023d52ed0a2b2738b114c2512d4dc14ecaa68c11bbb553b",
-   "group_items": 10,
-   "group_key": "1_5_7693476479.flac",
-   "item_id": "5336241f797d9596",
+   "audio_sha256": "660ebf7640f563bd503c0deb683c6190307e750c5754c72edb646d74e484b201",
+   "group_items": 32,
+   "group_key": "7_18_4152916683.flac",
+   "item_id": "55e5fff6ad5dc0da",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 25,
-   "row": 685,
-   "shard_file": "clean-00087-of-00411",
+   "reference_index": 89,
+   "row": 588,
+   "shard_file": "clean-00343-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "قَاالَخرُجڇمِنهَاامَذءُۥۥمَممممَدڇحُۥۥرَاالَمَںںںتَبِعَكَمِنهُملَءَملَءَننننَجَهَنننَمَمِںںںكُمءَجڇمَعِۦۦن"
+  },
+  {
+   "audio_sha256": "2b6024b02ab62805154a35c1b4c2b9c21328b944cd480573b241869875b1d945",
+   "group_items": 22,
+   "group_key": "1_7_3952280168.flac",
+   "item_id": "56205ca00ac1511e",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 44,
+   "row": 882,
+   "shard_file": "clean-00096-of-00411",
    "split": "clean",
    "strata": [
     "random"
    ],
-   "teacher": "ءِييَااكَنَعبُدُوَءِييَااكَنَستَعِۦۦ"
+   "teacher": "صِرَاتَللَذِۦۦنَنَمتَعَلَيهِمغَيرِلمَعدُۥۥبِعَلَيهممنَقَاان"
   },
   {
    "audio_sha256": "80f31d9c939fd7f8c1e552a2d46bac3ac935fdfef50e975a23245a3cf6ec37cf",
    "group_items": 29,
    "group_key": "-1_-1_9298527800.wav",
-   "item_id": "590536b5033f954f",
+   "item_id": "5a689e56ee279f4a",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 92,
+   "reference_index": 96,
    "row": 230,
    "shard_file": "unclean-00306-of-00332",
    "split": "unclean",
@@ -596,46 +666,80 @@
    "teacher": "يَءيهلَذِۦنَءَاامَنُۥءِننَمِنءَزوَااجِكُموَءَولااتِكُمَعَدُووَللَكُمفَحذُرُۥۥهُم"
   },
   {
-   "audio_sha256": "8886a22a3f42e21f1bc75b42fe3b61ed58eba4925ca37cc1377880d939e8f8fc",
-   "group_items": 22,
-   "group_key": "10_32_9367003296.flac",
-   "item_id": "5db0de6db7d334b4",
+   "audio_sha256": "9df5c52c10be64abbedc9131c5f3dd840d85f653f56b658215726014206bf143",
+   "group_items": 38,
+   "group_key": "40_85_2275070644.flac",
+   "item_id": "5aad4f8154bb924f",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 10,
-   "row": 819,
-   "shard_file": "clean-00011-of-00411",
+   "reference_index": 108,
+   "row": 466,
+   "shard_file": "clean-00219-of-00411",
    "split": "clean",
    "strata": [
-    "teacher_flagged"
+    "teacher_passed"
    ],
-   "teacher": "قُلمَيييَرزُقُكُمممِنَسسَمَااااءِوَلءَرضِءَممَييَملِكُسسَمعَوَلءَبڇصَااااروَلءَبڇصَرَوَمَييُخرِجُلحَييَمِنَلمَييِتِوَمُخرِجُمَيوَيُخرِجُلمَييِتَمِنَلحييِوَمَييُدَببِرُلءَمرفَسَيَقُۥۥلُۥنَللَاهفَقُلءَفَلَااتَتتَقُۥۥن"
+   "teacher": "فَلَميَكُيَںںںفَعُهُمءِۦۦمَاانُهُملَممممَاارَءَوبَءسَنَااسُننننَتَللَااهِللَتِۦۦقَدڇقَلَتفِۦۦعِبَاادِهوَخَسِرَهُنَاالِكَلكَاافِرُۥۥۥۥن"
   },
   {
-   "audio_sha256": "6b663df4b249985a49c5f6cadb9d5ae5693c2cbe253f037ed2e1b3e464993944",
-   "group_items": 25,
-   "group_key": "70_4_9689553504.flac",
-   "item_id": "6360518d23330633",
+   "audio_sha256": "347f21faf8c94f52358ac5b739cfa7d3be19ed4169c0e60e4d5ddc724265c4e6",
+   "group_items": 60,
+   "group_key": "58_13_undefined_Ci2NEr3.flac",
+   "item_id": "5ac9dbf84f8773c6",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 30,
-   "row": 832,
-   "shard_file": "clean-00300-of-00411",
+   "reference_index": 77,
+   "row": 540,
+   "shard_file": "clean-00270-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "ءَءشفَقڇتُمءَںںتُقَددِمُۥۥبَينَيَدَينَجڇوَااكُمصَدَقَاااتفَءِذلَمتَفعلُۥۥوَتَاابَللَااهُعَلَيكُمفَءَقِۦۦمُصصَلَااتَوَءَااتُززَكَااتَوَءَطِۦۦعُللَااهَوَرَسُۥۥلَهوَللَااهُخَبِۦۦرُ۾۾بِمَااتَعمَلُۥۥ"
+  },
+  {
+   "audio_sha256": "e62aff8b99513c1f544cb390d47a32e0b8375bed76b5657be4f11037158d0433",
+   "group_items": 23,
+   "group_key": "43_18_7350803026.flac",
+   "item_id": "61415d2acd6ebc99",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 2,
+   "row": 411,
+   "shard_file": "clean-00223-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "تَعرجُلمَلَااءِكَتُورحِلهفِيمَكَنمِقدَرُهُخَسِنءلفنءسخفَسَنَ"
+   "teacher": "مَكَبِسُءَاالِنَعجَتِكَءِلَاانِعَااجِهوَءِننننَكَثِۦۦرَممممِنَلخُلَض"
+  },
+  {
+   "audio_sha256": "f2387f220f9109388e5aee70e6f36eb8e692944e58d6bdb19a1f93039be9049d",
+   "group_items": 61,
+   "group_key": "3_186_2369467728.flac",
+   "item_id": "62432dbb4fe2d113",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 161,
+   "row": 579,
+   "shard_file": "clean-00210-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "لَتُبڇلَوُننننَفِۦۦءَموَاالِكُموَءَںںفُسِكُموَلَتَسمَعُنننَمِنَللَذِۦۦنَءُۥۥتُلكِتَاابَمِںںقَبلِكُموَمِنَللَذِۦۦنَءَشرَكُۥۥۥءَدَںںكَثِۦۦرَااوَءِںتَصبِرُۥۥوَتَكَقُۥۥفَءِنننَذَاالِكَمِنعَزمِلءُمُۥۥۥۥر"
   },
   {
    "audio_sha256": "9ac7e3dd0e1a06370678f9cacdb1e51394dfa04f5846b75c4f28f98638b4be8c",
-   "group_items": 22,
+   "group_items": 25,
    "group_key": "18_35_1897331622.flac",
    "item_id": "64fea7549c789b2a",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
    "reference_index": 93,
    "row": 802,
@@ -647,12 +751,29 @@
    "teacher": "وَدَخَلَجَننننَتَهُۥۥوَهُوَظَاالِمُللِنَفسِهقَاالَمَاااءَظُننننُءَںںںتَبِۦۦدَهَااذِهِۦۦۦءَبَدَاا"
   },
   {
+   "audio_sha256": "7d611b70bf9a5e059b90a3fe970f0036abd41fb9910f176ec1d3b1453a81f2e8",
+   "group_items": 26,
+   "group_key": "4_5_4894552435.flac",
+   "item_id": "6782db8eaa6e237a",
+   "kind": "site",
+   "prescribed": "damma",
+   "question": "tashkeel",
+   "reference_index": 66,
+   "row": 946,
+   "shard_file": "clean-00237-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "جَعلَللَااهُلَكُمقِيَاامَووَرزُقُۥۥهُمفِۦۦهَوَكسُۥۥهُموَرزُقُۥۥهُمفِۦۦهَااوَكسُۥۥهُموَقُۥۥلُلَهُمقَولَممَعرُۥفَاا"
+  },
+  {
    "audio_sha256": "1a49794617c6ecf13baf92064c18b1eebfab73a6acb5a953b599b70f5d31b2f2",
    "group_items": 12,
    "group_key": "-1_-1_3598562292.wav",
    "item_id": "6a3dd4cf16ce2a51",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "sukun",
    "question": "tashkeel",
    "reference_index": 18,
    "row": 550,
@@ -665,11 +786,11 @@
   },
   {
    "audio_sha256": "cee343b63d67002831c44835b87c99bf2e499e2b91348558515d0184b9c898dc",
-   "group_items": 15,
+   "group_items": 16,
    "group_key": "-1_-1_6278197149.wav",
    "item_id": "6d5f06c7ac5339c2",
    "kind": "site",
-   "prescribed": "sukun",
+   "prescribed": "fatha",
    "question": "tashkeel",
    "reference_index": 2,
    "row": 119,
@@ -681,46 +802,12 @@
    "teacher": "وَمَنءَحسَنُدِۦۦنَممممِمممَنءَسلَمَوَجڇهَهُۥۥلِللَااه"
   },
   {
-   "audio_sha256": "c4aebf8fc219954004afb0d69f5e07e34d1210f046400c206fa105dca3f175c4",
-   "group_items": 21,
-   "group_key": "-1_-1_8479888960.wav",
-   "item_id": "6dbd5acd46a0a523",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 3,
-   "row": 78,
-   "shard_file": "unclean-00276-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَصصَينَلَذِۦنَءُۥتُلكِتَبَمِقَبلِكُموَءِييَاكُمءَنِتَقُلَ"
-  },
-  {
-   "audio_sha256": "e01091c2a1ed11ea4ff26ab435d96df13ca8999c2c09d9ab6d7cc82f9172c03f",
-   "group_items": 8,
-   "group_key": "89_22_6035203494.flac",
-   "item_id": "6e51e62fe5ced149",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 13,
-   "row": 863,
-   "shard_file": "clean-00379-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "جَااءَرَبُكَولمَلَكوَلمَلكُصففَنصحفَا"
-  },
-  {
    "audio_sha256": "dcab4ab1b746f29a270460178b33f964908e8c8d8826fb2201feb96dfc1d8747",
-   "group_items": 29,
+   "group_items": 24,
    "group_key": "-1_-1_5347032842.wav",
    "item_id": "6e8674883a5eb5a9",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "damma",
    "question": "tashkeel",
    "reference_index": 35,
    "row": 832,
@@ -732,31 +819,31 @@
    "teacher": "ءَلمَلِكُلقُتتُۥۥسَسسَلَاامُلمُعمِنُلمُهَۦمِنُلعَزِۦۦزُلجَببَاار"
   },
   {
-   "audio_sha256": "a2171962cf95957610772a1a0c98686a0a5e64131b754a530a0457e98fbacd6f",
-   "group_items": 60,
-   "group_key": "3_154_1886969550.flac",
-   "item_id": "72257c1986dfdfbb",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 204,
-   "row": 46,
-   "shard_file": "clean-00209-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "ءِتُصعِدُنَوَلَااتَلهُۥنعلَاءحَدوَررَسُۥليَدڇعُۥۥكُمفِۦءُخرَااكُمفَءَثَابَكُمءممَمِغممِلِكَيلَتَحزَنعَلَاامَافَااتَكُموَلَاامَاءَصَابَكُموللَااهُخَبِۦۦرمبِمَاتَعمَلُۥۥن"
-  },
-  {
-   "audio_sha256": "bef154a06d393397695a84643d3738702cbb9a7a065a466c45fd979fb70bd669",
-   "group_items": 12,
-   "group_key": "-1_-1_9042295345.wav",
-   "item_id": "7694ca17a8621eca",
+   "audio_sha256": "a4acc92831351b97da72132be16c28d17bad200c2401d61b6ac1b09269ca4bf7",
+   "group_items": 28,
+   "group_key": "-1_-1_1036924856.wav",
+   "item_id": "6ec05d852d821818",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 19,
+   "reference_index": 107,
+   "row": 855,
+   "shard_file": "unclean-00002-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "شَهرُرَمَضَاانَللَذِۦۦءُںںںزِلَفِۦۦهِلقُرءَاانُهُدَللِننَااسِوَلبَييِنَاتِهُدَممِنَلفُرقَااوَلفُرقَاان"
+  },
+  {
+   "audio_sha256": "bef154a06d393397695a84643d3738702cbb9a7a065a466c45fd979fb70bd669",
+   "group_items": 13,
+   "group_key": "-1_-1_9042295345.wav",
+   "item_id": "6faf5360bd835b09",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 6,
    "row": 669,
    "shard_file": "unclean-00296-of-00332",
    "split": "unclean",
@@ -766,96 +853,148 @@
    "teacher": "ءَفرَءَيتَمَنِتتَحَدَءِلَااهَهُۥهَوَا"
   },
   {
-   "audio_sha256": "33fd10c451a83ebd2c074cdf39f1b7d41c25896126d0becfdb282ce9db75f3d2",
-   "group_items": 52,
-   "group_key": "48_20_undefined.flac",
-   "item_id": "773ce7ad7e997cf0",
+   "audio_sha256": "9d8a57b7ef054ef8ee7636c391afc28c3c9d523a9fe6194022aea0e29e0c62f9",
+   "group_items": 61,
+   "group_key": "3_78_5901538520.flac",
+   "item_id": "6fe10ee8e9e8cba0",
    "kind": "site",
    "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 16,
-   "row": 912,
-   "shard_file": "clean-00231-of-00411",
+   "reference_index": 11,
+   "row": 800,
+   "shard_file": "clean-00215-of-00411",
    "split": "clean",
    "strata": [
-    "teacher_passed"
+    "teacher_flagged"
    ],
-   "teacher": "وَعَدَكُمُللَااهُمَضَاانِمَكَثِۦۦرَتَلتَءخُذُۥۥنَهَاافَعَججَلَلَكُمهَااذِهِۦۦوَكَففَءَيدِيَننننَااسِعَںكُموَلِتَكُۥۥنَءَاايَتَللِلمُءمِنِۦۦنَوَيَهدِيَكُمصِرَااطَمممُستَقِۦۦمَاا"
+   "teacher": "َمتِوَلَاايُزَككِۦۦهِموَلَهُمعَذَاابُنءَلِۦۦملِتَحسَبِلكِتَاابِلِتَحسَبُۥۥهُمِنَلكِتَاابِوَمَااهُوَمِنَلكِتَاابِوَيَقُۥۥلُۥنَهُوَمِنعِںںدِللَااهِوَمَااهُوَمِنعِںںںدِللَااهوَيَقُۥۥلُۥۥنَعَلَللَااهِلكَذِبَوَهَُيمهُميَعلَمُۥۥۥن"
   },
   {
-   "audio_sha256": "3e0b96d01a681f5d5d218cf95b5c6719aefbab6d60ee7785c4fd04a2f8a9bf73",
-   "group_items": 6,
-   "group_key": "-1_-1_6460261496.wav",
-   "item_id": "7811239324ba15f2",
+   "audio_sha256": "377b42854077815667ebd22917b52ee82da3380b2c5ce2ab223e6f659b24ff75",
+   "group_items": 12,
+   "group_key": "-1_-1_3350656663.wav",
+   "item_id": "72e7ad715f7e639a",
    "kind": "site",
    "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 10,
-   "row": 679,
-   "shard_file": "unclean-00201-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "رَببُكُمُللَذِۦۦهيُزجِه"
-  },
-  {
-   "audio_sha256": "4bba8e5b37418f63b51e0b827a5d27d204b0a15ace7d66f415fd24a6d371c099",
-   "group_items": 21,
-   "group_key": "-1_-1_7577861704.wav",
-   "item_id": "78bbea5483aac23b",
-   "kind": "word",
-   "question": "word",
-   "row": 830,
-   "shard_file": "unclean-00242-of-00332",
+   "reference_index": 43,
+   "row": 543,
+   "shard_file": "unclean-00087-of-00332",
    "split": "unclean",
    "strata": [
     "random"
    ],
-   "teacher": "هَدِعَشرَكَوكَبَووَششَمسَوَقَمَرَءَيتُمِلَس",
-   "word_index": 5
+   "teacher": "نسَنَذذِكرَوَءِننَاالَهُۥۥلَحَاافِظُۥۥن"
   },
   {
-   "audio_sha256": "48e9b4485ac71cbe290458e359f5f9c05db6b69da13797f9f635a542103ec828",
-   "group_items": 29,
-   "group_key": "8_31_9633171425.flac",
-   "item_id": "7906a9bb819816bb",
+   "audio_sha256": "f4b41167df7a26c4308118f412e2d669b22fa4f6ab6f45e240683024b327da3c",
+   "group_items": 50,
+   "group_key": "10_73_1477110737.flac",
+   "item_id": "757c6d2c3eb18124",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 87,
-   "row": 431,
-   "shard_file": "clean-00383-of-00411",
+   "reference_index": 5,
+   "row": 257,
+   "shard_file": "clean-00013-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "هفَنَجَيِنَهُوَمَممعهُۥفِلفُلكِوَجَعَلنَاهُخَلَااءِفَوَءَغرَقڇنَللَذِۦنَكَذَبُۥبِءَيَتِنَفَںںظُركَيفَكَانعقِبَتُلمُںںذَرۦۦ"
+  },
+  {
+   "audio_sha256": "6b254eb339a7009ef64ed6607cf7b90a5cfe441cbb441fe21458f178d1486aa1",
+   "group_items": 89,
+   "group_key": "3_103_2167132219.flac",
+   "item_id": "759e973aeb033365",
+   "kind": "site",
+   "prescribed": "damma",
+   "question": "tashkeel",
+   "reference_index": 213,
+   "row": 200,
+   "shard_file": "clean-00206-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "َاتُتلَااعَلَيهِمءَاايَااتُنَااقَاالُۥۥقَدڇسَمِعنَاالَونَشَااءُلَقُلنَاامِثلَهَااذَاانهَااذَااِلل"
+   "teacher": "وَعتَصِمُۥۥبِحَبڇلِللَااهِجَمِۦۦعَوووَلَااتَفَررَقُۥۥوَذكُرُۥۥنِعمَتَللَااهِعَلَيكُمءِذكُںںںتُمءَعدَااااءَںںںفَءَللَفَبَينَقُلُۥۥبِكُمفَءَصبَحتُ۾۾۾بِنِعمَتِهِۦۦۦءِخوَاانَااوَكُںںںتُمعَلَااشَفَااحُفرَتِمممِنَننننَاارِفَءَںںںقَذَكُممممِنهَااكَذَاالِكَيُبَييِنُللَااهُلَكُمءَاايَااتِهِۦۦلَعَللَكُمتَهتَدُۥۥن"
   },
   {
-   "audio_sha256": "967170f9defff90c7f52b185ffb68b5265f84afcf576efe8e8d180e34b976b31",
+   "audio_sha256": "a75a950aabcd9234ed4d352ef565011af3e1e7ac79ca2ea601e5849366f93906",
+   "group_items": 8,
+   "group_key": "-1_-1_2755644991.wav",
+   "item_id": "79e3a4e025818c40",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 11,
+   "row": 615,
+   "shard_file": "unclean-00065-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "صُحُفِءِبڇرَااهِۦۦمَوَمُۥۥسَاا"
+  },
+  {
+   "audio_sha256": "a0a84d63df2e816a3c5cb4afc56d37e7f08f590ffbe7a5dc601e10f3cf9966f2",
+   "group_items": 50,
+   "group_key": "2_229_1713254502.flac",
+   "item_id": "7a955e0e78b10285",
+   "kind": "site",
+   "prescribed": "damma",
+   "question": "tashkeel",
+   "reference_index": 186,
+   "row": 491,
+   "shard_file": "clean-00152-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "تسرمِحسَوَلَيحِللَكُمَدَخذُمِمَادِتشينِلَيَخَفَلَيقِمَحدُدَلَهفَخِتمَلَيقِمَحدُدَلَفَلَجڇنَحعليهمَفِمَتددبِهتكَحدُدلَيفَلَتَعتتَدُۥۥهَااومِتعدحدُدلَفََُِكَهمُضَلِمُۥۥوِضلَقَفلَدجفَلَتحلَمِمَعدهَتَتَكزُجَغَيرَ"
+  },
+  {
+   "audio_sha256": "9cb4b1bab9b5a8b3411b7f58acf0cd37dd4f28218c5f001e80e75fe8f06b7ef4",
+   "group_items": 28,
+   "group_key": "3_166_6867024749.flac",
+   "item_id": "7ac665de22e307c9",
+   "kind": "site",
+   "prescribed": "kasra",
+   "question": "tashkeel",
+   "reference_index": 64,
+   "row": 621,
+   "shard_file": "clean-00209-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "وَمَاَصَابَكُميَومَلتَقَلجَمعَاانِفَبِءِذنِللَااهِوَليَعَلَمَلمُءمِنِۦۦۦۦن"
+  },
+  {
+   "audio_sha256": "2f542a902c5361bf8d84868daf7d567e07af90d32f41bb3a2957d04bf9743d13",
    "group_items": 10,
-   "group_key": "37_93_2451045054.flac",
-   "item_id": "7c97b82da6270ca6",
+   "group_key": "1_6_1789412106.flac",
+   "item_id": "7d96ca3172974c12",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 9,
-   "row": 48,
-   "shard_file": "clean-00201-of-00411",
+   "reference_index": 19,
+   "row": 730,
+   "shard_file": "clean-00089-of-00411",
    "split": "clean",
    "strata": [
     "random"
    ],
-   "teacher": "فَرَااغَعَلَيهِمضَربَممبِليَمِۦۦۦن"
+   "teacher": "ءِهدِنَصصِرَااتَلمُستَقِۦۦم"
   },
   {
    "audio_sha256": "02081b20981788209c85c712dd8253b66bfb8a11bc4545d9b58811ad77538b2d",
-   "group_items": 33,
+   "group_items": 36,
    "group_key": "18_2_6055091977.flac",
    "item_id": "7dc7f562b1bbb50a",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
    "reference_index": 22,
    "row": 213,
@@ -867,59 +1006,25 @@
    "teacher": "ںںںذِرَبَءسَںںںشَرِۦۦنووَيُبَششِرَلمُءمِنِۦۦنَللَذِۦۦنَءَاامَنُءَننَلَهُمءَجڇرَلحَسَنَااءَللَذِۦۦنَيَعلَمُۥۥنَصصَاالِهَااتِءَننَلَهُمءَجڇرَااحَسَنَاا"
   },
   {
-   "audio_sha256": "e76e0898d878c932a68a555f98e9a775c21fffe8b63ced420fe9cdfaf7a4cf55",
-   "group_items": 17,
-   "group_key": "-1_-1_5630635443.wav",
-   "item_id": "8041dd9a5aa0614e",
+   "audio_sha256": "5b0ea6e09a86e3f3aa7cd38e3dc43aadacfdb9612ef57468a0ea159d408c7443",
+   "group_items": 5,
+   "group_key": "51_6_1323672277.flac",
+   "item_id": "80ee3b31752c2d44",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 6,
-   "row": 340,
-   "shard_file": "unclean-00171-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "فَءِںںتَنَاازعتُ۾۾فِشَيءِںںںفَرُددُۥۥهُءِلَللَااهِوَءِلَررَسُ"
-  },
-  {
-   "audio_sha256": "ffcfb9e3d8453417aa7b2fe3cde271243d6a15e777fa526ac9942f9af77aa2ac",
-   "group_items": 62,
-   "group_key": "18_18_483895660.flac",
-   "item_id": "80445b15657b548d",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 59,
-   "row": 82,
-   "shard_file": "clean-00051-of-00411",
+   "reference_index": 2,
+   "row": 338,
+   "shard_file": "clean-00244-of-00411",
    "split": "clean",
    "strata": [
     "random"
    ],
-   "teacher": "وَتَحسَبُهُمءَيقَاازَنوَهُمرُقُۥۥدُووَنُكَلوَنُقَللِبُهُمذَااتَليَمِۦۦنِوَذَااتَششِمَاالوَكَلبُهُۥۥبَااسِطُمزِرَااعَيهِۦۦبِلوَصِۦۦروَللَوِتتَلَوِططَاالَعتَعَلَيهِملَوَللَيتَمِنهُمفِرَاارَنوَلوَلَموُللِءتَمِنهُمرُقبَه"
-  },
-  {
-   "audio_sha256": "2b6024b02ab62805154a35c1b4c2b9c21328b944cd480573b241869875b1d945",
-   "group_items": 22,
-   "group_key": "1_7_3952280168.flac",
-   "item_id": "813d325785515563",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 25,
-   "row": 882,
-   "shard_file": "clean-00096-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "صِرَاتَللَذِۦۦنَنَمتَعَلَيهِمغَيرِلمَعدُۥۥبِعَلَيهممنَقَاان"
+   "teacher": "وَءِننننَددِۦۦنَلَوَااق"
   },
   {
    "audio_sha256": "0b90fa99111d5b766461f1586b19446d23bcb29453c441866051114d66262054",
-   "group_items": 45,
+   "group_items": 44,
    "group_key": "5_53_6008407504.flac",
    "item_id": "822cc8e46fe56154",
    "kind": "site",
@@ -935,8 +1040,25 @@
    "teacher": "وَيَقُۥللَذِۦنَءَقڇسَمُۥۥبِللَااءِنءَاامَنُءَهَااءُلَاءِللَذِۦنءَقڇسَمُۥبِللَهِجَهدَءمَانهِمءِننَهملَمَعكُمحبِطَتَعمَلُكُمفَمدمَف"
   },
   {
+   "audio_sha256": "fce6669c8ba53c0226c6957ffb653e573abe07de08f26ab736eacf2338b38666",
+   "group_items": 10,
+   "group_key": "1_6_8267215671.flac",
+   "item_id": "850b61dfc8cee207",
+   "kind": "site",
+   "prescribed": "kasra",
+   "question": "tashkeel",
+   "reference_index": 9,
+   "row": 709,
+   "shard_file": "clean-00093-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "ءِهدِنَسسَِااءدَلمُستَقِۦۦ"
+  },
+  {
    "audio_sha256": "eee939b1c8625ab4b0a08c9a251b6b8a1547e1074982826bb421a781d827bc18",
-   "group_items": 6,
+   "group_items": 10,
    "group_key": "20_4_5370524712.flac",
    "item_id": "872c9d58a6c9f821",
    "kind": "site",
@@ -952,29 +1074,46 @@
    "teacher": "ضَوَسسَمَااوَااتِلعُلَاا"
   },
   {
-   "audio_sha256": "8ef2f9835efbd93a5b52e41dd5bcd1776885ffeacfa46ea0f64b8603ae46acbf",
-   "group_items": 40,
-   "group_key": "10_27_4204609989.flac",
-   "item_id": "87bc69abd93c9d20",
+   "audio_sha256": "8b777dad558b7313b87e0296a144f8bef3e9811bea7964db3de07b7231b3c60a",
+   "group_items": 59,
+   "group_key": "3_15_9366341128.flac",
+   "item_id": "87624280cfd315d5",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 83,
-   "row": 559,
-   "shard_file": "clean-00011-of-00411",
+   "reference_index": 187,
+   "row": 331,
+   "shard_file": "clean-00209-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "لِللَذِۦۦنَءَحسَنُلحُسنَااوَزِيَاادَهوَلَاايَرحَقُوُجُۥۥهَهُمقَتَرُوووَلَااذِللَءُلَاااءِكَءَصحَاابُلجَنننَتِهُمفِۦۦهَااخَاالِدُۥۥۥۥن"
+   "teacher": "منَبِءُكُمبِخَيرِمِذَاالِكُملِلَذِۦنَتتَقَوعِدَرَبِهِمجَننَااتِتَجڇرِمِتَحتِلءنهَرخَاالِدِۦۦنَفِۦۦهَااخَاالِدِۦۦنَفِۦۦهَااوَءَزوَجُمُطَههَعَوَرِضوَاانُنمِنَللَااهوَللَااهُبَصِۦۦرمبِلعِبَا"
+  },
+  {
+   "audio_sha256": "83cb0e02a5782d5a99741269ea23bba30be91bf5671372ddea7a5ced0f4fab34",
+   "group_items": 15,
+   "group_key": "38_1_5712495475.flac",
+   "item_id": "877eb9531cea5e5e",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 12,
+   "row": 653,
+   "shard_file": "clean-00201-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "فَسءَلُۥۥۥۥءَهلَذذِكرِءِںںںكُںںںتُملَااتَعلَمُۥۥن"
   },
   {
    "audio_sha256": "464d38af6d3ef038f48bc8612f77087d8ff08170f1e4592afe3701e7c55dda62",
-   "group_items": 26,
+   "group_items": 25,
    "group_key": "-1_-1_9375357625.wav",
    "item_id": "88382800786bdaa5",
    "kind": "site",
-   "prescribed": "sukun",
+   "prescribed": "fatha",
    "question": "tashkeel",
    "reference_index": 50,
    "row": 931,
@@ -986,46 +1125,12 @@
    "teacher": "وَمَنءَظلَمُۥۥمِممَنمَنَعَمَسَااجِدَللَااهِءَيييَذكُرَفيَذكُرَفِۦۦهَسمُهُۥۥوَسَعَفِۦۦخَرَاابِهَااقَربِه"
   },
   {
-   "audio_sha256": "b2b61c3e52ba1fbdbd962a845f01e3389812e4985e92ac7a539e10029765e94c",
-   "group_items": 6,
-   "group_key": "56_90_6204640470.flac",
-   "item_id": "8a5322ecae7fbf35",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 5,
-   "row": 438,
-   "shard_file": "clean-00268-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "فَرَوحُوووَرَيحَاانُوووَجَنننَتُنعِۦۦۦۦم"
-  },
-  {
-   "audio_sha256": "bd5ab9834d2d5649d61bf301f36641d76804cd90c083f59960a05d8afd412c7c",
-   "group_items": 150,
-   "group_key": "4_25_2289058252.flac",
-   "item_id": "8be8af442ae4f292",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 136,
-   "row": 386,
-   "shard_file": "clean-00236-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "قعمِكُمقَولَنءييںكِحَلمُحصَنَتِلُءمِنَتِفَمِممَمَلَكَتءيمَانُكُمِفَتَيتِكُمُلمُءمِنَاتمفَمممفَمِمَمَلكَتءيمَانُكُمِفَتَيَتِكُمُلمُءمِنَااتوَلَاهُءَعلَبِءۦۦمَنِكُمبَعضُكُمِمبَعضفَںكِحُهُنَبِءِذنهلِهِنَوءاتُۥهُننَءُجُرَهُننموَءَتُهُننَءُجُۥرَُننَبِلمَعرُفِمُصَنَتِنغَيرَمُسَافِحَتِوَلَامُتَخِذَتِءَخدَانفَءِذَاءحصِننَفَءِنءتَينَبِفَحشَتِمفَعلَيهِننَنصُمَعلَلمحصَنااتِمِنَلعَذَاابڇذَاالِكَلِمَنخَشِيَلعنتَمِںكُموَءَںںتَصبِرُۥخَيرُلكمںتَصبِرُۥۥخَيرُللَكُموَللَااهُغَفُۥر"
-  },
-  {
    "audio_sha256": "f994420beaeb6bada62070f141029c54fbed6d58a8eda59c9b6a5e950e15e7b8",
-   "group_items": 19,
+   "group_items": 16,
    "group_key": "6_132_5693567101.flac",
    "item_id": "8e5df117f01c3df9",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "fatha",
    "question": "tashkeel",
    "reference_index": 43,
    "row": 86,
@@ -1037,25 +1142,25 @@
    "teacher": "وَلِكُللِںںجَعَلنَاامَوَالِيَمِمممَتَرَكَلوَال"
   },
   {
-   "audio_sha256": "8c9690713ae29064391e697e09c1a2a9d76e9d27c89b12c69b52836159fa3329",
-   "group_items": 10,
-   "group_key": "-1_-1_3419200189.wav",
-   "item_id": "8f3ab5d484486ec7",
+   "audio_sha256": "967170f9defff90c7f52b185ffb68b5265f84afcf576efe8e8d180e34b976b31",
+   "group_items": 12,
+   "group_key": "37_93_2451045054.flac",
+   "item_id": "8f59d4462737ce9c",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 6,
-   "row": 114,
-   "shard_file": "unclean-00090-of-00332",
-   "split": "unclean",
+   "reference_index": 31,
+   "row": 48,
+   "shard_file": "clean-00201-of-00411",
+   "split": "clean",
    "strata": [
-    "teacher_flagged"
+    "random"
    ],
-   "teacher": "ءَلِفلَمرَااتِلكَعيَتِلكِتَاابَلمُبِۦۦن"
+   "teacher": "فَرَااغَعَلَيهِمضَربَممبِليَمِۦۦۦن"
   },
   {
    "audio_sha256": "a9286f75d0b0edc69da7e8ed00dd201e61ec8c2ce6f2fc677e10d5dff969d51e",
-   "group_items": 20,
+   "group_items": 19,
    "group_key": "-1_-1_1605197937.wav",
    "item_id": "9231f356762a7f1a",
    "kind": "site",
@@ -1071,212 +1176,195 @@
    "teacher": "قَدمكَرَللَذِۦنَمِۦقَبلِهِمفَلِللَهمكتَمِۦۦعَاا"
   },
   {
-   "audio_sha256": "b4ae1f865c01d330f4a28a91c8caf3719e03caec06d2cf662d6253ba9fcffe38",
-   "group_items": 7,
-   "group_key": "-1_-1_4625385899.wav",
-   "item_id": "929c9e0b8cbc1d67",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 7,
-   "row": 536,
-   "shard_file": "unclean-00134-of-00332",
-   "split": "unclean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "مَاامُحَممَدُنءِللَارَسُل"
-  },
-  {
-   "audio_sha256": "1e01fcb14a526fcf10aa579d0e8fb26f719078bc36374363ff293839fc1e9f99",
-   "group_items": 31,
-   "group_key": "6_74_6102144802.flac",
-   "item_id": "952ca61d5246253c",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 9,
-   "row": 958,
-   "shard_file": "clean-00297-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَهُوَللَذِۦۦخَلَقَسسَمَااوَااتِوَلءَرضَبِلحَققڇوَيَومَيَقُۥۥلُكُںںفَيَكُۥۥںنقَولُهُلحَققڇوَلَهُلمُلكُيَومَيُںںفَخُفِصصُۥۥۥرعَاالِمُلغَيبِوَششَهَاادَتِوَهُوَلحَكِۦۦمُلخَبِۦۦۦۦر"
-  },
-  {
-   "audio_sha256": "0e70dbc5757f5d1fdbd72808158ecc11299c8a0338a27362904ef155cfed60c8",
-   "group_items": 6,
-   "group_key": "48_3_9885413333.flac",
-   "item_id": "95682580b62c55b9",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 19,
-   "row": 298,
-   "shard_file": "clean-00232-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "ينصُركَللَااهُنَصرَنعَزِۦۦزَاا"
-  },
-  {
-   "audio_sha256": "a406a224e88c173cfd1b0e2a66f8537094d4cb81a5aa77885dca8e8296285c6d",
-   "group_items": 16,
-   "group_key": "52_37_3825967410.flac",
-   "item_id": "958c7d53f5ec20cf",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 7,
-   "row": 763,
-   "shard_file": "clean-00245-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "كَمهمسيقرُءَملَلمييستَمعُۥنَفِۦۦهفَيَتمسمِعهم"
-  },
-  {
-   "audio_sha256": "09158b6299ebb2bf44e966f66e4f32a06ac191c9507cdee6be1595629d50c2ab",
-   "group_items": 5,
-   "group_key": "26_92_1492995451.flac",
-   "item_id": "9aa16418e8e56eb0",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 6,
-   "row": 101,
-   "shard_file": "clean-00131-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَبُررِزَتِلجَحِۦۦمُلِلغَااوِۦۦۦن"
-  },
-  {
-   "audio_sha256": "2675f4db92385d16d8fe9935c61aa379fbc29b1793d9354e5e849ebdc47282d4",
-   "group_items": 24,
-   "group_key": "1_7_4490288435.flac",
-   "item_id": "9aae9586b1b8af87",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 26,
-   "row": 256,
-   "shard_file": "clean-00097-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "سِرَاتَللَذِۦۦنَءَنءَمتَعَلَيهِمغَيرِلمَغدُۥۥبِعَلَيهِموَلََاا"
-  },
-  {
-   "audio_sha256": "dfa817470798f121288d20b77b92491a294cbc3bc20df6fc8180289443736846",
-   "group_items": 4,
-   "group_key": "46_30_2103290441.flac",
-   "item_id": "9aebcc06ed216aa0",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 11,
-   "row": 672,
-   "shard_file": "clean-00229-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "قجدَِنسمكدمجممسمسم"
-  },
-  {
-   "audio_sha256": "4b761aef9c1a81fb72c82a72b7db87a63c690e4d3a1d0d6ff9168aeddb0b5b2c",
-   "group_items": 8,
-   "group_key": "-1_-1_8241603857.wav",
-   "item_id": "9c48bf09e63ab587",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 2,
-   "row": 156,
-   "shard_file": "unclean-00267-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "صُۥۥرَتُلبَقَرَهبِسمِللَااهِررَحمَاانِررَحِۦۦ"
-  },
-  {
-   "audio_sha256": "aaeafd4c605f453170dc675dc602fe9f3c01abc68fc424c9dcb4f969267c02aa",
-   "group_items": 35,
-   "group_key": "-1_-1_8493557447.wav",
-   "item_id": "9d34c70e872bdf67",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 135,
-   "row": 574,
-   "shard_file": "unclean-00276-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَءِذَااقِۦلَلَهُمءَامِنُۥۥكَمَااممَنَنننَاسُقَاالُۥۥَنُءمِنُكَمَاامَنَستُفَااااءَلَااءِننننَهُمهُمُستُفَااءوَلَاكِللَاايَعلَمُۥۥن"
-  },
-  {
-   "audio_sha256": "8531a8fd14403d8d4a125bf92b81029d31b850c52d53107acfa4a141d0de2062",
-   "group_items": 9,
-   "group_key": "93_11_9821337168.flac",
-   "item_id": "a00f10f948a0710f",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 5,
-   "row": 709,
-   "shard_file": "clean-00391-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "وَءممممَاابِنِعمَتِرَببِكَفَحَددِث"
-  },
-  {
-   "audio_sha256": "d7d385986b7a0bdffa08a9def94272a6d74ec55eae246e380a251de593aaf5c1",
-   "group_items": 32,
-   "group_key": "2_155_4487940289.flac",
-   "item_id": "a4a3b63da9d8b74f",
+   "audio_sha256": "697f598e0ed232703bd7578bdf563027dcd50ed4c6b41f2d75de37f53010f11d",
+   "group_items": 83,
+   "group_key": "2_229_2093203691.flac",
+   "item_id": "943fb215c15c4af4",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
    "reference_index": 72,
-   "row": 933,
-   "shard_file": "clean-00144-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "وَلَنَبڇلُوَننَكُمبِشَيءِممِنَلخَوفِوَلجُۥعِوَنَقسِممِنَلءموَالِوَلءمفسِوَثثَمَرَاتِوبَششِرِصصَاابِرِۦۦن"
-  },
-  {
-   "audio_sha256": "7fdfd1dadcf4049233a3955cfc3840b1ef03ff8512b58fc461990a2cd543fdf5",
-   "group_items": 28,
-   "group_key": "2_112_1218498739.flac",
-   "item_id": "a7ebebf8043cbbc7",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 76,
-   "row": 312,
-   "shard_file": "clean-00140-of-00411",
+   "row": 495,
+   "shard_file": "clean-00152-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "سمجهلِلَهوهُمحسِفلَهَُجرُعِدَرَبِهوَلَخَُفعلِهمَلَهميحزَنُۥنَلت"
+   "teacher": "ءَطَلَقمَررَتِنِفِسكُبِمَعرُفِنُتسرِحبسلَحلهنءَاولحلَكُمَتكنتءَنننولحلَكمَتَخذُمِممَااءَتِتمنشَنِللَءِيخَفَااءللَايقِمحدُدلَفخفتمَلَيقِمحدُدلَفلجنعليكُمعلِهمَفِمفتَدَدبِههتلكحدُدلَيفَتعتد"
+  },
+  {
+   "audio_sha256": "6ca5b4120f001439b49ee0e264699465f14a1791d0fb1854d235d274caaa613a",
+   "group_items": 177,
+   "group_key": "28_27_1028096522.flac",
+   "item_id": "96d3d23f020d4424",
+   "kind": "site",
+   "prescribed": "damma",
+   "question": "tashkeel",
+   "reference_index": 164,
+   "row": 140,
+   "shard_file": "clean-00135-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "قَاالَءِنننِۦۦۦۦءُرِۦۦدُءَنءَںںںكِحَكَءِحدَبڇنَتَينَهَءتَينِعَلَااااءَںںںتَءجُرَنِۦۦثَمَاانِيَحِجَجڇهفَءِنءَتمَمتَعَشرَںںںفَمِنعِںںںدِكوَمَااااءُرِۦۦدُءَنءَشُققَعَلَيكَسَتَجِدُنِۦۦۦۦءِںںںشَااااءَللَااهُمِنَصصَاالِحِۦۦۦۦن"
+  },
+  {
+   "audio_sha256": "548135274f47fde1bd56144a98018728a0a3241c1d59c9d3c4256dbdd6d4aa3c",
+   "group_items": 18,
+   "group_key": "3_102_8989599825.flac",
+   "item_id": "9748f1571acd38c9",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 66,
+   "row": 179,
+   "shard_file": "clean-00206-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "َاءييُهَللَذِۦۦنَءَاامَنُتتَقُللَااهَحَققَتُقَااتِهءِتتَقُللَااهَحَققَتُقَااتِهِۦۦوَلَااتَمُۥۥتُننننَهَل"
+  },
+  {
+   "audio_sha256": "f62b6d53dff170a22ebfa0babf67e7cb399ae9cab5386dc37518ba5961e7aa48",
+   "group_items": 26,
+   "group_key": "36_31_6637569143.flac",
+   "item_id": "97c02a15259d6fec",
+   "kind": "site",
+   "prescribed": "sukun",
+   "question": "tashkeel",
+   "reference_index": 23,
+   "row": 949,
+   "shard_file": "clean-00184-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "رَوكَمَهلَكنَااقَبڇلَهُمممِنَلقُرُۥۥنِءَنننَهُمءِلَيهِملَاايُرجعُۥۥ"
+  },
+  {
+   "audio_sha256": "4bba8e5b37418f63b51e0b827a5d27d204b0a15ace7d66f415fd24a6d371c099",
+   "group_items": 20,
+   "group_key": "-1_-1_7577861704.wav",
+   "item_id": "9a4e2faaad6dc78a",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 37,
+   "row": 830,
+   "shard_file": "unclean-00242-of-00332",
+   "split": "unclean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "هَدِعَشرَكَوكَبَووَششَمسَوَقَمَرَءَيتُمِلَس"
+  },
+  {
+   "audio_sha256": "9a6bfdaa15118489734096f02e2b60915d362f16e117358697f35fa6cec6ba38",
+   "group_items": 43,
+   "group_key": "4_84_1203644303.flac",
+   "item_id": "9ce4cd09fcd3ad7d",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 2,
+   "row": 845,
+   "shard_file": "clean-00238-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "تِلفِۦۦسَبِۦۦلِللَااهِلَااتُكَللَفُءِللَاانَفسَكَوَحَرِضِلمُءمِنۦۦنوَلَتُكَلَفُءِلَنَفسَكَوَحروحَرضِلمُءمِِۦعَسَللَاهُءييَكُفَبَءسَلَذۦنَكَفَرُۥۥوَللَااهُءشَددُبَءسَووَءشَد"
+  },
+  {
+   "audio_sha256": "32a9d081922dc26cd7c47c4add29a2cc1db69f4736a07d9e2cfc630b415d6054",
+   "group_items": 12,
+   "group_key": "1_5_8340648678.flac",
+   "item_id": "9f64c4271bf216bc",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 33,
+   "row": 127,
+   "shard_file": "clean-00088-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "ءِييَااكَنَعبُدڇوَءِييَااكَنَستَ"
+  },
+  {
+   "audio_sha256": "171f97247ee785741f71b07e403ee3430eb9f1dea66d2c63b293f217d5003e6b",
+   "group_items": 9,
+   "group_key": "-1_-1_7082636113.wav",
+   "item_id": "a4a3f40ce402dd29",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 23,
+   "row": 550,
+   "shard_file": "unclean-00224-of-00332",
+   "split": "unclean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "ءَفَءممممِتتَفَهُمُلخَاالِدُۥۥن"
+  },
+  {
+   "audio_sha256": "20592b6af69a15031874946dc266e1723bf53c5da1310d1555076a5a7510f8f8",
+   "group_items": 23,
+   "group_key": "19_16_3034608891.flac",
+   "item_id": "a5bfcf59b9e8b9d9",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 38,
+   "row": 787,
+   "shard_file": "clean-00060-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "رفِلكِتَابِمَريَمَءِذِنتَبَذَتمِنءَهلِهَاامَكَاانَںشَرقِ"
+  },
+  {
+   "audio_sha256": "b2532c451a3553f82c49d76d272405d8cf1834b906b4d98788cc2f57c8110cae",
+   "group_items": 10,
+   "group_key": "-1_-1_8342237559.wav",
+   "item_id": "a7186eeb36a0826d",
+   "kind": "site",
+   "prescribed": "damma",
+   "question": "tashkeel",
+   "reference_index": 23,
+   "row": 827,
+   "shard_file": "unclean-00270-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "فَيَقڇتُرُۥۥنَوَيَقڇتُرُۥۥن"
+  },
+  {
+   "audio_sha256": "cd0e46f36f206a57d78419998618bceb356f121062ee188b7dfdc7b5cd6860ba",
+   "group_items": 26,
+   "group_key": "-1_-1_2968171954.wav",
+   "item_id": "a7d9c9a8b96d7802",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 4,
+   "row": 506,
+   "shard_file": "unclean-00073-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "مَنعمِلَصَلِحَممِذَكَرِنَوءُثَوَهُوَمُءمِنُفَلَنحيِيَننحيتَنطَيبَتَاا"
   },
   {
    "audio_sha256": "1a0ed7d54f6c33084cb4b90e5a7cfc2205cf49e6624597667d62cf3474e434a1",
-   "group_items": 36,
+   "group_items": 35,
    "group_key": "2_203_4306224379.flac",
    "item_id": "a7ed72e5329d9c7e",
    "kind": "site",
@@ -1292,110 +1380,59 @@
    "teacher": "وَذكُرلَفِيَمِمَعدُدَاافَمَنتَعَجلَفِيَمِنِفَلَسملمَتَرفَلَيسمعلَيهوَمَںںںتَخرفَلَيسمعليلَِنِتَقَوَتقُلن"
   },
   {
-   "audio_sha256": "c7b63736d4111c5df4d8fdf62eeca2da0b1892b9325fca225cf57e252e823aee",
-   "group_items": 72,
-   "group_key": "9_24_7873181894.flac",
-   "item_id": "a9af3857b22af499",
+   "audio_sha256": "e93586c3edcb6d2fb602e49300a7064bc096dc8e0ebfac4770afa75293bd85bb",
+   "group_items": 7,
+   "group_key": "68_38_8151734940.flac",
+   "item_id": "abd0bf32317d7316",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 61,
-   "row": 433,
-   "shard_file": "clean-00405-of-00411",
+   "reference_index": 3,
+   "row": 719,
+   "shard_file": "clean-00108-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "يَاااءَييُهَللَذِۦۦنَءَاامَنُۥۥلَااتَتتَخِذُۥۥۥءَاابَااءَكُموَءِخوَاانَكُمءَولِيَاااءَءِنِستَحَببُلكُفرَعَلَلءِۦۦمَاااانوَمَييَتَوَللَهُممِںںںكُمفَءُلَاااءِكَهُمُظظَاالِمُۥۥۥن"
+   "teacher": "بِهِمجَنننَااتِننننَعِۦۦم"
   },
   {
-   "audio_sha256": "63782efe4bca7346034563561d132f47ab1a52642a652ba874502b7e1159892b",
-   "group_items": 12,
-   "group_key": "-1_-1_5753702450.wav",
-   "item_id": "aa9bd2777f686ddb",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 44,
-   "row": 910,
-   "shard_file": "unclean-00175-of-00332",
-   "split": "unclean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "وَمَااكَاانَصَلَااتُهُمعِںںںدَلبَيتِمُكَااااءَن"
-  },
-  {
-   "audio_sha256": "fafaf96436c672a51ec61c2b8d436e293361ff790ccc3b81e5614a93573e8b93",
-   "group_items": 35,
-   "group_key": "5_26_5515974595.flac",
-   "item_id": "acf5a79450397a06",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 29,
-   "row": 421,
-   "shard_file": "clean-00273-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "قَاالَفَءِنننَهَاامُحَررَمَتُنعَلَيهِمءَربَعِۦۦنَسَنَتَييَتِۦۦهُۥۥنَفِلءَرضفَلَااتَءسَعَلَلقَومِلكَاافِر"
-  },
-  {
-   "audio_sha256": "171f97247ee785741f71b07e403ee3430eb9f1dea66d2c63b293f217d5003e6b",
-   "group_items": 7,
-   "group_key": "-1_-1_7082636113.wav",
-   "item_id": "ae40cd7f2d4d6ef4",
+   "audio_sha256": "73991608bd43ae39a62bf13d8b97da17024b0f2e0ea520511fe2887db3a5378a",
+   "group_items": 17,
+   "group_key": "30_4_8763333693.flac",
+   "item_id": "ac0b63f00b51469c",
    "kind": "site",
    "prescribed": "sukun",
    "question": "tashkeel",
-   "reference_index": 13,
-   "row": 550,
-   "shard_file": "unclean-00224-of-00332",
-   "split": "unclean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "ءَفَءممممِتتَفَهُمُلخَاالِدُۥۥن"
-  },
-  {
-   "audio_sha256": "919b477cb5666312e5c6dab82d08e7a1ff716f6ed47ec7b60e923e4c2c9c3c98",
-   "group_items": 60,
-   "group_key": "10_27_undefined_k5IQkAH.flac",
-   "item_id": "b0961ee52b52361f",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 237,
-   "row": 570,
-   "shard_file": "clean-00011-of-00411",
+   "reference_index": 4,
+   "row": 381,
+   "shard_file": "clean-00172-of-00411",
    "split": "clean",
    "strata": [
-    "teacher_passed"
+    "teacher_flagged"
    ],
-   "teacher": "وَلَذِۦنَكَشَبُسسَييءَاتِجَزَااءُسييءَتِمبِمثلِهَاوَتَرهَقُهُمذُللذِللَتُممَاكَاانَلَهُممِنَللَاهِمِنعااصِممَلَهُمِنَلَاهِمِنعااصِمكَءَننَمَاءخشِيَتوُجُۥهُهُمقِطعَممِنَللَيلِمُظلِمَااءُلَاءكَءصحَاابُننَاارِهُمفِۦهَااخَاالِدُۥۥۥن"
+   "teacher": "انوَمَااكَفَرَسُلَيمَاانُوَلَااكِننننَششَيَااطِۦۦ"
   },
   {
-   "audio_sha256": "bb185403231ce92eab784f8b241edb1dfbcbf6ac5e8bd2eda50cb01163e65f1e",
-   "group_items": 117,
-   "group_key": "-1_-1_3536998561.wav",
-   "item_id": "b15e6b0ac9dfbb82",
+   "audio_sha256": "090336bda102377d9d61205ad59c85a82cbd8697b9636e26530ee07a12ab800c",
+   "group_items": 13,
+   "group_key": "23_85_1299009922.flac",
+   "item_id": "b07e8683cadeb62c",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 90,
-   "row": 363,
-   "shard_file": "unclean-00094-of-00332",
-   "split": "unclean",
+   "reference_index": 15,
+   "row": 718,
+   "shard_file": "clean-00119-of-00411",
+   "split": "clean",
    "strata": [
-    "teacher_passed"
+    "teacher_flagged"
    ],
-   "teacher": "اءِفَتُممِنَللَذِۦنمَعكوَللَاهيُقَدِرللَيلَوَنَهَاارعَلِمَءَللَنتُحسُوفَتَبعلكفَقرُمَاتيَثَرَمَِلقُرءَاانعَلِمَءَنسَيكُنَمِكُمَرضَوَءَاخرُنََضرِبُۥنَفِلَرضِيتَغُنمِنفَضلِللَااهوَءاخرُنيقَتِلُنَفِۦسَبِۦلِلَفَقرمَاتَيسسَرَمهوَءقِمُصَلَتوعتزكَتوقردُلَهقردنحَسَنَااووقردُلَهقر"
+   "teacher": "قُلُۥۥنَرِللَااءِقُلءَفَلَااتَذَككَرُقل"
   },
   {
    "audio_sha256": "9c5356aff4d2e71593e2c35f41160d8ef2833d1f4d8ea7ff373e5b9798b7bd45",
-   "group_items": 40,
+   "group_items": 38,
    "group_key": "-1_-1_8987876771.wav",
    "item_id": "b206cd9591872829",
    "kind": "site",
@@ -1411,42 +1448,126 @@
    "teacher": "ءَللَااهُللَذِۦۦجَءَلَلَكُمُلءَرضَكخرَااروووَسسَمَاااءَبِنَااااءوووسُووَرَكُوووَءَحسَنَسُوَرَكُموَرَزَقَكُممِنَططَييِبَاات"
   },
   {
-   "audio_sha256": "44516d0df6e2d809881b8495f8cc706b05d9669620520d244a429e050713068f",
-   "group_items": 24,
-   "group_key": "16_95_5727383071.flac",
-   "item_id": "b26a443a299cac4e",
+   "audio_sha256": "7029dc973ae9c10607f511c0d321264913b28bbc33c7bc80204641bc1f91018b",
+   "group_items": 7,
+   "group_key": "-1_-1_1185672842.wav",
+   "item_id": "b3bea4707df962b3",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 68,
-   "row": 519,
-   "shard_file": "clean-00045-of-00411",
+   "reference_index": 0,
+   "row": 304,
+   "shard_file": "unclean-00008-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "وَحَققَبِهَااوَءَهلَهَه"
+  },
+  {
+   "audio_sha256": "1ebe7e40508fa28184d2a0582154088ffc1d72796fee45d4912cffcc70025428",
+   "group_items": 13,
+   "group_key": "-1_-1_9058559134.wav",
+   "item_id": "b4d5a3444c5d1741",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 0,
+   "row": 295,
+   "shard_file": "unclean-00297-of-00332",
+   "split": "unclean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "تَعرِفُفِۦۦوُجُۥۥهِهِمنَدرَتَننننَعِۦۦم"
+  },
+  {
+   "audio_sha256": "06190821bfc02bbbc5c2432eb78d0e2abf3cc683411064fbfc934ff9ae66abf1",
+   "group_items": 42,
+   "group_key": "30_41_5396499514.flac",
+   "item_id": "b5453a71ccaa3d23",
+   "kind": "site",
+   "prescribed": "kasra",
+   "question": "tashkeel",
+   "reference_index": 72,
+   "row": 131,
+   "shard_file": "clean-00172-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "َيتُممممِررِبَللِيَربُوَفِۦۦءَموَاالِنننَااسِفَلَاايَربُۥۥعِںںںدَللَااهوَمَااءَااتَيتُممممِںںںزَكَااتِںںںتُرِۦۦدُۥۥنَوَجڇهَللَااهِفَءُلَااااءِكَهُمُلمُضعِف"
+  },
+  {
+   "audio_sha256": "302e11901cecfd3549181b96fb3093ef8529fcdc0878efd7e85b0e5f70738d59",
+   "group_items": 61,
+   "group_key": "13_30_8355871549.flac",
+   "item_id": "b772ce78208c1510",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 207,
+   "row": 470,
+   "shard_file": "clean-00037-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "تَشتَرُۥۥبِبَعدِللَااهِثَمَنَنخَلِۦۦلَنثَمَنَںقَلِۦۦلَنءِنننتُمَقَيرَللَكَءِںكَمتَمتَعل"
+   "teacher": "كَذَالِكءرسلنَااكَفِۦءممَتِنءَدخَلَتمِنقَبلِهَااءُمَمُللِتتلُۥعَليهِمءَاايَااتلِتتلُعليهمِللَذِۦنَءَوحِينَااءِلَيكَوَهُميُكفُرُۥۥنبِررَحمَاانقُلهُوَرَبِلَاءِلَهءِللَهُوعليهكو"
   },
   {
-   "audio_sha256": "7fdfd1dadcf4049233a3955cfc3840b1ef03ff8512b58fc461990a2cd543fdf5",
-   "group_items": 28,
-   "group_key": "2_112_1218498739.flac",
-   "item_id": "b353ce2b0af6f14d",
+   "audio_sha256": "eb85a1c537d052a29339ebc36b52bded1f1bbc32ce4402ddf9aac4d0265726fa",
+   "group_items": 44,
+   "group_key": "3_176_undefined_AvxBa5t.flac",
+   "item_id": "b7c981f81196172d",
+   "kind": "word",
+   "question": "word",
+   "row": 164,
+   "shard_file": "clean-00210-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "وَلَايَحزُںںكَللَذِۦۦنَيُسَاارِعُۥۥنَفِلكُفرءِننَهُملَييَضُررللَااهَشَيءَاايُِۦۦدُللَااهُءَللَاايَجڇعَلَلَهُمحَظظَںںفِلءااخِرَتِوَلَهُمعَذَاابُنعَظِۦۦۦۦ",
+   "word_index": 4
+  },
+  {
+   "audio_sha256": "067e4afc3b457c145a6be5a7de55b148e2ef5dd6f179597c068965e365b5d0c2",
+   "group_items": 17,
+   "group_key": "27_11_1888030745.flac",
+   "item_id": "b885407483ccc752",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 73,
+   "row": 403,
+   "shard_file": "clean-00131-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "ءِللَاامَںںںظَلَمَثُممممَبَددَلَحُسنَمممبَعدَسُۥۥۥۥءِںںںفَءِننننِۦۦغَفُۥۥرُررَحِۦۦم"
+  },
+  {
+   "audio_sha256": "e4dfa4c2c4cb5a718ef03c3c1b76027dba7dbe45ce97f33aaad8e8529b06e5b3",
+   "group_items": 101,
+   "group_key": "2_235_9702364804.flac",
+   "item_id": "b8cdae43d259e424",
    "kind": "site",
    "prescribed": "sukun",
    "question": "tashkeel",
-   "reference_index": 85,
-   "row": 312,
-   "shard_file": "clean-00140-of-00411",
+   "reference_index": 287,
+   "row": 87,
+   "shard_file": "clean-00153-of-00411",
    "split": "clean",
    "strata": [
-    "teacher_flagged"
+    "teacher_passed"
    ],
-   "teacher": "سمجهلِلَهوهُمحسِفلَهَُجرُعِدَرَبِهوَلَخَُفعلِهمَلَهميحزَنُۥنَلت"
+   "teacher": "علكُفِمَعرَطُمبِهِمِخَضَتِننِسَاايَكلَںںتُمفِۦۦءَںںفُسِكُمعلِمَلَهءَننَكُسَدَذكُرُنَهُننَوَلَكِلَتُعِدُهننَسررَِلَاتَقُلُقَولَممَعرُفَوَلَتَعزمُعقدَتَنِكَهحتَيَلغَلكِتَبءَجڇلَعلمَُنَلَهيعلمَفَِفسكُفَحذَرُۥۥعَلَمُۥۥءَنننَللَااهَااغَفُۥۥرنحَلِۦۦم"
   },
   {
    "audio_sha256": "72867369b57742b152f206a1abae62e81d5ed64a56ae3cbaa649c97a6f2d3aaa",
-   "group_items": 11,
+   "group_items": 13,
    "group_key": "36_43_2841462973.flac",
    "item_id": "b8ce74f45a6063b7",
    "kind": "site",
@@ -1462,42 +1583,25 @@
    "teacher": "وَمِنءَںںںفُسِهِموَمِممممَااوَمِممممَاالَاايَعلَمُۥۥن"
   },
   {
-   "audio_sha256": "6bea4b2e6b58f5e0cf12b87bfe933cec4b0258743a90e0ee57e709c24d6c7008",
-   "group_items": 37,
-   "group_key": "42_27_9703901772.flac",
-   "item_id": "ba0518e1b8f7bd40",
+   "audio_sha256": "c4760e786faa4d665c471775cc2f6d3bc10e9abfc88e48e39c5ecca0bdca180a",
+   "group_items": 19,
+   "group_key": "70_40_3052040445.flac",
+   "item_id": "b9518c4cf0575bad",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 67,
-   "row": 128,
-   "shard_file": "clean-00222-of-00411",
+   "reference_index": 9,
+   "row": 565,
+   "shard_file": "clean-00300-of-00411",
    "split": "clean",
    "strata": [
-    "teacher_passed"
+    "random"
    ],
-   "teacher": "وَلَوبَسَطَللَااهُررِزقَلِعِبَاادِهِۦۦلَبَوفِلءَرضِوَلَااكِنييُنَززِلُبِقَدَرِممَاايَشَاااءءِننَهُۥۥبِعِبَاادِهۦۦخَبِۦۦرُ۾۾بَصِۦۦۦۦر"
-  },
-  {
-   "audio_sha256": "d4520a9be8f0d668d263909645d6aaaf038cd11bf9eda58a0b4a097b5c086faf",
-   "group_items": 11,
-   "group_key": "10_8_4674613594.flac",
-   "item_id": "ba77920ee12c7a53",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 2,
-   "row": 792,
-   "shard_file": "clean-00013-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "ءِننننَللَذِۦۦنلايَلجُۥۥنَلِقَااااءَنَااوَرضُۥۥبِلحَيَااتِددُنيااوَطمَءَںںبِهَااوَللَذِۦنَهُمعَنءَاايَااتِنَااغَافِرُۥۥن"
+   "teacher": "مبِعَبِلمَشَاارِقِوَلمَغَاارِبِءِننَاَقَاادِرُ"
   },
   {
    "audio_sha256": "9bf432d121472f5935c3f0e3f6070918b02c1fb20cd8501c037fb7f624cc2104",
-   "group_items": 19,
+   "group_items": 23,
    "group_key": "18_1_2784282806.flac",
    "item_id": "bb833620467fb4dd",
    "kind": "site",
@@ -1514,7 +1618,7 @@
   },
   {
    "audio_sha256": "c686a8ae2fd07eae365b1eb7af99c24fa474392450d4dc10b421dbf94d24be68",
-   "group_items": 31,
+   "group_items": 34,
    "group_key": "-1_-1_1304663953.wav",
    "item_id": "bbabd608a16af2b3",
    "kind": "site",
@@ -1530,116 +1634,149 @@
    "teacher": "وَمِنهُممممَيييَقُۥۥلُلَااتُءدِنِۦۦوَلَااتُفتِنِۦۦءَلَاافِلفِتنَتِصَقَبُوَءِننننَجَهَننننَمَلَمُحِۦۦضَتُمممبِلكَاافِرِۦۦن"
   },
   {
-   "audio_sha256": "fcd0638854fc6c7b47f82db56c6446ee9436de998f2199b62e2e11dcbde8891c",
-   "group_items": 16,
-   "group_key": "2_5_4575796858.flac",
-   "item_id": "bcb07cb6847bd8a3",
+   "audio_sha256": "34248307c8bb4bc1a7055265468ce656dd89093d19aa5b9e6448630a49c8b3b9",
+   "group_items": 33,
+   "group_key": "-1_-1_8223077929.wav",
+   "item_id": "bbb68403d6331816",
    "kind": "site",
-   "prescribed": "damma",
+   "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 7,
-   "row": 920,
-   "shard_file": "clean-00107-of-00411",
+   "reference_index": 85,
+   "row": 461,
+   "shard_file": "unclean-00266-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "عَاالِيَهُمثِيَاابُسُںںدُسِنهُضُرُوووَءِستَبڇرَقَهوَهُللُۥۥۥءَسَااوِرَمِںںںفِددَتِوووَسَقَااهُمرَببُهُمشَرَاابَن"
+  },
+  {
+   "audio_sha256": "70a15a6b473cb4e16b86e2220226c81772097877e6c9ca29e63070d37a46bb1a",
+   "group_items": 88,
+   "group_key": "2_232_3872445234.flac",
+   "item_id": "bbcb42f1b253956d",
+   "kind": "site",
+   "prescribed": "kasra",
+   "question": "tashkeel",
+   "reference_index": 24,
+   "row": 861,
+   "shard_file": "clean-00152-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "وَللَذِۦۦنَيُءمِنُۥۥنَبِمَاااءُںںںزِلَءِلَيكَوَمَاااءُںںںزِلَمِقَبڇلِك"
+   "teacher": "وَِذَطَلَقڇتُمُنِسَافَبَلَغنَجڇلَهنفَلَتَعضرُهُنَءيَكِحنَءزَجَهُنَِذَتَرَضَبينَهُبِلمَعرُۥۥفذَلِكَيُعَضبِهِۦمَكَنَمِكُميُمِنُبِللَهوَليَمِلَااخِرذَلِكُمَسكَلَكُمَظهَروَلَهيَعلَمتُلَتَعلَمُۥۥن"
   },
   {
-   "audio_sha256": "c2bbe9f44cccaec10ac6ba5b30601a570c774efa2a8751f98df60619d1f134ab",
-   "group_items": 9,
-   "group_key": "2_207_6460480248.flac",
-   "item_id": "bef29dee7cc49c40",
+   "audio_sha256": "1b317ef139fdd012e95fa8e09c05d9caf30925adb00847a89b6eb7819d39dc5b",
+   "group_items": 20,
+   "group_key": "48_23_1378018768.flac",
+   "item_id": "c2fd5ac885760550",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 12,
-   "row": 561,
-   "shard_file": "clean-00150-of-00411",
+   "reference_index": 26,
+   "row": 954,
+   "shard_file": "clean-00231-of-00411",
    "split": "clean",
    "strata": [
-    "random"
+    "teacher_flagged"
    ],
-   "teacher": "للرُفبِلعمَيَيُهلَذِنَمنخُف"
+   "teacher": "سُننننَتَللَااهِللَتِۦۦءَدڇخَلَتمِںںںقَبڇلُوَلَںںںتَجِدڇلِسُننننَتِللَااهِتَبڇدِۦۦلَاا"
   },
   {
-   "audio_sha256": "9ba4c985d8d45af430721a09e72e2d3d71260e611140e02c91e2769dc7b45a62",
+   "audio_sha256": "193c2e065b86f5b889fa6e336ccefa29593a1ca9a7b5f125e17c1677b8e86415",
    "group_items": 52,
-   "group_key": "-1_-1_2350865870.wav",
-   "item_id": "bf43957573d8b508",
+   "group_key": "3_19_2777750690.flac",
+   "item_id": "c9fa5c66affe5528",
+   "kind": "word",
+   "question": "word",
+   "row": 293,
+   "shard_file": "clean-00211-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "دِۦۦنعِںںدَللَااهِلءِسلَااموَمَختَلَفَللَذِۦۦنَءُۥۥتُلكِتَابَءِللَاامِمبَعدِمَااجَااءَهُمُلعِلمُبَغيَمبَينَهُموَمَييَكفُربِءَاايَااتِللَهِفَءِننَللَااهَسَرِۦۦعُلحِسَاابڇ",
+   "word_index": 10
+  },
+  {
+   "audio_sha256": "99aede7e0142ed06a028e67d410d9faf0a97972e8019bfdb8cc7e81e22fa95d7",
+   "group_items": 24,
+   "group_key": "2_3_2156550601.flac",
+   "item_id": "cb02eefaa36bd4c1",
    "kind": "site",
    "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 35,
-   "row": 875,
-   "shard_file": "unclean-00050-of-00332",
+   "reference_index": 79,
+   "row": 182,
+   "shard_file": "clean-00161-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "نُۥنَبِلغَيبِوَيُكِۦۦمُۥۥنَصصَلَااتَفَمِممَاارَذَقڇنَااهُميُنفِكُۥۥ"
+  },
+  {
+   "audio_sha256": "81b5d3a60834e1525f1d1e10afc90bfde34494096a5df49346873ee9304295db",
+   "group_items": 30,
+   "group_key": "10_70_undefined_Av5UmV3.flac",
+   "item_id": "cd08474b56748cf4",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 76,
+   "row": 198,
+   "shard_file": "clean-00013-of-00411",
+   "split": "clean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "مَتَااعُنفِددُنيَااثُمممَءِلَينَامَرجِعهُمثُممَنُذِۦۦقُهُمُلعَذَاابَششَدۦۦدَبِمَااكَاانُۥيَكفُرُۥۥۥن"
+  },
+  {
+   "audio_sha256": "07e1fe5a574c481850ff7cf129437a7503b3d2361e6a536edea71d1ca3f399aa",
+   "group_items": 19,
+   "group_key": "-1_-1_9186886307.wav",
+   "item_id": "d039678dd175dcac",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 24,
+   "row": 74,
+   "shard_file": "unclean-00302-of-00332",
    "split": "unclean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "يَااءَييُهَلَذِۦنَءَمَنُءِذَاقُمتُمِلَصصَلَاتِفَخصِنُۥوجُۥهَكُموَيدِيَكُمِلَلمَرَفِقِوَمسَحُبِنُفسِكُموَرجُلَكُمءِلَلكَعبَين"
+   "teacher": "يَومَتَرَلمُءمِنِۦۦنَوَلمُءمِنَااتِيَسءَاانُۥۥرُهُمممه"
   },
   {
-   "audio_sha256": "3748e728fa947991fe80e5f48802b9505eb85624fd8c41020ea370af209f037d",
-   "group_items": 15,
-   "group_key": "-1_-1_1785985339.wav",
-   "item_id": "c5632ac7b3db0afb",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 7,
-   "row": 216,
-   "shard_file": "unclean-00030-of-00332",
-   "split": "unclean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "وَءَهلِۦۦهِميَومَلقِيَامَهءَلَااءِنَظظَلِمِنَفِعَذَاابِممُقِۦۦم"
-  },
-  {
-   "audio_sha256": "e2effa9ae8ba023f2eb3eeea65b8383e2c2e0ae84e17d610ed4896f3da89b251",
-   "group_items": 33,
-   "group_key": "-1_-1_1473959544.wav",
-   "item_id": "c6cc3423fd0ae570",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 116,
-   "row": 928,
-   "shard_file": "unclean-00018-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَءِذڇقَاالَرَببُكَلِلمَلَااااءِكَتِسجِدُۥۥلِءَاادَمَفَسُجِدُۥۥۥءِللَااااءِبڇلِۦۦسَءَبَااوَستَكبَرَمَكَاانَمِنَذظَاااالِمِۦۦن"
-  },
-  {
-   "audio_sha256": "2f542a902c5361bf8d84868daf7d567e07af90d32f41bb3a2957d04bf9743d13",
-   "group_items": 8,
-   "group_key": "1_6_1789412106.flac",
-   "item_id": "c7907cf60963ff73",
+   "audio_sha256": "4195510bb56415b4274aeacc8aaa7a71b3c757a5c0329615b5933ad3e6cc6029",
+   "group_items": 27,
+   "group_key": "30_45_945851628.flac",
+   "item_id": "d2561cdb56d6bfec",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 16,
-   "row": 730,
-   "shard_file": "clean-00089-of-00411",
+   "reference_index": 32,
+   "row": 250,
+   "shard_file": "clean-00172-of-00411",
    "split": "clean",
    "strata": [
-    "random"
+    "teacher_flagged"
    ],
-   "teacher": "ءِهدِنَصصِرَااتَلمُستَقِۦۦم"
+   "teacher": "لِيَجڇزِيَللَذِۦۦنَءَاامَنُۥۥعَمِلُصصَاالِحَااتِمِںںںفَضلِۦۦۦۦءِننننَهُۥۥلَاايَحِببُلكَاافِرِۦۦن"
   },
   {
    "audio_sha256": "4ef5d0f4bc19db767189550c578e43c82143d5aa1f01f6feac31084eccf9ea1e",
-   "group_items": 9,
+   "group_items": 10,
    "group_key": "7_54_6336041987.flac",
-   "item_id": "cafe406d7e6c46f4",
+   "item_id": "d4f5053a84315b8f",
    "kind": "site",
-   "prescribed": "sukun",
+   "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 19,
+   "reference_index": 6,
    "row": 778,
    "shard_file": "clean-00345-of-00411",
    "split": "clean",
@@ -1649,148 +1786,80 @@
    "teacher": "تَبَرَكَللَذِۦبِيَدِهِلمُلك"
   },
   {
-   "audio_sha256": "b0e11178af84524552b47fc8b72793e232c8d2a64d785e0cc22282b8f92c7f48",
-   "group_items": 10,
-   "group_key": "76_9_7086134041.flac",
-   "item_id": "ce56362f99a84aa1",
+   "audio_sha256": "e637d1c8d0516fb706a193a125c1e3e93e4bdb9249681ed3e6c943e6319077a7",
+   "group_items": 14,
+   "group_key": "-1_-1_2627164781.wav",
+   "item_id": "d57b91f4a7285704",
    "kind": "site",
-   "prescribed": "damma",
+   "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 42,
-   "row": 205,
-   "shard_file": "clean-00316-of-00411",
+   "reference_index": 53,
+   "row": 925,
+   "shard_file": "unclean-00060-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_flagged"
+   ],
+   "teacher": "يَااااءَييُهَللَذِۦۦنَءَاامَنُۥۥيُسَللُۥۥعَلَننَبِييءِننَللَهمَلك"
+  },
+  {
+   "audio_sha256": "d4ebbbcb8cf1de0c5f3a5e59e025acb637cf3c6bc43ed9befb74e1fbc3042bbc",
+   "group_items": 32,
+   "group_key": "2_123_4538001639.flac",
+   "item_id": "d6591b5cec749385",
+   "kind": "site",
+   "prescribed": "sukun",
+   "question": "tashkeel",
+   "reference_index": 22,
+   "row": 532,
+   "shard_file": "clean-00141-of-00411",
    "split": "clean",
    "strata": [
     "teacher_flagged"
    ],
-   "teacher": "ببُتيَسُوءءِزِبِكنبذرنذمءعزيرِدتمكُتءُكهءَيسَتلَكءِننَءَعتَدڇنَلِظظَلِمِن"
+   "teacher": "ملَتَجزِنَسُنعنننَفسِںںشَيءوَلَيُقبَلُمِنهَااعَدڇلُوَلَتَفَعَشَفَعتُوَلَهُميُںںںصَرُۥۥيَ"
   },
   {
-   "audio_sha256": "0d2136e0c52e805de5c6ae03907ac84c15b35f08462da3777ad741bb091d3201",
-   "group_items": 17,
-   "group_key": "36_69_9551000684.flac",
-   "item_id": "cfa1290ffe943824",
+   "audio_sha256": "951a4a95d84a67ff5e73be5612f64fe7d5820ae4f2c40605f31d18f75cb6a3f7",
+   "group_items": 10,
+   "group_key": "68_31_6121738770.flac",
+   "item_id": "d9b22b300e783e93",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "damma",
    "question": "tashkeel",
-   "reference_index": 28,
-   "row": 302,
-   "shard_file": "clean-00190-of-00411",
+   "reference_index": 33,
+   "row": 241,
+   "shard_file": "clean-00108-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "ُبڇحَاانَرَببِنَااءِننننَااكُننننَااظَاالِمِۦۦ"
+  },
+  {
+   "audio_sha256": "c2e3b5a152ad6101294c182e2622a9d0f448431473f0dba931a1952d5481e6de",
+   "group_items": 58,
+   "group_key": "49_2_2574868506.flac",
+   "item_id": "de7f320f9d691c1f",
+   "kind": "site",
+   "prescribed": "kasra",
+   "question": "tashkeel",
+   "reference_index": 133,
+   "row": 864,
+   "shard_file": "clean-00232-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "للَمنَااهُششِعرَوَمَاايَ۾۾۾بَغِۦۦلَهءِنهُوَءِللَااذِكرُوووَقُرءَاانُممممُبِۦۦن"
-  },
-  {
-   "audio_sha256": "66225529ee0f8ce10f526186c97f1598c89d8381d97acf15e9f48255860dd383",
-   "group_items": 57,
-   "group_key": "-1_-1_7577891527.wav",
-   "item_id": "d4e17aad5a9a232a",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 64,
-   "row": 834,
-   "shard_file": "unclean-00242-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "رَببِءَوزِعنِۦۦءَنءَشكرَنِعمَتَكَللَتِۦنَمتَعلييَوَعلَوَالِدَيَوََنءَعمَلَصَلِهَنتَرضَاهُوَءَسلِهلِۦۦفِۦۦذُرِيَتِءِننِتُفتُِلَيوَءِننِمِنَلمُسلِمِۦۦن"
-  },
-  {
-   "audio_sha256": "16c08166c917f119adf1730f5ec0a1255ebb87c66f687ca68544222aaa90e65a",
-   "group_items": 14,
-   "group_key": "-1_-1_4776506039.wav",
-   "item_id": "d82a63aa57258984",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 49,
-   "row": 91,
-   "shard_file": "unclean-00140-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "رَببِبڇلِنِۦۦعِںںںدَكَبَيتَںںںفِلجَننننَهلل"
-  },
-  {
-   "audio_sha256": "f55e6b8fff5550e8b5da7d5d76e844aed7f79772e14d923a20dd8e4e878bbb38",
-   "group_items": 20,
-   "group_key": "12_89_4372195435.flac",
-   "item_id": "da0b0110fca8e6c2",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 40,
-   "row": 425,
-   "shard_file": "clean-00036-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "فَلَممممَاادَخَلُۥۥعَلَيهِقَاالُۥۥيَااءَييُهَلعَزِۦۦزُمَسسَنَااوَءَهلَنَضضُررُوَجِءناابِبِضَااعَتِمممُزيَااتِںںفَءوفِلنلكَيلَوَتَصَددَقَعلَينَءِنننَللَااهَيَجڇزِلمُتَصَددِقِۦۦۦۦن"
-  },
-  {
-   "audio_sha256": "e43a6c53b2c0f7bfb779ec4d730760c19a1325e8d62eee0315d77c0d3432c5f3",
-   "group_items": 13,
-   "group_key": "-1_-1_1673447868.wav",
-   "item_id": "dc92f5bc7d975c6f",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 21,
-   "row": 168,
-   "shard_file": "unclean-00026-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَلَءكثَعءِللَهُءبعهمءينمَاكَنُۥ"
-  },
-  {
-   "audio_sha256": "32a9d081922dc26cd7c47c4add29a2cc1db69f4736a07d9e2cfc630b415d6054",
-   "group_items": 10,
-   "group_key": "1_5_8340648678.flac",
-   "item_id": "dd84c23640c0567b",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 8,
-   "row": 127,
-   "shard_file": "clean-00088-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "ءِييَااكَنَعبُدڇوَءِييَااكَنَستَ"
-  },
-  {
-   "audio_sha256": "c4760e786faa4d665c471775cc2f6d3bc10e9abfc88e48e39c5ecca0bdca180a",
-   "group_items": 16,
-   "group_key": "70_40_3052040445.flac",
-   "item_id": "dee9d9ca2ac0c43c",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 52,
-   "row": 565,
-   "shard_file": "clean-00300-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "مبِعَبِلمَشَاارِقِوَلمَغَاارِبِءِننَاَقَاادِرُ"
+   "teacher": "يَاءييُهَللَذِۦۦنَءَاامَنُۥۥلَااتَرفَعُۥۥعَصوَااتَكُںںںفَوقَصَوتِنننَبِييوَلَااتَجڇهَرُۥۥلَهُۥۥبِلقَولِكَجَهرِبَعضِكُملِبَعضءَںںںتَحفَطَءَعمَاالُكُموَءَںںںتُملَااتَشعُرُۥۥۥن"
   },
   {
    "audio_sha256": "33fd10c451a83ebd2c074cdf39f1b7d41c25896126d0becfdb282ce9db75f3d2",
-   "group_items": 52,
+   "group_items": 55,
    "group_key": "48_20_undefined.flac",
    "item_id": "df185a24d1e55780",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "fatha",
    "question": "tashkeel",
    "reference_index": 134,
    "row": 912,
@@ -1802,46 +1871,61 @@
    "teacher": "وَعَدَكُمُللَااهُمَضَاانِمَكَثِۦۦرَتَلتَءخُذُۥۥنَهَاافَعَججَلَلَكُمهَااذِهِۦۦوَكَففَءَيدِيَننننَااسِعَںكُموَلِتَكُۥۥنَءَاايَتَللِلمُءمِنِۦۦنَوَيَهدِيَكُمصِرَااطَمممُستَقِۦۦمَاا"
   },
   {
-   "audio_sha256": "d98c93b0868496a2de444555dc63ea774f48d8f4e0ff4bf534d7a10ab4615a57",
-   "group_items": 22,
-   "group_key": "-1_-1_4752680680.wav",
-   "item_id": "e50719d2c0f058f7",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 32,
-   "row": 239,
-   "shard_file": "unclean-00139-of-00332",
-   "split": "unclean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "لَكُموَءِںںںقِۦۦلَلَكُمُرجِعُۥۥفَرجِعُۥۥهُوَءَزكَاانَكُموَللَااهُبِمَااتَعمَلُۥۥنَعَلِۦۦم"
-  },
-  {
-   "audio_sha256": "a270919c4ac12940251596edd73399022b89a30a20a0dfad8c902e82b733b719",
-   "group_items": 37,
-   "group_key": "3_19_3789835759.flac",
-   "item_id": "e786995219379765",
-   "kind": "site",
-   "prescribed": "sukun",
-   "question": "tashkeel",
-   "reference_index": 131,
-   "row": 307,
-   "shard_file": "clean-00211-of-00411",
+   "audio_sha256": "5420fdaf82c86d43fd84aac48aa40947a011778cc2ef2b91710bca40a06833cc",
+   "group_items": 28,
+   "group_key": "2_6_5487434553.flac",
+   "item_id": "e13280793b9fe018",
+   "kind": "word",
+   "question": "word",
+   "row": 610,
+   "shard_file": "clean-00166-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "ءِننننَددِۦۦنَعِںںںدَللَااهِملءِسلَااموَمَختَلَفَللَذِۦۦنَءُۥۥتُلكِتَاابَءِللَاامِمممبَعدِمَااجَااااءَهُمُلعِلمُبَغيَمبَينَهُم"
+   "teacher": "ءِنننَللَذِۦۦنَكَفَرُۥۥسَوَاااءُنعَلَيهِمءَءَںںںذَرتَهُمءَملَمتُںںذِرهُملَاايُءمِنُۥۥن",
+   "word_index": 9
+  },
+  {
+   "audio_sha256": "8898c4dfb869216b830da9de3abfa55a0a575f1870816df7977b94457e540c28",
+   "group_items": 27,
+   "group_key": "12_4_4480191708.flac",
+   "item_id": "e4d7d4b31d959bf5",
+   "kind": "site",
+   "prescribed": "fatha",
+   "question": "tashkeel",
+   "reference_index": 0,
+   "row": 940,
+   "shard_file": "clean-00034-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "ليُۥۥسُفُلِءَبِۦۦهِيَااءَبَتِءِننِۦۦرَءَيتُءَحَدَعَشَرَكَوكَبلِعمءمِيوَتمذع"
+  },
+  {
+   "audio_sha256": "fa35f7e61cec21ac1ac91aec064eddd05069bc2b46c861388df332faeb478bed",
+   "group_items": 16,
+   "group_key": "-1_-1_2407446962.wav",
+   "item_id": "e52868a51fcf41e3",
+   "kind": "word",
+   "question": "word",
+   "row": 966,
+   "shard_file": "unclean-00052-of-00332",
+   "split": "unclean",
+   "strata": [
+    "teacher_passed"
+   ],
+   "teacher": "مَااءُرِۦۦدُمِنهُمممِررِزكِموَمَااءُرِۦۦدُءَييَتعِمُۥۥن",
+   "word_index": 0
   },
   {
    "audio_sha256": "c54bd8e94ae26363cad2e94bdbcd1aa9c88a594196c7e840913b31d001e154e4",
-   "group_items": 29,
+   "group_items": 32,
    "group_key": "14_45_7219820674.flac",
    "item_id": "e961e29674528a33",
    "kind": "site",
-   "prescribed": "fatha",
+   "prescribed": "damma",
    "question": "tashkeel",
    "reference_index": 50,
    "row": 285,
@@ -1853,48 +1937,65 @@
    "teacher": "للَذِۦۦنَظَلَمُۥۥءَںںفُسَهُموَتَبَييَنَلَكُمكَيفَفَعَلنَاابِهِموَضَرَبڇنَاالَكُمُلءَمثَاال"
   },
   {
-   "audio_sha256": "70a15a6b473cb4e16b86e2220226c81772097877e6c9ca29e63070d37a46bb1a",
-   "group_items": 86,
-   "group_key": "2_232_3872445234.flac",
-   "item_id": "eb199ce310a1ae8f",
+   "audio_sha256": "9ac7e3dd0e1a06370678f9cacdb1e51394dfa04f5846b75c4f28f98638b4be8c",
+   "group_items": 25,
+   "group_key": "18_35_1897331622.flac",
+   "item_id": "ebf8f1257c012d8c",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 301,
-   "row": 861,
-   "shard_file": "clean-00152-of-00411",
+   "reference_index": 89,
+   "row": 802,
+   "shard_file": "clean-00053-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "وَِذَطَلَقڇتُمُنِسَافَبَلَغنَجڇلَهنفَلَتَعضرُهُنَءيَكِحنَءزَجَهُنَِذَتَرَضَبينَهُبِلمَعرُۥۥفذَلِكَيُعَضبِهِۦمَكَنَمِكُميُمِنُبِللَهوَليَمِلَااخِرذَلِكُمَسكَلَكُمَظهَروَلَهيَعلَمتُلَتَعلَمُۥۥن"
+   "teacher": "وَدَخَلَجَننننَتَهُۥۥوَهُوَظَاالِمُللِنَفسِهقَاالَمَاااءَظُننننُءَںںںتَبِۦۦدَهَااذِهِۦۦۦءَبَدَاا"
   },
   {
-   "audio_sha256": "78c6690fb3ca3bfacdbbaa44a3743b39d4a05995ca249acb21609f04ba1f9414",
-   "group_items": 15,
-   "group_key": "23_61_undefined.flac",
-   "item_id": "f064c54e5d64f59e",
+   "audio_sha256": "27fa988fec10c64ae8efd0a037bf5ea6be5f383926bc4fa2bcc4171332c59bab",
+   "group_items": 14,
+   "group_key": "79_25_8246573274.flac",
+   "item_id": "ef7e11e3aa8b7e06",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 22,
-   "row": 960,
-   "shard_file": "clean-00118-of-00411",
+   "reference_index": 40,
+   "row": 638,
+   "shard_file": "clean-00337-of-00411",
    "split": "clean",
    "strata": [
     "teacher_passed"
    ],
-   "teacher": "ءُلَاااءِكَيُسَاارِعُۥۥنَفِلخَيرَتِوَهُمووَهُملَااووَهُملَهَاسَاابِقُۥۥن"
+   "teacher": "فَءَخَذَهُللَااهُنَكَاالَلءَااخِرَتِوَلءُۥۥلَاا"
   },
   {
-   "audio_sha256": "459fc32d482f83e03e198653ee2b3341091a38e8f48f2f70e10f485964ae2c09",
-   "group_items": 20,
-   "group_key": "23_53_3285945005.flac",
-   "item_id": "f2e14c1fd6922b8d",
+   "audio_sha256": "c9e4d0453ca37774f77aeec1c5579d3cc804fe0f1a4a1f1b019b85efd49f2ae2",
+   "group_items": 12,
+   "group_key": "51_58_7179697794.flac",
+   "item_id": "f0e674730aa96338",
    "kind": "site",
    "prescribed": "kasra",
    "question": "tashkeel",
-   "reference_index": 34,
+   "reference_index": 41,
+   "row": 150,
+   "shard_file": "clean-00244-of-00411",
+   "split": "clean",
+   "strata": [
+    "random"
+   ],
+   "teacher": "لَهَهُوَررَزَااقُذُلقُوَتِلمَتِۦۦ"
+  },
+  {
+   "audio_sha256": "459fc32d482f83e03e198653ee2b3341091a38e8f48f2f70e10f485964ae2c09",
+   "group_items": 24,
+   "group_key": "23_53_3285945005.flac",
+   "item_id": "f767b18ae583b393",
+   "kind": "site",
+   "prescribed": "damma",
+   "question": "tashkeel",
+   "reference_index": 31,
    "row": 624,
    "shard_file": "clean-00118-of-00411",
    "split": "clean",
@@ -1904,140 +2005,38 @@
    "teacher": "تَقَتتَعُۥۥءَمرَهُمبَينَهُمزُبُرَںںںكُللُحِزبِمبِمَاالَدَيهِمفَرِحُۥۥن"
   },
   {
-   "audio_sha256": "6062f8c9599cceaf5dee0cd2a90a0ad1e0cd1f970be29f381cf85143982db89e",
-   "group_items": 7,
-   "group_key": "56_4_2338963582.flac",
-   "item_id": "f62b76bf08ac1a22",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 23,
-   "row": 556,
-   "shard_file": "clean-00264-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "ءِذَااتُككَتِلءَرضُتَءَںتَككَاا"
-  },
-  {
-   "audio_sha256": "59bdf38239fba5731a0f49494b1e61ccaab508e1236f56575666bb9bc1934d3d",
-   "group_items": 20,
-   "group_key": "21_10_3072068683.flac",
-   "item_id": "f6399da3bd3635b2",
-   "kind": "site",
-   "prescribed": "fatha",
-   "question": "tashkeel",
-   "reference_index": 26,
-   "row": 719,
-   "shard_file": "clean-00112-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "لءَنزَلنَااءِلَيكُمكِتَاابَفِۦۦهِذِكرُكُمءَفَلَااتَعقِلُۥۥۥۥن"
-  },
-  {
-   "audio_sha256": "6653dfc1ca44480bcad6e3c654cb200aba4ad503d1c7f12e235b560ca0d04fac",
+   "audio_sha256": "2675f4db92385d16d8fe9935c61aa379fbc29b1793d9354e5e849ebdc47282d4",
    "group_items": 23,
-   "group_key": "24_42_7119338170.flac",
-   "item_id": "f8f4a2b94c59abfb",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 84,
-   "row": 172,
-   "shard_file": "clean-00121-of-00411",
-   "split": "clean",
-   "strata": [
-    "teacher_flagged"
-   ],
-   "teacher": "وَلِللَاهِمَاافِسسَمَااوَااتِوَمَاافِلعَرضوَلَكَدبَسسَينَللَذِۦۦنَءُۥۥتُلكِتَ"
-  },
-  {
-   "audio_sha256": "da9668939291f2f6dab421d79016c330334c46bd61c76f3b2e0801695f92792c",
-   "group_items": 12,
-   "group_key": "43_69_4912054050.flac",
-   "item_id": "fae77900f99f3e97",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 21,
-   "row": 343,
-   "shard_file": "clean-00225-of-00411",
-   "split": "clean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "يَعِبَاادِنَااخَوفُنعَلَيكُمُليَومَوَلَااءَںںںتُمتَحسَنُۥۥن"
-  },
-  {
-   "audio_sha256": "d87b253be099c54c9f5afad0567c294438fe20dfa57482549d23b36afad6cff8",
-   "group_items": 28,
-   "group_key": "-1_-1_4809346745.wav",
-   "item_id": "fb40fe034efa47d8",
+   "group_key": "1_7_4490288435.flac",
+   "item_id": "f9883030cac6baf0",
    "kind": "site",
    "prescribed": "fatha",
    "question": "tashkeel",
-   "reference_index": 39,
-   "row": 293,
-   "shard_file": "unclean-00141-of-00332",
-   "split": "unclean",
-   "strata": [
-    "random"
-   ],
-   "teacher": "ءِننننَفِۦۦخَلقِسسَمَااوَااتِوَلءَرضِوَختِلَاافِللَيلِوَنننَهَاارِلَءَاايَااتِللِءُلِلءَلبَاابڇ"
-  },
-  {
-   "audio_sha256": "067e4afc3b457c145a6be5a7de55b148e2ef5dd6f179597c068965e365b5d0c2",
-   "group_items": 16,
-   "group_key": "27_11_1888030745.flac",
-   "item_id": "fb4eec49d46d9ae6",
-   "kind": "site",
-   "prescribed": "damma",
-   "question": "tashkeel",
-   "reference_index": 12,
-   "row": 403,
-   "shard_file": "clean-00131-of-00411",
+   "reference_index": 54,
+   "row": 256,
+   "shard_file": "clean-00097-of-00411",
    "split": "clean",
    "strata": [
     "random"
    ],
-   "teacher": "ءِللَاامَںںںظَلَمَثُممممَبَددَلَحُسنَمممبَعدَسُۥۥۥۥءِںںںفَءِننننِۦۦغَفُۥۥرُررَحِۦۦم"
+   "teacher": "سِرَاتَللَذِۦۦنَءَنءَمتَعَلَيهِمغَيرِلمَغدُۥۥبِعَلَيهِموَلََاا"
   },
   {
-   "audio_sha256": "8c423403afe23b4e839992a7ad6efb2fcec13dc3fedc47a15bd5c0fb0c286856",
-   "group_items": 11,
-   "group_key": "23_104_2245467416.flac",
-   "item_id": "fd0d4bfa8a678678",
+   "audio_sha256": "cee5c5bcb17e847ec023d52ed0a2b2738b114c2512d4dc14ecaa68c11bbb553b",
+   "group_items": 12,
+   "group_key": "1_5_7693476479.flac",
+   "item_id": "fa72c3d4e348f56f",
    "kind": "site",
-   "prescribed": "kasra",
+   "prescribed": "sukun",
    "question": "tashkeel",
-   "reference_index": 42,
-   "row": 239,
-   "shard_file": "clean-00116-of-00411",
+   "reference_index": 32,
+   "row": 685,
+   "shard_file": "clean-00087-of-00411",
    "split": "clean",
-   "strata": [
-    "teacher_passed"
-   ],
-   "teacher": "تَلفَحُوُجُۥۥهَهُمُنننَاارُوَمَااهَهُمفِۦۦهَااكَاالِحُن"
-  },
-  {
-   "audio_sha256": "377b42854077815667ebd22917b52ee82da3380b2c5ce2ab223e6f659b24ff75",
-   "group_items": 10,
-   "group_key": "-1_-1_3350656663.wav",
-   "item_id": "ff8c4e1ac5fc8c84",
-   "kind": "site",
-   "prescribed": "kasra",
-   "question": "tashkeel",
-   "reference_index": 3,
-   "row": 543,
-   "shard_file": "unclean-00087-of-00332",
-   "split": "unclean",
    "strata": [
     "random"
    ],
-   "teacher": "نسَنَذذِكرَوَءِننَاالَهُۥۥلَحَاافِظُۥۥن"
+   "teacher": "ءِييَااكَنَعبُدُوَءِييَااكَنَستَعِۦۦ"
   }
  ],
  "look_manifest_sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e",
@@ -2049,24 +2048,25 @@
  },
  "skipped": {
   "no_ayah": 1304,
+  "not_confirmed": 846,
   "straddles": 2711,
-  "unphraseable": 386
+  "unphraseable": 61
  },
  "strata": {
   "random": {
    "drawn": 40,
-   "population": 5277,
-   "weight": 131.925
+   "population": 4759,
+   "weight": 118.975
   },
   "teacher_flagged": {
    "drawn": 40,
-   "population": 20818,
-   "weight": 520.45
+   "population": 12990,
+   "weight": 324.75
   },
   "teacher_passed": {
    "drawn": 40,
-   "population": 73668,
-   "weight": 1841.7
+   "population": 80673,
+   "weight": 2016.825
   }
  },
  "synthetic": false

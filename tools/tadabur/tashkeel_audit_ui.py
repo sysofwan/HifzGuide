@@ -23,7 +23,10 @@ items asks the shaddah or consonant question of its mark and whether the recitat
 sounds natural (:data:`~tadabur.listening_session.NATURALNESS`); the page saves
 both together as one verdict. An edit and its decoy are indistinguishable on the page: the
 UI loads only the truth-site skeletons (the source's reference and carrier, an opaque id
-and file name), never the edit manifest, and plays the item whole.
+and file name), never the edit manifest, and plays the item whole. The planted dropped-vowel
+check (#343) also shows each item's Uthmani words with every mark stripped, the truth panel's
+own text (:func:`tadabur.edit_check.edit_text`), never the masked reference: it asks the same
+mark question there, so its text must stay blind too.
 
 **The page is blind** (ADR-0007). It never receives a model's output, the mark or letter
 the mushaf prescribes, the site's stratum, source, id or sampling weight, or any running
@@ -112,7 +115,14 @@ from .catch_loss_worklist import (
     verify_clip_digests,
     verify_clips,
 )
-from .edit_check import BLIND_CHECK_PATH, WORDS_PATH, EditCheckSite, check_page_order
+from .edit_check import (
+    BLIND_CHECK_PATH,
+    PLANTED_BLIND_CHECK,
+    WORDS_PATH,
+    EditCheckSite,
+    check_page_order,
+    edit_text,
+)
 from .edit_check import load_edit_check
 from .edit_check import verify_audio as verify_edit_check_audio
 from .listening_session import (
@@ -305,7 +315,7 @@ def blind_reference(
     return "".join(shown[:anchor]), "".join(shown[anchor:end]), "".join(shown[end:])
 
 
-def panel_reference(row: PanelRow, text: PanelText) -> tuple[str, str, str]:
+def panel_reference(row: PanelRow | EditCheckSite, text: PanelText) -> tuple[str, str, str]:
     """A panel item's words split around its highlight: a site's carrier letter, or a word
     item's whole word. Every character shown is a base letter, so no mark is on the page."""
     words = text.words
@@ -437,8 +447,10 @@ class SessionState:
     whether the whole clip played. The page is told neither: the bounds are the reference
     alignment's, and :meth:`view` is exactly what it is without them.
 
-    ``texts`` is the truth panel's items' words (:class:`~tadabur.truth_panel_worklist.
-    PanelText`), keyed by site id: the page shows those, never the row's phoneme reference."""
+    ``texts`` is the words of every row whose page shows Uthmani text rather than the
+    phoneme reference (:class:`~tadabur.truth_panel_worklist.PanelText`), keyed by site id:
+    the truth panel's items and the planted dropped-vowel check's (#343). #88's edit-check
+    items are not here and keep their masked reference."""
 
     rows: list[Row]
     verdicts_path: Path
@@ -473,6 +485,7 @@ class SessionState:
         edit_check: Path | None = None, edit_words: Path = WORDS_PATH,
         words: Path | None = None, review: Path | None = None,
         keep_item_order: bool = False,
+        edit_text_of: Callable[[EditCheckSite], PanelText] | None = None,
     ) -> "SessionState":
         """The session's worklist and, with ``edit_check``, the synthetic-edit check and,
         with ``words``, the word sample, in one shuffled queue, once every clip and item
@@ -480,15 +493,22 @@ class SessionState:
 
         ``keep_item_order`` queues the edit-check items in their worklist's order instead of
         the seeded shuffle, and a worklist that needs it (the planted blind check, which
-        pairs items that must stay apart) is refused without it."""
+        pairs items that must stay apart) is refused without it. ``edit_text_of`` gives a
+        planted item's words for the page, defaulting to :func:`tadabur.edit_check.edit_text`:
+        the item's Uthmani words with every mark stripped, the truth panel's own text. #88's
+        items keep their masked reference and are never asked for text."""
         rows = load_worklist(worklist)
         sampled = [] if words is None else load_words(words)
         verify_audio([*rows, *sampled], registry, audio_dir)
         items = [] if edit_check is None else load_edit_check(edit_check, edit_words)
         verify_edit_check_audio(items, audio_dir)
+        provider = edit_text if edit_text_of is None else edit_text_of
+        texts = {item.site.site_id: provider(item) for item in items
+                 if item.site.stratum == PLANTED_BLIND_CHECK}
         return cls(rows=queue(rows, items, sampled, keep_item_order), verdicts_path=verdicts,
                    audio_dir=audio_dir, verdicts=read_verdicts(verdicts),
-                   review_path=review, review={} if review is None else read_review(review))
+                   review_path=review, review={} if review is None else read_review(review),
+                   texts=texts)
 
     @classmethod
     def load_catch_loss(
@@ -537,8 +557,9 @@ class SessionState:
 
     def view(self, row: Row) -> dict:
         """Everything the page may know about one site, and nothing else."""
-        if isinstance(row, PanelRow):
-            before, carrier, after = panel_reference(row, self.texts[row.site.site_id])
+        text = self.texts.get(row.site.site_id)
+        if text is not None:
+            before, carrier, after = panel_reference(row, text)
         else:
             before, carrier, after = blind_reference(row, self._targets)
         verdict = self.verdicts.get(row.site.site_id)

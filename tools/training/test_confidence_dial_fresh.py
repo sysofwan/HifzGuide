@@ -18,9 +18,9 @@ Contract this file pins (``training.confidence_dial_fresh``)
   ``start_word``, ``reference``, ``offsets``, ``gating``); ``Frame.skipped`` counts each reason
   of ``SKIP_REASONS`` that occurred; ``Frame.look_rows`` is how many look rows went in.
   Skip reasons and their precedence are the panel's (``straddles``, ``no_ayah``,
-  ``not_decoded``, ``unphraseable``), plus ``word_parity`` (the realized reference's word count
-  differs from Muraja's) and ``frames_short`` (the reference has no CTC alignment in the frames
-  its decode has). More than ``MAX_PARITY_SHARE`` (2%) of the *frame* (rows the panel
+  ``not_confirmed``, ``not_decoded``, ``unphraseable``), plus ``word_parity`` (the realized
+  reference's word count differs from Muraja's) and ``frames_short`` (the reference has no CTC
+  alignment in the frames its decode has). More than ``MAX_PARITY_SHARE`` (2%) of the *frame* (rows the panel
   can phrase, refused or not) refused on parity raises ``ParityStop`` (a ``ValueError``).
   ``gating`` is the manifest's frozen ``stratum == "gating"``.
 * ``Frame.summary()`` is ``{"look_rows", "items", "gating_items", "skipped"}``.
@@ -126,8 +126,8 @@ def test_every_phraseable_row_is_in_the_frame_in_row_key_order():
 
 
 def test_skip_reasons_are_the_panels_plus_the_carves_and_producers_refusals():
-    assert SKIP_REASONS == ("straddles", "no_ayah", "not_decoded", "unphraseable", "word_parity",
-                            "frames_short")
+    assert SKIP_REASONS == ("straddles", "no_ayah", "not_confirmed", "not_decoded",
+                            "unphraseable", "word_parity", "frames_short")
 
 
 def test_skips_are_counted_per_reason_with_the_panels_precedence():
@@ -201,7 +201,7 @@ def test_the_parity_share_is_of_the_frame_not_of_the_look_rows():
 
 def test_the_gating_subset_is_the_manifests_frozen_gating_stratum():
     rows = _rows(4)
-    rows[1] = {**rows[1], "stratum": "reported:below_bar", "label_source": "filename"}
+    rows[1] = {**rows[1], "stratum": "reported:below_bar"}
     rows[2] = {**rows[2], "stratum": "reported:unclean"}
     frame = _carve(rows)
     assert [item.gating for item in frame.rows] == [True, False, False, True]

@@ -11,7 +11,8 @@ that caller, under the architect's phase-1 rulings for #338:
   so a panel verdict joins these margins by row key and word index. The gating subset is
   reported beside the frame by the sweep (:mod:`training.confidence_dial_sweep`).
 * **Skips are the panel's own reasons**, in its precedence (``straddles``, ``no_ayah``,
-  ``not_decoded``, ``unphraseable``), plus the two the carve and the producer add: ``word_parity``
+  ``not_confirmed``, ``not_decoded``, ``unphraseable``), plus the two the carve and the producer
+  add: ``word_parity``
   (an item whose realized reference word count is not Muraja's phoneme word count for that
   placement would number its margins on the wrong words) and ``frames_short`` (the reference has
   no CTC alignment in the frames its audio decodes to, so it has no margins at all). More than
@@ -82,8 +83,8 @@ MANIFEST_NAME = "manifest.json.gz"
 FRAMES_SHORT = "frames_short"
 #: Why a look row yields no item: the panel's own reasons in its precedence, the carve's
 #: word-parity refusal, then the producer's short-frame refusal.
-SKIP_REASONS = ("straddles", "no_ayah", "not_decoded", "unphraseable", "word_parity",
-                FRAMES_SHORT)
+SKIP_REASONS = ("straddles", "no_ayah", "not_confirmed", "not_decoded", "unphraseable",
+                "word_parity", FRAMES_SHORT)
 #: The largest share of the frame that may be refused on a placement or alignment check. Above
 #: it the run stops: a systematic misalignment would bias every τ, so it is fixed, not reported.
 MAX_PARITY_SHARE = 0.02
@@ -321,15 +322,16 @@ def write_run_provenance(out_dir: Path, *, model: str, producer: Mapping, look_p
 
 def _muraja_span(text: mp.MurajaText, surah: int, ayah: int, word_from: int,
                  word_to: int) -> tuple[int, int]:
-    """The phoneme words Muraja recites for printed words ``word_from..word_to`` (0-based).
+    """The phoneme words Muraja recites for printed words ``word_from..word_to``.
 
-    ``word_map`` maps each printed word to the phoneme word it is recited in; a printed word
-    with no phoneme word is the ayah number marker and is skipped. A span of one phoneme word
-    per printed word is the ``start_word`` a margin set needs; anything else is refused by the
-    carve's parity check.
+    The identification tree's span is 1-based and inclusive (``tlog_ident._word_at``), as is
+    ``word_map``'s ``text_word``. ``word_map`` maps each printed word to the phoneme word it is
+    recited in; a printed word with no phoneme word is the ayah number marker and is skipped. A
+    span of one phoneme word per printed word is the ``start_word`` a margin set needs; anything
+    else is refused by the carve's parity check.
     """
     words = []
-    for printed in range(word_from + 1, word_to + 2):
+    for printed in range(word_from, word_to + 1):
         try:
             words.append(text.phoneme_word(surah, ayah, printed))
         except KeyError:
@@ -344,7 +346,7 @@ def window_placement(text: mp.MurajaText, ident_rows: Sequence[Mapping],
                      ) -> Callable[[int, int, str], tuple[int, int]]:
     """The carve's placement provider: each identified window's span on Muraja's phonemes.
 
-    A row's realized reference is the phonetizer's text for the printed-word window the
+    A row's realized reference is the phonetizer's text for the 1-based printed-word window the
     identifier recorded (``word_from``..``word_to``), and Muraja's reference maps each printed
     word to its phoneme word (:func:`_muraja_span`). The provider is therefore a lookup from
     the window's realized reference back to that exact span -- no string alignment, which
@@ -357,7 +359,7 @@ def window_placement(text: mp.MurajaText, ident_rows: Sequence[Mapping],
     for facts in ident_rows:
         label, word_from, word_to = (facts.get("assigned_label"), facts.get("word_from"),
                                      facts.get("word_to"))
-        if label is None or word_from is None or facts.get("straddles"):
+        if label is None or word_from is None or word_to is None or facts.get("straddles"):
             continue
         try:
             reference, _offsets, _tanween = reference_of(facts)

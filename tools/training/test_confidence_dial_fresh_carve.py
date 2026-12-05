@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from tadabur import tlog_pool, truth_panel
+from tadabur import tlog_ident, tlog_pool, truth_panel
 from tadabur import truth_panel_fixtures as fx
 from training.confidence_dial_fresh import (
     ParityStop,
@@ -95,25 +95,41 @@ def _provider(references: dict[int, str]):
 
 
 def test_a_window_is_placed_by_its_printed_words_phoneme_words():
+    # The ident tree's span is 1-based and inclusive, as is word_map's text_word.
     text = _Text({(1, 1, 1): 2, (1, 1, 2): 3, (1, 1, 3): 4})
     place = window_placement(
-        text, [_facts(0, word_from=0, word_to=2)], _provider({0: "REALIZED"}))
+        text, [_facts(0, word_from=1, word_to=3)], _provider({0: "REALIZED"}))
     assert place(1, 1, "REALIZED") == (2, 3)
+
+
+def test_the_placement_does_not_shift_the_one_based_span():
+    text = _Text({(1, 1, 1): 2, (1, 1, 2): 3})
+    place = window_placement(
+        text, [_facts(0, word_from=1, word_to=2)], _provider({0: "REALIZED"}))
+    assert place(1, 1, "REALIZED") == (2, 2)  # words 1..2, never 2..3
 
 
 def test_the_ayah_number_marker_is_not_a_recited_word():
     text = _Text({(1, 1, 4): 4})  # printed word 5 is the marker, with no phoneme word
     place = window_placement(
-        text, [_facts(0, word_from=3, word_to=4)], _provider({0: "REALIZED"}))
+        text, [_facts(0, word_from=4, word_to=5)], _provider({0: "REALIZED"}))
     assert place(1, 1, "REALIZED") == (4, 1)
 
 
 def test_a_reference_two_windows_disagree_on_is_refused():
     text = _Text({(1, 1, 1): 2, (1, 1, 2): 5})
     place = window_placement(
-        text, [_facts(0, word_from=0, word_to=0), _facts(1, word_from=1, word_to=1)],
+        text, [_facts(0, word_from=1, word_to=1), _facts(1, word_from=2, word_to=2)],
         _provider({0: "SAME", 1: "SAME"}))
     assert place(1, 1, "SAME") == (1, 0)
+
+
+def test_a_row_the_model_never_confirmed_is_not_in_the_frame():
+    rows = _rows(2)
+    rows[0] = {**rows[0], "label_source": tlog_ident.FILENAME}
+    frame = _frame_of(rows)
+    assert frame.skipped == {"not_confirmed": 1}
+    assert [item.row["row"] for item in frame.rows] == [1]
 
 
 def test_a_reference_the_provider_never_built_is_refused():
@@ -121,14 +137,17 @@ def test_a_reference_the_provider_never_built_is_refused():
     assert place(1, 1, "REALIZED") == (1, 0)
 
 
-# --- a refusal the producer finds only after its decode ----------------------------------------
-def _whole_frame(count: int):
-    """``count`` frame rows whose two realized words Muraja reads as two words."""
-    rows = _rows(count)
+# --- the panel's frame and a refusal the producer finds only after its decode ------------------
+def _frame_of(rows):
+    """The carve for rows whose two realized words Muraja reads as two words."""
     return carve_frame(
         rows, decodes={tlog_pool.row_key(row): REFERENCE for row in rows},
         reference_of=lambda facts: (REFERENCE, list(OFFSETS), [False, False]),
         muraja_placement=lambda surah, ayah, reference: (1, 2))
+
+
+def _whole_frame(count: int):
+    return _frame_of(_rows(count))
 
 
 def test_a_post_decode_refusal_is_counted_like_a_carve_skip():

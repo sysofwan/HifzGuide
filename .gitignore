@@ -61,6 +61,12 @@ wandb/
 !tools/tadabur/truth_panel/worklist.jsonl
 !tools/tadabur/truth_panel/verdicts.jsonl
 !tools/tadabur/truth_panel/review.jsonl
+# The one-word-late first draw (#340): the owner's 26 answers and the panel they were given on,
+# kept so the carry-over mapping stays re-derivable. Superseded, never served; the redraw's
+# carried answers are shipped in the page's format.
+!tools/tadabur/truth_panel/superseded/verdicts.jsonl
+!tools/tadabur/truth_panel/superseded/worklist.jsonl
+!tools/tadabur/truth_panel/carried_verdicts.jsonl
 # Word snips (#264): each worklist item's excerpt, built from the committed word times before
 # any listening and committed beside the worklist it serves.
 !tools/tadabur/**/snips.jsonl

@@ -44,7 +44,8 @@ module never loads a model and never phonetizes: the caller owns both. The CLI r
 spans from the fresh **decode** tree ``tlog_fresh.decode`` writes and the labels and word windows
 from the fresh **identification** tree ``tlog_fresh.identify`` writes, joined on the row key.
 Rows the panel cannot phrase from one ayah are skipped and counted in the manifest: straddling
-spans, unlabelled rows, and rows with no decode (above D_max).
+spans, unlabelled rows, rows whose page ayah is the tlog filename the model never confirmed, and
+rows with no decode (above D_max).
 
 Usage (from ``tools/``; the last line, on a real slice, writes the committed panel)::
 
@@ -163,6 +164,10 @@ def _skip_reason(row: Mapping, decodes: Mapping[tuple, str]) -> str | None:
         return "straddles"
     if row.get("assigned_label") is None:
         return "no_ayah"
+    if row.get("label_source") == tlog_ident.FILENAME:
+        # The page ayah is the tlog filename alone: the model never confirmed it hears
+        # these words, so the panel cannot ask about marks the audio may not hold.
+        return "not_confirmed"
     if tlog_pool.row_key(row) not in decodes:
         return "not_decoded"
     return None
@@ -172,9 +177,10 @@ def _phrase(look_rows: Iterable[Mapping], decodes: Mapping[tuple, str],
             reference_of: Callable[[Mapping], tuple]) -> tuple[list[dict], dict[str, int]]:
     """The frame and the skipped-row counts, in row-key then reference order.
 
-    A row the manifest marks as straddling or unlabelled, a row with no decode (above D_max),
-    and a row its provider calls :class:`UnphraseableRow` are skipped and counted: a real slice
-    holds all three, and they are not the panel's population."""
+    A row the manifest marks as straddling, unlabelled, or labelled by the tlog filename the
+    model never confirmed, a row with no decode (above D_max), and a row its provider calls
+    :class:`UnphraseableRow` are skipped and counted: a real slice holds all of them, and they
+    are not the panel's population."""
     frame: list[dict] = []
     skipped: dict[str, int] = {}
     for row in sorted(look_rows, key=tlog_pool.row_key):
@@ -611,15 +617,19 @@ def _look_inputs(decodes_dir: Path, ident_dir: Path, look_rows: Sequence[Mapping
             raise UnphraseableRow(f"{key} is not in the fresh ident tree")
         label, word_from, word_to = (facts["assigned_label"], facts["word_from"],
                                      facts["word_to"])
-        if label is None or word_from is None or facts["straddles"]:
+        if label is None or word_from is None or word_to is None or facts["straddles"]:
             raise UnphraseableRow(f"{key} has no single-ayah reference: label {label!r}, "
                                   f"words {word_from}..{word_to}")
-        window = uthmani_words(label)[word_from:word_to + 1]
-        if not window:
-            raise UnphraseableRow(f"{key}'s word window {word_from}..{word_to} is empty")
+        # The ident tree's span is 1-based and inclusive (`tlog_ident._word_at`); a window
+        # outside the ayah is a bad row, never a silently shorter one.
+        words = uthmani_words(label)
+        if not 1 <= word_from <= word_to <= len(words):
+            raise UnphraseableRow(f"{key}'s word window {word_from}..{word_to} is outside "
+                                  f"{label}'s {len(words)} words")
+        window = words[word_from - 1:word_to]
         try:
             reference, offsets = realized(window)
-            tanween = tanween_of(label)[word_from:word_to + 1]
+            tanween = tanween_of(label)[word_from - 1:word_to]
         except (KeyError, IndexError, ValueError) as error:
             # The phonetizer refuses a few ayat (quran-transcript 0.5.2 raises on some
             # mappings, ``hafs_phonetizer.phonetize`` on text outside its alphabet). One such

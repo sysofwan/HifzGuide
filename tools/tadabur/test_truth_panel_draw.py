@@ -490,7 +490,7 @@ def test_the_cli_draws_from_the_fresh_decode_tree_joined_to_the_ident_tree(tmp_p
     decodes_dir = _write_tree(tmp_path / "decodes", [
         _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()], decoded=True)
     ident_dir = _write_tree(tmp_path / "ident", [
-        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+        _keyed(row, assigned_label=row["assigned_label"], word_from=1, word_to=2,
                straddles=False) for row in fx.look_rows()],
         data_slices=[{"path": str(decodes_dir / "fresh.look" / "clean.jsonl.gz"),
                       "sha256": sha256_file(decodes_dir / "fresh.look" / "clean.jsonl.gz")}])
@@ -521,7 +521,7 @@ def test_the_cli_skips_the_rows_the_panel_cannot_phrase_and_counts_them(tmp_path
     decodes_dir = _write_tree(tmp_path / "decodes", [
         _keyed(row, spans=decodes.get(fx.key(row))) for row in rows], decoded=True)
     ident_dir = _write_tree(tmp_path / "ident", [
-        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+        _keyed(row, assigned_label=row["assigned_label"], word_from=1, word_to=2,
                straddles=row["straddles"]) for row in rows],
         data_slices=[{"path": str(decodes_dir / "fresh.look" / "clean.jsonl.gz"),
                       "sha256": sha256_file(decodes_dir / "fresh.look" / "clean.jsonl.gz")}])
@@ -552,7 +552,7 @@ def test_a_row_the_phonetizer_refuses_is_skipped_and_counted(tmp_path, monkeypat
     decodes_dir = _write_tree(tmp_path / "decodes", [
         _keyed(row, spans=decodes[fx.key(row)]) for row in rows], decoded=True)
     ident_dir = _write_tree(tmp_path / "ident", [
-        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+        _keyed(row, assigned_label=row["assigned_label"], word_from=1, word_to=2,
                straddles=False) for row in rows],
         data_slices=[{"path": str(decodes_dir / "fresh.look" / "clean.jsonl.gz"),
                       "sha256": sha256_file(decodes_dir / "fresh.look" / "clean.jsonl.gz")}])
@@ -664,7 +664,7 @@ def _trees(tmp_path: Path) -> tuple[Path, Path]:
         _keyed(row, spans=decodes[fx.key(row)]) for row in fx.look_rows()], decoded=True)
     tree = decodes_dir / tlog_fresh.FRESH_ROLES[0] / "clean.jsonl.gz"
     ident_dir = _write_tree(tmp_path / "ident", [
-        _keyed(row, assigned_label=row["assigned_label"], word_from=0, word_to=1,
+        _keyed(row, assigned_label=row["assigned_label"], word_from=1, word_to=2,
                straddles=False) for row in fx.look_rows()],
         data_slices=[{"path": str(tree), "sha256": sha256_file(tree)}])
     return decodes_dir, ident_dir

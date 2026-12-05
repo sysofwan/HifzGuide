@@ -18,6 +18,7 @@ from .plant_sites import PlantPair, plan_plants
 from .planted_edits import item_record, output_filename, render_plant_pair
 from .staged_audio import StagedClip
 from .synthetic_edit_plan import TimedClip, Token
+from .truth_panel_worklist import PanelText, without_tashkeel
 
 FATHA = "َ"
 #: Character order fixes the pitch: 100 Hz for the fatha, then 25 Hz more per character.
@@ -105,3 +106,13 @@ def tone_level(samples: np.ndarray, start: int, end: int, char: str) -> float:
     t = np.arange(end - start) / 16000.0
     return float(abs(np.dot(samples[start:end], np.exp(-2j * np.pi * pitch(char) * t)))
                  / (end - start) * 2)
+
+
+def fixture_text(item) -> PanelText:
+    """The page text of a fixture edit-check item: its one-word reference unvocalized, the
+    carrier its letter. The fixture's reference is no phonetization of its ``2:2`` label, so
+    the production provider (:func:`tadabur.edit_check.edit_text`) cannot place it; the page
+    tests give each item this text instead."""
+    reference, index = item.site.reference, item.site.reference_index
+    return PanelText((without_tashkeel(reference),),
+                     (0, len(without_tashkeel(reference[:index]))))

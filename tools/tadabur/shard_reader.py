@@ -163,7 +163,12 @@ def iter_selected_rows(
     """One shard's rows in order, materialized only at ``rows``: every other position is a
     ``None`` placeholder, since turning ~1,000 rows' audio into Python bytes costs more than
     downloading the shard. Materialized rows pass the sealed panel's row seal, like
-    :func:`iter_shard_rows`. The shard's cached blob is deleted once consumed."""
+    :func:`iter_shard_rows`. The shard's cached blob is deleted once consumed.
+
+    The dataset revision is not pinned: the download reads ``FaisaI/tadabur``'s ``main`` as of
+    the read (unlike :func:`iter_shard_rows`, which takes one). A run's provenance therefore
+    names the shard index and the staged checksums, which a later revision would fail to
+    reproduce rather than silently replace."""
     import pyarrow.parquet as pq
     from huggingface_hub import hf_hub_download
 

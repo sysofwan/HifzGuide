@@ -22,11 +22,14 @@ manifest, split, worklist, the run's commands). The crop is
 | `provenance.json` | the run's parents (Tadabur index, base teacher, phonetizer) and output checksums | written from `run-note.md` |
 | `run-note.md` | the run's environment, counts, determinism evidence and the page | hand |
 
-The eval half has been generated (400 clips, 116 pairs: see `summary.json` and
-`run-note.md`); the train half's staging and generation are still pending under this issue
-(architect r8 rulings 3-4, background after the eval sitting), so `plants.jsonl` holds the
-eval half alone and `planted_edit.train` stays empty until then. Train admission is the #346
-prerequisite; the owner's admission verdicts are committed after the sitting.
+Both halves have been generated: `summary.json` and `run-note.md` carry the counts. The eval
+half is 400 clips and 116 pairs from the 40 `h448`-unseen shards; the train half is 150
+pair-bearing clips of #88's frame (600 timed clips) and 184 pairs, its audio re-cut from the
+121 shards those clips sit on. `plants.jsonl` is the union (600 items, 300 pairs).
+`blind_check.jsonl` and `words.json` stay the **eval sitting's** worklist, exactly as
+generated for its page: a run renders one worklist for the halves it generates, and the train
+half's is drawn when its own admission runs (#346, the prerequisite that follows). The
+owner's eval verdicts are committed after the sitting.
 
 ## The site: CV.CV inside one word, where the drop makes CVC.CV
 
@@ -103,12 +106,14 @@ training use of this PRD.
 The exposure registry rows are `planted_edits.exposure_rows` (every source clip whole, under
 its half's use), and `python -m tadabur.exposure build --index <the full shard index>`
 re-derives `exposure/planted_edit.train.jsonl` and `exposure/planted_edit.eval.jsonl` from
-`plants.jsonl` once the run has written it — the files are committed empty until then.
+`plants.jsonl`: the eval half's 100 source recordings and the train half's 150.
 
 ## The blind page
 
 `blind_check.jsonl` is the owner's listen, one truth-site skeleton per item, and `words.json`
-is the reference and word offsets of each ayah it names. They feed the existing page:
+is the reference and word offsets of each ayah it names. They feed the existing page. The
+committed pair is the **eval sitting's** 232 items; `--half train` renders a train-only
+worklist, and the train half's listen is drawn when #346 runs, over the manifest's train rows.
 
 ```bash
 touch <scratch>/worklist.jsonl            # empty: no session rows are fetched or queued
@@ -157,8 +162,8 @@ it sounds natural. The verdicts are committed to a later file, after the sitting
 
 ## Reproducing (cuda-dev or NAS scratch; never the Mac's internal disk)
 
-From `tools/`, with the scratch root defined once and the shard index of the 40
-`h448`-unseen shards under it:
+From `tools/`, with the scratch root defined once and, under it, the shard index of the 40
+`h448`-unseen shards and the full 385-shard index:
 
 ```bash
 SCRATCH=/root/scratch/issue-343
@@ -171,6 +176,10 @@ python -m tadabur.planted_edits stage --index "$SCRATCH/stage/shard_index.jsonl"
     --shard-cache "$SCRATCH/stage/hf_cache" --workers 4
 python -m tadabur.planted_edits decode --clips tadabur/planted_edits/eval_clips.jsonl \
     --audio-dir "$SCRATCH/stage/clips" --out "$SCRATCH/stage/eval_frames.json"
+# The train half, later and in the background: only the frame clips that carry a pair.
+python -m tadabur.planted_edits stage-train --index "$SCRATCH/stage/full_index.jsonl" \
+    --train-timed tadabur/synthetic_edits/base_frames.json \
+    --audio-dir "$SCRATCH/stage/clips" --shard-cache "$SCRATCH/stage/hf_cache" --workers 1
 # The eval half alone first (its page is served before #88's frame is staged), then both.
 python -m tadabur.planted_edits generate --half eval \
     --eval-timed "$SCRATCH/stage/eval_frames.json" --audio-dir "$SCRATCH/stage/clips" \
@@ -205,5 +214,12 @@ revision) to get their word offsets; every clip's staged WAV is verified against
 row, and a re-run is deterministic (salted ids and order only). The audio goes to
 `--out-dir/audio` and stays there: the manifest, the worklist and the checksums are what gets
 committed. `stage` reads each 2.4 GB shard once, `--workers` of them at a time, and rewrites
-the staging registry after every shard, so a resumed run re-verifies rather than re-downloads;
-the train half needs no staging because #88 already holds those clips.
+the staging registry after every shard, so a resumed run re-verifies rather than re-downloads.
+
+`stage-train` stages the train half the same way, shard by shard, but names far fewer clips:
+#88's 600 frame clips sit one or two per shard, and only those `plan_half` makes a pair on
+need their audio (the frame's timing is committed, so the plan needs no audio). It writes no
+registry row -- #88 already recorded every frame clip's checksum and length, and a re-staged
+clip whose bytes differ from them is refused -- and `--workers 1` because the box killed
+multi-shard staging with exit 137. #88's own staged audio is gone from the box (and nowhere on
+the NAS), so the train half is re-cut from the shards the frame was made from.

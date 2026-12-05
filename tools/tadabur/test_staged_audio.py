@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -300,3 +301,21 @@ def test_every_committed_truth_site_is_staged_with_the_registrys_provenance(name
         assert use in clip.uses
         assert (site.shard, site.audio_sha256) == (clip.shard, clip.audio_sha256)
         assert site.end_sample <= clip.num_samples and site.surah_ayah == clip.surah_ayah
+
+
+def test_an_interrupted_write_leaves_no_file_under_the_clips_name(tmp_path, monkeypatch):
+    """The staged WAV is renamed into place: a write that dies part-way leaves nothing the
+    registry could mistake for the clip, only its own ``.partial`` name."""
+    index = {"a.wav": _index("a.wav", 2, 0)}
+    rows = _shard(["a.wav"])
+
+    def torn(path, *args, **kwargs):
+        Path(path).write_bytes(b"torn")
+        raise OSError("interrupted")
+
+    monkeypatch.setattr("soundfile.write", torn)
+    with pytest.raises(OSError, match="interrupted"):
+        stage_clips({"a.wav": frozenset({MINING_POOL})}, index, tmp_path,
+                    lambda shard: iter(rows))
+    assert not (tmp_path / "a.wav").exists()
+    assert list(tmp_path.iterdir()) == []

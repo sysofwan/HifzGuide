@@ -1,7 +1,9 @@
 {
   "blind_check": {
     "sukun eval": 116,
-    "unchanged eval": 116
+    "sukun train": 184,
+    "unchanged eval": 116,
+    "unchanged train": 184
   },
   "fade_samples": 160,
   "halves": {
@@ -11,17 +13,24 @@
       "pairs": 116,
       "reciters": 79,
       "timed_clips": 400
+    },
+    "train": {
+      "clips": 576,
+      "items": 368,
+      "pairs": 184,
+      "reciters": 53,
+      "timed_clips": 600
     }
   },
-  "max_peak": 0.999969,
+  "max_peak": 1.0,
   "min_periods": 4,
-  "output_seconds": 3882.6,
+  "output_seconds": 11234.2,
   "refused": {
     "eval not_periodic": 2
   },
   "render_paths": {
-    "decoy periodic": 116,
-    "edit periodic": 116
+    "decoy periodic": 300,
+    "edit periodic": 300
   },
   "salt": "issue-343-planted-edits-v1"
 }

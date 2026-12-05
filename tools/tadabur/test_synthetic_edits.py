@@ -17,7 +17,12 @@ from collections import Counter
 import numpy as np
 import pytest
 
-from tadabur.exposure import check_disjoint, load_registry
+from tadabur.exposure import (
+    PLANTED_EDIT_TRAIN,
+    TRAINING_AND_TUNING_USES,
+    check_disjoint,
+    load_registry,
+)
 from tadabur.staged_audio import IndexRow, StagedClip, load_staged_clips
 from tadabur.synthetic_edit_plan import (
     AT_CARRIER,
@@ -740,11 +745,23 @@ def test_committed_edit_sources_and_donors_are_disjoint_from_every_evaluation_it
     registry = load_staged_clips()
     assert {c.reciter_id for c in registry.values() if "synthetic_edit" not in c.uses} \
         <= set(frame["evaluation_reciters"])
-    # No edit source or donor is any other use's recording, under any row or file name.
+    # No edit source or donor is an evaluation item's recording, under any row or file name.
+    # The planted edits' train half is drawn from this same frame (architect r8 ruling 1), so
+    # its use is the one training use whose recordings an edit source does hold: it is not an
+    # evaluation item, and every other use -- evaluation or not -- must share nothing.
     exposure = load_registry()
-    others = [u for u in exposure.recordings if u not in (EXPOSURE_SOURCE, EXPOSURE_DONOR)]
+    training = {use for use in exposure.recordings if use in TRAINING_AND_TUNING_USES}
+    assert {EXPOSURE_SOURCE, EXPOSURE_DONOR} <= training
+    others = set(exposure.recordings) - training
     for use in (EXPOSURE_SOURCE, EXPOSURE_DONOR):
         check_disjoint(use, *others, by="source", registry=exposure)
+    frame_sources = {(r.shard, r.row_index) for r in exposure.recordings[EXPOSURE_SOURCE]}
+    train_sources = {(r.shard, r.row_index)
+                     for r in exposure.recordings[PLANTED_EDIT_TRAIN]}
+    assert frame_sources & train_sources  # the train half re-uses the frame's own clips
+    rest = sorted(training - {EXPOSURE_SOURCE, EXPOSURE_DONOR, PLANTED_EDIT_TRAIN})
+    for use in (EXPOSURE_SOURCE, EXPOSURE_DONOR):
+        check_disjoint(use, *rest, by="source", registry=exposure)
 
 
 def test_committed_items_use_registered_audio_and_the_worklist_names_them():

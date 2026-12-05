@@ -214,6 +214,28 @@ git add tools/tadabur/truth_panel/draw.json tools/tadabur/truth_panel/worklist.j
 git commit -m "Truth panel: owner verdicts (#340)"
 ```
 
+## Cross-checking the sitting (#340)
+
+The owner's notes during the sitting ("wrong ayah", "trim;") can be checked against the models
+without new listening. `tadabur.truth_panel_xcheck` reads the committed draw and #337 trees,
+decodes every drawn clip with h448, identifies both models' decodes with S5's engine, and writes
+a per-item record, the whole-slice screen and a markdown evidence file:
+
+```bash
+cd tools && python -m tadabur.truth_panel_xcheck \
+    --panel-dir tadabur/truth_panel \
+    --fresh-dir tadabur/tlog/fresh \
+    --decodes-dir /root/scratch/issue-337-fresh/decodes \
+    --ident-dir /root/scratch/issue-337-fresh/ident \
+    --clip-cache /root/scratch/tlog/fresh-clips \
+    --h448-checkpoint runs/h448_stream/checkpoint.pt \
+    --verdicts /root/scratch/issue-340-xcheck/verdicts-snapshot.jsonl \
+    --out-dir /root/scratch/issue-340-xcheck
+```
+
+It changes nothing the panel serves, and writes no manifest, verdict or decode tree. Pass
+`--verdicts` only with a snapshot copied from the live file; the script never writes there.
+
 ## Tests
 
 ```bash

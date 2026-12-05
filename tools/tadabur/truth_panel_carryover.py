@@ -8,8 +8,10 @@ to its new item when that item is **the same question about the same audio**:
 * the same clip (``audio_sha256``) and the same ayah (``surah_ayah``);
 * the same target word **by its number in the ayah**, not by its text — 2:155 recites ``من`` at
   words 3 and 7, and the corrected window's word-3 ``من`` is a new question;
-* for a site, the same prescribed mark and the same carrier letter the reference gives there;
-  a word item carries its whole word's reference.
+* for a site, the same prescribed mark and the same carrier **by its position in that word**,
+  not by its letter: 24:37's ``تَتَقَلَّبُ`` carries fatha on two ``ت``, and they are two
+  questions. The position is the page's own (the stripped Uthmani character the page marks, via
+  :func:`tadabur.truth_panel_worklist._carrier`); a word item carries its whole word's reference.
 
 The worklist does not record where its window starts in the ayah, so each row's start is
 recovered from its reference exactly as the page does it
@@ -32,14 +34,13 @@ The defaults read the committed panel: the old draw, worklist and answers under
 from __future__ import annotations
 
 import argparse
-import bisect
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .listening_session import Verdict, read_verdicts, write_verdicts
 from .truth_panel import PANEL_DIR
-from .truth_panel_worklist import SITE, parse_panel_row, reference_window
+from .truth_panel_worklist import SITE, _carrier, parse_panel_row, reference_window
 from .tlog_index import read_jsonl
 
 #: Where the panel this module carries from lives: the old draw, its worklist and its answers.
@@ -47,22 +48,23 @@ SUPERSEDED_DIR = PANEL_DIR / "superseded"
 #: The carried answers, in the page's verdict format, keyed by the new panel's ids.
 CARRIED_PATH = PANEL_DIR / "carried_verdicts.jsonl"
 
-#: A question's identity across draws: (clip, ayah, word number, prescribed mark, letter there).
-Target = tuple[str, str, int, str | None, str]
+#: A question's identity across draws: (clip, ayah, word number, prescribed mark, carrier
+#: position in that word — ``None`` for a word item, which marks the whole word).
+Target = tuple[str, str, int, str | None, int | None]
 
 
 def _target(data: Mapping, prescribed: str | None) -> Target:
-    """The question one worklist row asks, in terms the two draws' windows share."""
+    """The question one worklist row asks, in terms the two draws' windows share.
+
+    A site's carrier is the position the page marks in the word (its stripped Uthmani
+    character), so two occurrences of one letter with one mark stay two questions."""
     row = parse_panel_row(data, f"worklist row {data.get('id')!r}")
-    start, _, _ = reference_window(row)
+    start, window, realized = reference_window(row)
     if row.kind == SITE:
-        word = start + bisect.bisect_right(row.word_offsets, row.site.reference_index) - 1
-        letter = row.site.reference[row.site.reference_index]
-    else:
-        word = start + row.word_index
-        letter = row.site.reference[row.word_offsets[row.word_index]:
-                                   row.word_offsets[row.word_index + 1]]
-    return row.site.audio_sha256, row.site.surah_ayah, word, prescribed, letter
+        word, position = _carrier(row, window, realized)
+        return row.site.audio_sha256, row.site.surah_ayah, start + word, prescribed, position
+    word = start + row.word_index
+    return row.site.audio_sha256, row.site.surah_ayah, word, prescribed, None
 
 
 def _targets(worklist: Sequence[Mapping], draw: Mapping) -> dict[Target, str]:

@@ -418,6 +418,13 @@ def _missing_words(alignment: Mapping[str, Any]) -> str:
     return ", ".join(repr(word) for word in words) if words else "—"
 
 
+def _match(model: Mapping[str, Any]) -> str:
+    """The model's best ayah match, or that it made none: an empty decode has no ``score``."""
+    if model["score"] is None:
+        return "no ayah match"
+    return f"best {model['class_label']} (score {model['score']:.3f})"
+
+
 def _markdown(census: Mapping[str, Any], fresh: Mapping[str, Any],
               verdict_rows: Sequence[dict]) -> str:
     """The evidence document: one block per answered item, then the two screens."""
@@ -436,15 +443,13 @@ def _markdown(census: Mapping[str, Any], fresh: Mapping[str, Any],
             f"- Page shows: {row['page_text']['before']} **[{row['page_text']['carrier']}]**"
             f" {row['page_text']['after']}",
             f"- Reference: `{row['reference']}`",
-            f"- Base teacher: best {row['base']['class_label']}"
-            f" (score {row['base']['score']:.3f}), floor "
+            f"- Base teacher: {_match(row['base'])}, floor "
             f"{'pass' if row['base']['floor_ok'] else 'FAIL'};"
             f" reference similarity {row['base']['alignment']['similarity']:.2f},"
             f" lead {row['base']['alignment']['lead']:.2f},"
             f" tail {row['base']['alignment']['tail']:.2f},"
             f" missing {_missing_words(row['base']['alignment'])}",
-            f"- h448: best {row['h448']['class_label']}"
-            f" (score {row['h448']['score']:.3f}), floor "
+            f"- h448: {_match(row['h448'])}, floor "
             f"{'pass' if row['h448']['floor_ok'] else 'FAIL'};"
             f" reference similarity {row['h448']['alignment']['similarity']:.2f},"
             f" lead {row['h448']['alignment']['lead']:.2f},"

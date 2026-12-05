@@ -18,7 +18,7 @@ from tadabur import listening_session, tashkeel_audit_ui
 from tadabur.edit_check import EDIT_AUDIO_REMOTE, load_edit_check
 from tadabur.listening_session import TASHKEEL_MODE
 from tadabur.planted_edits import blind_check, blind_check_words
-from tadabur.planted_fixtures import FATHA, REFERENCE, plant_items
+from tadabur.planted_fixtures import FATHA, REFERENCE, fixture_text, plant_items
 from tadabur.tashkeel_audit_ui import SessionState, choices
 from tadabur.truth_sites import HARAKA_CHARS, PENDING, SYNTHETIC_EDIT, load_truth_sites, write_truth_sites
 
@@ -126,7 +126,7 @@ def _served(tmp_path, items, keep_item_order: bool):
     worklist, words = _written(tmp_path, items)
     return SessionState.load(tmp_path / "session.jsonl", tmp_path / "verdicts.jsonl",
                              tmp_path, {}, edit_check=worklist, edit_words=words,
-                             keep_item_order=keep_item_order)
+                             keep_item_order=keep_item_order, edit_text_of=fixture_text)
 
 
 def test_the_page_serves_the_worklists_own_order(tmp_path, monkeypatch):

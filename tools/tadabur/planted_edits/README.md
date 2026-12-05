@@ -135,6 +135,13 @@ python -m tadabur.tashkeel_audit_ui --audio-dir <the same local dir> \
 which would put a plant beside its decoy, so it serves these in the worklist's own order and
 refuses a planted worklist without the flag (`edit_check.check_page_order`).
 
+The page shows each item's words as regular Quran text — its ayah, every tashkeel stripped,
+dagger alif and every other mark as well — with the carrier letter marked on its own word, as
+the truth panel does (`edit_check.edit_text` over `truth_panel_worklist.panel_text`). Resolving
+those words phonetizes each ayah once at startup, about 7 s for the 232 committed items, and
+the port opens after it; the worklist's phoneme reference never reaches the page. The committed
+`blind_check.jsonl` and `words.json` do not change.
+
 `--worklist`, `--review` and `--verdicts` are this work's own: an empty worklist keeps the
 session's rows (`listening_session/worklist.jsonl`) out of the queue and out of `fetch`, and
 the page's default review and verdicts files are #88's (`listening_session/review.jsonl`,

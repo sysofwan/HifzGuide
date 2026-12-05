@@ -21,7 +21,9 @@ change, while an edit and its decoy are the same length whole.
 word index and realized word), so an item needs its Uthmani word offsets in its whole-ayah
 reference. They come from the phonetizer (``quran-transcript``), which the UI does not
 need, so they are computed once per draw and committed:
-``listening_session/edit_check_words.json``.
+``listening_session/edit_check_words.json``. The page then shows the item's Uthmani words with
+every mark stripped, as the truth panel does: :func:`edit_text` turns the committed reference
+back into them when the page loads, and the reference itself never reaches the page.
 
 **Order.** The queue's seeded shuffle is what keeps a position from saying anything about a
 stratum, and it may move any item anywhere. The planted dropped-vowel check (#343) is the one
@@ -53,6 +55,7 @@ from pathlib import Path
 from training.tashkeel_eval import write_text_atomically
 
 from .listening_session import SESSION_DIR, mode_of
+from .truth_panel_worklist import PanelClip, PanelRow, PanelText, panel_text
 from .truth_sites import PENDING, SYNTHETIC_EDIT, TruthSite, load_truth_sites
 from .truth_sites import verify_audio as verify_checksums
 
@@ -138,6 +141,24 @@ def load_edit_check(
                              f"run python -m tadabur.edit_check words")
         rows.append(EditCheckSite(site, offsets))
     return rows
+
+
+def edit_text(item: EditCheckSite) -> PanelText:
+    """The item's words for the page: its ayah's Uthmani text with every mark stripped and
+    the carrier letter marked, the truth panel's own provider
+    (:func:`tadabur.truth_panel_worklist.panel_text`).
+
+    An edit-check item is a site over its whole-ayah reference, so the panel's row is what
+    ``panel_text`` searches: it recovers the one Uthmani window that phonetizes to the item's
+    reference — the whole ayah — and maps the carrier through the phonetizer's letters, so the
+    marked word is the reference index's own word and never its neighbour."""
+    site = item.site
+    if site.audio_sha256 is None:
+        raise ValueError(f"{site.site_id}: not a whole, staged item")
+    row = PanelRow(PanelClip(site.site_id, site.surah_ayah, site.reference,
+                             site.audio_sha256, site.reference_index),
+                   item.mode, "site", item.word_offsets, None)
+    return panel_text(row)
 
 
 def verify_audio(rows: list[EditCheckSite], audio_dir: Path) -> None:

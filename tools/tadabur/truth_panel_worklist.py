@@ -103,20 +103,19 @@ class PanelText:
     carrier: tuple[int, int] | None
 
 
-def panel_text(row: PanelRow) -> PanelText:
-    """The item's words for the page: the Uthmani window its clip recites, every mark stripped.
+def reference_window(row: PanelRow) -> tuple[int, tuple[str, ...], Any]:
+    """The window of the item's ayah its reference was realized from: start, words, realization.
 
     The worklist does not record where the window starts in its ayah, so it is recovered as the
     window whose phonetization is exactly the row's reference — the reference was realized from
     that window (:func:`tadabur.truth_panel.run_draw`'s provider). A row that no window
-    reproduces, or that more than one does, refuses rather than show other words.
-    """
+    reproduces, or that more than one does, refuses rather than claim either."""
     from hafs_phonetizer import phonetize  # lazy: quran-transcript
     from .waqf_segments import uthmani_words
 
     words = tuple(uthmani_words(row.site.surah_ayah))
     count = len(row.word_offsets) - 1
-    matches: list[tuple[tuple[str, ...], Any]] = []
+    matches: list[tuple[int, tuple[str, ...], Any]] = []
     for start in range(len(words) - count + 1):
         window = words[start:start + count]
         try:
@@ -124,14 +123,19 @@ def panel_text(row: PanelRow) -> PanelText:
         except (KeyError, IndexError, ValueError):
             continue  # the phonetizer refuses some words; the drawn window is not one
         if realized.phonemes == row.site.reference:
-            matches.append((window, realized))
+            matches.append((start, window, realized))
             if len(matches) > 1:
                 break
     if len(matches) != 1:
         raise ValueError(
             f"{row.site.site_id}: {len(matches)} windows of {row.site.surah_ayah} phonetize to "
             f"its {count}-word reference")
-    window, realized = matches[0]
+    return matches[0]
+
+
+def panel_text(row: PanelRow) -> PanelText:
+    """The item's words for the page: the Uthmani window its clip recites, every mark stripped."""
+    _, window, realized = reference_window(row)
     shown = tuple(without_tashkeel(word) for word in window)
     carrier = None if row.word_index is not None else _carrier(row, window, realized)
     return PanelText(shown, carrier)
@@ -200,35 +204,38 @@ def _checked_index(data: dict[str, Any], kind: str, offsets: tuple[int, ...],
     return index
 
 
+def parse_panel_row(data: object, where: str) -> PanelRow:
+    """One worklist row, its shape and place checked, as the UI's row."""
+    if not isinstance(data, dict) or data.get("kind") not in _FIELDS:
+        raise ValueError(f"{where}: a worklist row is an object with kind site or word")
+    kind = data["kind"]
+    if set(data) != _FIELDS[kind]:
+        raise ValueError(f"{where}: a {kind} row is exactly {sorted(_FIELDS[kind])}")
+    if data["mode"] != QUESTION[kind]:
+        raise ValueError(f"{where}: a {kind} row asks {QUESTION[kind]}, not {data['mode']!r}")
+    if not isinstance(data["id"], str) or not data["id"] \
+            or not isinstance(data["surah_ayah"], str) or not data["surah_ayah"] \
+            or not isinstance(data["reference"], str) or not data["reference"]:
+        raise ValueError(f"{where}: id, surah_ayah and reference are non-empty strings")
+    if not isinstance(data["audio_sha256"], str) \
+            or not _DIGEST.fullmatch(data["audio_sha256"]):
+        raise ValueError(f"{where}: audio_sha256 is a SHA-256")
+    offsets = _checked_offsets(data, where)
+    index = _checked_index(data, kind, offsets, where)
+    return PanelRow(
+        site=PanelClip(data["id"], data["surah_ayah"], data["reference"],
+                       data["audio_sha256"], index if kind == SITE else None),
+        mode=data["mode"], kind=kind, word_offsets=offsets,
+        word_index=index if kind == WORD else None)
+
+
 def read_panel_worklist(path: Path) -> list[PanelRow]:
     """The panel's worklist as the UI's rows, each row's shape and place checked."""
     rows: list[PanelRow] = []
     for lineno, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not raw.strip():
             continue
-        where = f"{path}:{lineno}"
-        data = json.loads(raw)
-        if not isinstance(data, dict) or data.get("kind") not in _FIELDS:
-            raise ValueError(f"{where}: a worklist row is an object with kind site or word")
-        kind = data["kind"]
-        if set(data) != _FIELDS[kind]:
-            raise ValueError(f"{where}: a {kind} row is exactly {sorted(_FIELDS[kind])}")
-        if data["mode"] != QUESTION[kind]:
-            raise ValueError(f"{where}: a {kind} row asks {QUESTION[kind]}, not {data['mode']!r}")
-        if not isinstance(data["id"], str) or not data["id"] \
-                or not isinstance(data["surah_ayah"], str) or not data["surah_ayah"] \
-                or not isinstance(data["reference"], str) or not data["reference"]:
-            raise ValueError(f"{where}: id, surah_ayah and reference are non-empty strings")
-        if not isinstance(data["audio_sha256"], str) \
-                or not _DIGEST.fullmatch(data["audio_sha256"]):
-            raise ValueError(f"{where}: audio_sha256 is a SHA-256")
-        offsets = _checked_offsets(data, where)
-        index = _checked_index(data, kind, offsets, where)
-        rows.append(PanelRow(
-            site=PanelClip(data["id"], data["surah_ayah"], data["reference"],
-                           data["audio_sha256"], index if kind == SITE else None),
-            mode=data["mode"], kind=kind, word_offsets=offsets,
-            word_index=index if kind == WORD else None))
+        rows.append(parse_panel_row(json.loads(raw), f"{path}:{lineno}"))
     if len({row.site.site_id for row in rows}) != len(rows):
         raise ValueError(f"{path}: two worklist rows share an id")
     return rows

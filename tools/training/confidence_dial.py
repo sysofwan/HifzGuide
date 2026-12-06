@@ -86,7 +86,8 @@ def viterbi_label_spans(
     """Each flat reference label's ``(first_frame, last_frame)`` in the whole-item Viterbi.
 
     ``graded`` is the grading fold of the posteriors; raises ``ValueError`` when the reference
-    has no label or the frames cannot hold the transcript.
+    has no label, and :class:`training.ctc_paths.NoAlignment` (a ``ValueError``) when the frames
+    cannot hold the transcript.
     """
     if not labels:
         raise ValueError("the reference has no phoneme labels")
@@ -115,7 +116,8 @@ def whole_item_alignment(
 
     The one route from a reference and teacher posteriors to the alignment both
     :func:`word_margins` and the labeller (#342) read. Raises ``ValueError`` for a word with no
-    label, a reference with no label, or too few frames for the transcript.
+    label or a reference with no label, and :class:`training.ctc_paths.NoAlignment` for too few
+    frames for the transcript.
     """
     words = word_char_spans(reference, offsets)
     labels = [reference_ids(reference[low:high]) for low, high in words]

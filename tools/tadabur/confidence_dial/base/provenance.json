@@ -1,0 +1,27 @@
+{
+ "data_slices": [
+  {
+   "role": "fresh.look",
+   "rows": 9708
+  },
+  {
+   "path": "tools/tadabur/tlog/fresh/look.jsonl",
+   "sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e"
+  }
+ ],
+ "kind": "eval",
+ "label_files": [
+  {
+   "path": "tools/tadabur/confidence_dial/base/manifest.json.gz",
+   "sha256": "99667a7d6b3046f98ef7250e45b5044338308cce69f36740f5023bcd9627b906"
+  }
+ ],
+ "parents": [
+  {
+   "hub_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+   "name": "muaalem-base",
+   "path": "obadx/muaalem-model-v3_2"
+  }
+ ],
+ "source": "tlog"
+}

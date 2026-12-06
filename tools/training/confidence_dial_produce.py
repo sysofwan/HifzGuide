@@ -63,6 +63,9 @@ class AudioItem:
     reference: str
     offsets: tuple[int, ...]
     labels: tuple[WordLabel, ...] = ()
+    #: The fresh slice's frozen ``gating`` stratum (#338 phase 1): the subset the page reports
+    #: beside the whole frame. The sweep groups on it; it never changes a decode.
+    gating: bool = False
 
 
 def baseline_ref(model: str) -> str:
@@ -121,8 +124,12 @@ def _audio_digest(samples: np.ndarray) -> str:
     return hashlib.sha256(np.ascontiguousarray(samples, dtype=np.float32).tobytes()).hexdigest()
 
 
-def _produced_item(decoder, source: AudioItem) -> dict:
-    """One item's checks, per-word margins, labels and audio provenance."""
+def produced_item(decoder, source: AudioItem) -> dict:
+    """One item's checks, per-word margins, labels, gating flag and audio provenance.
+
+    :func:`produce` calls this for every source; the fresh-look carve also calls it directly,
+    because it streams audio shard by shard and cannot hold every item's samples at once.
+    """
     checks = decoder.app_checks(source.samples)
     posteriors = decoder.span_log_posteriors([source.samples])[0]
     margins = word_margins(posteriors, source.reference, source.offsets)
@@ -131,6 +138,7 @@ def _produced_item(decoder, source: AudioItem) -> dict:
         "surah": source.surah,
         "ayah": source.ayah,
         "start_word": source.start_word,
+        "gating": bool(source.gating),
         "checks": checks,
         "margins": {
             str(word): measured_margin(source.key, word, float(margin))
@@ -146,12 +154,11 @@ def _produced_item(decoder, source: AudioItem) -> dict:
     }
 
 
-def produce(sources: Sequence[AudioItem], *, model: str, decoder) -> dict:
-    """The manifest for ``sources`` decoded at ``model``, with the producer record.
+def producer_record(model: str, decoder) -> dict:
+    """The checked producer record for ``model``'s decoder (see :func:`produce`).
 
-    ``decoder`` must be the baseline loaded from :func:`baseline_ref` for ``model``, optionally
-    revision-pinned as ``<ref>@<commit>``; a decoder loaded from another reference, or pinned to
-    something other than the commit it resolved, is refused before its decode is trusted.
+    Split out so a streaming producer computes the record -- including the checkpoint's
+    SHA-256 -- once per model rather than once per item.
     """
     ref = baseline_ref(model)
     loaded = str(decoder.model_ref)
@@ -177,7 +184,18 @@ def produce(sources: Sequence[AudioItem], *, model: str, decoder) -> dict:
     elif pin is not None:
         # the checkpoint's weights are its SHA-256; the pin is only its feature extractor's
         producer["feature_revision"] = pin
-    return {"producer": producer, "items": [_produced_item(decoder, source) for source in sources]}
+    return producer
+
+
+def produce(sources: Sequence[AudioItem], *, model: str, decoder) -> dict:
+    """The manifest for ``sources`` decoded at ``model``, with the producer record.
+
+    ``decoder`` must be the baseline loaded from :func:`baseline_ref` for ``model``, optionally
+    revision-pinned as ``<ref>@<commit>``; a decoder loaded from another reference, or pinned to
+    something other than the commit it resolved, is refused before its decode is trusted.
+    """
+    return {"producer": producer_record(model, decoder),
+            "items": [produced_item(decoder, source) for source in sources]}
 
 
 def require_producer(manifest: Mapping, model: str) -> dict:

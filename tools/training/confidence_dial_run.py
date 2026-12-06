@@ -6,9 +6,10 @@ verdict is known, plus the producer record of the decode that measured them
 (:func:`training.confidence_dial_produce.produce`). The runner refuses a producer for another
 baseline, reference, decode fingerprint or missing audio digest before the harness opens, grades
 the items through the harness at :data:`training.muraja_policy.CURRENT_COMMIT`, and writes the
-τ tables (:mod:`training.confidence_dial_sweep`), the readout page, and the producer and audio
-digests with them. The fresh-look carve (#337) that produces the real manifest does not exist
-yet, so no readout is committed here.
+τ tables (:mod:`training.confidence_dial_sweep`), the readout page, and the producer, audio
+digests and frame summary with them. The fresh-look carve
+(:mod:`training.confidence_dial_fresh`) writes the committed ``.json.gz`` manifest; ``run``
+reads either that gzip form or a plain JSON one.
 
 The manifest is checked by :func:`training.lineage.require_clean` before the producer record and
 the harness: item keys and label sources are text this run reads from disk, so excluded lineage
@@ -52,12 +53,12 @@ Only ``base`` and ``h448`` may be measured; any other model is refused before th
 from __future__ import annotations
 
 import argparse
-import json
 import math
 from pathlib import Path
 
 from training import lineage
 from training import muraja_policy as mp
+from training.confidence_dial_fresh import read_manifest
 from training.confidence_dial_produce import require_producer
 from training.confidence_dial_sweep import (
     dial_words,
@@ -76,7 +77,7 @@ DEFAULT_TAUS = (-math.inf, 0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0)
 def run(manifest: Path, *, model: str, out: Path, taus: tuple[float, ...] = DEFAULT_TAUS) -> dict:
     """Grade ``manifest``'s items at ``model``, and write the report and the readout page."""
     require_baseline_model(model)
-    raw = json.loads(Path(manifest).read_text(encoding="utf-8"))
+    raw = read_manifest(manifest)
     lineage.require_clean(raw)
     producer = require_producer(raw, model)
     harness = mp.require_harness(mp.CURRENT_COMMIT)
@@ -84,7 +85,7 @@ def run(manifest: Path, *, model: str, out: Path, taus: tuple[float, ...] = DEFA
         dial_words(manifest_items(raw), harness, model=model), taus,
         model=model, commit=mp.CURRENT_COMMIT, producer=producer,
         audio={str(entry["key"]): str(entry["audio_sha256"]) for entry in raw["items"]},
-        exposure=raw.get("exposure"),
+        exposure=raw.get("exposure"), frame=raw.get("frame"),
     )
     write_report(report, out)
     Path(out).with_suffix(".md").write_text(render_markdown(report), encoding="utf-8")

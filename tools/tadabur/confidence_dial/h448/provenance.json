@@ -1,0 +1,27 @@
+{
+ "data_slices": [
+  {
+   "role": "fresh.look",
+   "rows": 9708
+  },
+  {
+   "path": "tools/tadabur/tlog/fresh/look.jsonl",
+   "sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e"
+  }
+ ],
+ "kind": "eval",
+ "label_files": [
+  {
+   "path": "tools/tadabur/confidence_dial/h448/manifest.json.gz",
+   "sha256": "5c4dcd4379fbe468b99f1c6ff35aaa434b7e40cc4eeb6fc24158cea95b167ddb"
+  }
+ ],
+ "parents": [
+  {
+   "name": "/root/repos/HifzGuide/tools/runs/h448_stream/checkpoint.pt",
+   "path": "/root/repos/HifzGuide/tools/runs/h448_stream/checkpoint.pt",
+   "sha256": "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a"
+  }
+ ],
+ "source": "tlog"
+}

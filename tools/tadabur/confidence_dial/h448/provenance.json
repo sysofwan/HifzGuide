@@ -13,7 +13,7 @@
  "label_files": [
   {
    "path": "tools/tadabur/confidence_dial/h448/manifest.json.gz",
-   "sha256": "0ac85d863a5da696ad65417d6bd62911a19ecba1db554c0134c7d8b4219ec271"
+   "sha256": "5c4dcd4379fbe468b99f1c6ff35aaa434b7e40cc4eeb6fc24158cea95b167ddb"
   }
  ],
  "parents": [

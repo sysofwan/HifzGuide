@@ -10,27 +10,32 @@ Phase 2 re-grades the committed `.json.gz` manifests on the CPU, with no second 
 
 ## What was measured
 
-- **Population**: the panel's frame — 5299 items of 9708 look rows, 2804 gating.
-  Skipped: frames_short 7, no_ayah 1304, straddles 2711, unphraseable 386, word_parity 1.
-  `frames_short` is the item whose reference has no CTC alignment in the frames its audio
-  decodes to (a 318-label reference against a 380-frame clip on this slice); it has no
-  margins, so it is refused for both models and counted, not decoded into a silent zero.
-  `word_parity` is an item whose realized reference word count is not Muraja's for that
-  placement; both refusals are capped at 2% of the frame, and neither reaches it.
+- **Population**: the panel's frame — 4779 items of 9708 look rows, 2798 gating.
+  Skipped: frames_short 6, no_ayah 1304, not_confirmed 846, straddles 2711, unphraseable 61, word_parity 1.
+  `not_confirmed` is a row whose ayah is the tlog filename alone (the model never
+  confirmed it hears those words), `straddles` and `no_ayah` are the panel's own reasons,
+  and `unphraseable` is a reference the phonetizer refuses.
+  `frames_short` is an item whose reference has no CTC alignment in the frames its audio
+  decodes to; it has no margins, so it is refused for both models and counted, not
+  decoded into a silent zero. `word_parity` is an item whose realized reference word
+  count is not Muraja's for that placement. Both refusals are capped at 2% of the frame,
+  and neither reaches it.
+- **Reference and placement**: each item's reference is the panel's own provider
+  (`truth_panel._look_inputs.reference_of`, after the #376 fix that reads the ident
+  tree's word span as 1-based and inclusive), and its margins are numbered on Muraja's
+  own `word_map` span for that printed-word window, read from `data/quran.db`.
 - **Decode**: base is `obadx/muaalem-model-v3_2` at hub revision
   `01a1ef9fbe40d144ef845101e89ff924aed3fef5`; h448 is the clean fine-tune checkpoint
   `eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a`. Both were decoded
-  on cuda-dev in bf16 with batch 1 over one shard pass from `422e4ba6`, this branch's
-  pre-rebase commit. The rebase onto main left that produce code unchanged (`a43d43d7`),
-  and its CPU frame pre-flight re-carves the identical frame, so the manifests match the
-  code at HEAD. Every clip was checked against the audio digest its look row recorded.
-- **Same frame, same audio**: both manifests hold the same 5299 items with identical
-  digests, so the two sweeps differ only in the weights.
+  on cuda-dev in bf16 with batch 1 over one shard pass from `1bed8ed3`, with
+  every clip checked against the audio digest its look row recorded.
+- **Same frame, same audio**: both manifests hold the same 4779 items with identical digests, so the two sweeps differ only in the
+  weights.
 - **Grading**: the Muraja harness at `028bc513eeb233caa7240a5c37c423da59f3d9d7`, under
   both scorings (`strict`, `shipped_default`) and all four fold sets (`none`,
   `rare_marks`, `madd_collapse`, `all`), for τ = −∞ (the harness itself) and 0 to 12.
 - **Files**: `tools/tadabur/confidence_dial/{base,h448}/` hold `manifest.json.gz`
-  (2.0 MB and 2.1 MB), `report.json`, `report.md` and `provenance.json`. Only
+  (1.9 MB and 2.0 MB), `report.json`, `report.md` and `provenance.json`. Only
   `fresh/look.jsonl` (SHA-256 `f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e`)
   was read; the sealed `fresh.confirm.*` manifests were never opened, and the provenance
   is a clean eval of the pinned teacher and the h448 checkpoint (ADR-0014).
@@ -52,55 +57,53 @@ The fold test leads at τ = −∞ (the harness alone), because the fold sets ar
 change separate from the dial. `rare_marks` folds ٲ→ء, ۪→َ, ـ→ا and ؙ→ُ;
 `madd_collapse` folds the heard madd marks (ا ۦ ۥ, dagger alif exempt), which v1.0.28
 already grades the same way, so its expected change is about zero. That is measured,
-not assumed: base moves by −2 and −3 flags, and h448's strict frame is the one place
-the expectation does not hold (+12 of 6578, 0.18%). Δ is the fold's flags minus `none`
-over the frame at the same scoring:
+not assumed. Δ is the fold's flags minus `none` over the frame at the same scoring:
 
-base — strict rare_marks -1, strict madd_collapse -3, strict all -4, shipped_default rare_marks -1, shipped_default madd_collapse -2, shipped_default all -3.
+base — strict rare_marks -2, strict madd_collapse -2, strict all -4, shipped_default rare_marks -2, shipped_default madd_collapse -1, shipped_default all -3.
 
-h448 — strict rare_marks -1, strict madd_collapse +12, strict all +11, shipped_default rare_marks -1, shipped_default madd_collapse +5, shipped_default all +4.
+h448 — strict rare_marks -1, strict madd_collapse +13, strict all +12, shipped_default rare_marks -1, shipped_default madd_collapse +9, shipped_default all +8.
 
 ### base
 
 | scoring | population | fold | flags | pages | flags/page |
 |---|---|---|---|---|---|
-| strict | frame | none | 3639 | 576 | 6.318 |
-| strict | frame | rare_marks | 3638 | 576 | 6.316 |
-| strict | frame | madd_collapse | 3636 | 576 | 6.312 |
-| strict | frame | all | 3635 | 576 | 6.311 |
-| strict | gating | none | 2133 | 421 | 5.067 |
-| strict | gating | rare_marks | 2133 | 421 | 5.067 |
-| strict | gating | madd_collapse | 2131 | 421 | 5.062 |
-| strict | gating | all | 2131 | 421 | 5.062 |
-| shipped_default | frame | none | 2991 | 576 | 5.193 |
-| shipped_default | frame | rare_marks | 2990 | 576 | 5.191 |
-| shipped_default | frame | madd_collapse | 2989 | 576 | 5.189 |
-| shipped_default | frame | all | 2988 | 576 | 5.188 |
-| shipped_default | gating | none | 1737 | 421 | 4.126 |
-| shipped_default | gating | rare_marks | 1737 | 421 | 4.126 |
-| shipped_default | gating | madd_collapse | 1736 | 421 | 4.124 |
-| shipped_default | gating | all | 1736 | 421 | 4.124 |
+| strict | frame | none | 4183 | 573 | 7.300 |
+| strict | frame | rare_marks | 4181 | 573 | 7.297 |
+| strict | frame | madd_collapse | 4181 | 573 | 7.297 |
+| strict | frame | all | 4179 | 573 | 7.293 |
+| strict | gating | none | 2410 | 421 | 5.724 |
+| strict | gating | rare_marks | 2410 | 421 | 5.724 |
+| strict | gating | madd_collapse | 2408 | 421 | 5.720 |
+| strict | gating | all | 2408 | 421 | 5.720 |
+| shipped_default | frame | none | 3446 | 573 | 6.014 |
+| shipped_default | frame | rare_marks | 3444 | 573 | 6.010 |
+| shipped_default | frame | madd_collapse | 3445 | 573 | 6.012 |
+| shipped_default | frame | all | 3443 | 573 | 6.009 |
+| shipped_default | gating | none | 1975 | 421 | 4.691 |
+| shipped_default | gating | rare_marks | 1975 | 421 | 4.691 |
+| shipped_default | gating | madd_collapse | 1974 | 421 | 4.689 |
+| shipped_default | gating | all | 1974 | 421 | 4.689 |
 
 ### h448
 
 | scoring | population | fold | flags | pages | flags/page |
 |---|---|---|---|---|---|
-| strict | frame | none | 6578 | 576 | 11.420 |
-| strict | frame | rare_marks | 6577 | 576 | 11.418 |
-| strict | frame | madd_collapse | 6590 | 576 | 11.441 |
-| strict | frame | all | 6589 | 576 | 11.439 |
-| strict | gating | none | 4022 | 421 | 9.553 |
-| strict | gating | rare_marks | 4022 | 421 | 9.553 |
-| strict | gating | madd_collapse | 4027 | 421 | 9.565 |
-| strict | gating | all | 4027 | 421 | 9.565 |
-| shipped_default | frame | none | 5860 | 576 | 10.174 |
-| shipped_default | frame | rare_marks | 5859 | 576 | 10.172 |
-| shipped_default | frame | madd_collapse | 5865 | 576 | 10.182 |
-| shipped_default | frame | all | 5864 | 576 | 10.181 |
-| shipped_default | gating | none | 3596 | 421 | 8.542 |
-| shipped_default | gating | rare_marks | 3596 | 421 | 8.542 |
-| shipped_default | gating | madd_collapse | 3597 | 421 | 8.544 |
-| shipped_default | gating | all | 3597 | 421 | 8.544 |
+| strict | frame | none | 7261 | 573 | 12.672 |
+| strict | frame | rare_marks | 7260 | 573 | 12.670 |
+| strict | frame | madd_collapse | 7274 | 573 | 12.695 |
+| strict | frame | all | 7273 | 573 | 12.693 |
+| strict | gating | none | 4417 | 421 | 10.492 |
+| strict | gating | rare_marks | 4417 | 421 | 10.492 |
+| strict | gating | madd_collapse | 4426 | 421 | 10.513 |
+| strict | gating | all | 4426 | 421 | 10.513 |
+| shipped_default | frame | none | 6419 | 573 | 11.202 |
+| shipped_default | frame | rare_marks | 6418 | 573 | 11.201 |
+| shipped_default | frame | madd_collapse | 6428 | 573 | 11.218 |
+| shipped_default | frame | all | 6427 | 573 | 11.216 |
+| shipped_default | gating | none | 3909 | 421 | 9.285 |
+| shipped_default | gating | rare_marks | 3909 | 421 | 9.285 |
+| shipped_default | gating | madd_collapse | 3916 | 421 | 9.302 |
+| shipped_default | gating | all | 3916 | 421 | 9.302 |
 
 ## strict (headline)
 
@@ -111,171 +114,171 @@ keeps at that τ, over the pages the kept items touch.
 
 | τ | population | fold | flags | pages | flags/page | kept share | catches | false flags |
 |---|---|---|---|---|---|---|---|---|
-| −∞ | frame | none | 3639 | 576 | 6.318 | 1.000 | — | — |
-| 0 | frame | none | 3482 | 576 | 6.045 | 0.957 | — | — |
-| 0.5 | frame | none | 3427 | 576 | 5.950 | 0.942 | — | — |
-| 1 | frame | none | 3358 | 576 | 5.830 | 0.923 | — | — |
-| 2 | frame | none | 3226 | 576 | 5.601 | 0.887 | — | — |
-| 3 | frame | none | 3099 | 576 | 5.380 | 0.852 | — | — |
-| 4 | frame | none | 2982 | 576 | 5.177 | 0.819 | — | — |
-| 6 | frame | none | 2755 | 576 | 4.783 | 0.757 | — | — |
-| 8 | frame | none | 2542 | 576 | 4.413 | 0.699 | — | — |
-| 12 | frame | none | 2141 | 576 | 3.717 | 0.588 | — | — |
-| −∞ | gating | none | 2133 | 421 | 5.067 | 1.000 | — | — |
-| 0 | gating | none | 2024 | 421 | 4.808 | 0.949 | — | — |
-| 0.5 | gating | none | 1989 | 421 | 4.724 | 0.932 | — | — |
-| 1 | gating | none | 1943 | 421 | 4.615 | 0.911 | — | — |
-| 2 | gating | none | 1861 | 421 | 4.420 | 0.872 | — | — |
-| 3 | gating | none | 1783 | 421 | 4.235 | 0.836 | — | — |
-| 4 | gating | none | 1713 | 421 | 4.069 | 0.803 | — | — |
-| 6 | gating | none | 1570 | 421 | 3.729 | 0.736 | — | — |
-| 8 | gating | none | 1444 | 421 | 3.430 | 0.677 | — | — |
-| 12 | gating | none | 1201 | 421 | 2.853 | 0.563 | — | — |
-| −∞ | frame | rare_marks | 3638 | 576 | 6.316 | 1.000 | — | — |
-| 0 | frame | rare_marks | 3481 | 576 | 6.043 | 0.957 | — | — |
-| 0.5 | frame | rare_marks | 3426 | 576 | 5.948 | 0.942 | — | — |
-| 1 | frame | rare_marks | 3357 | 576 | 5.828 | 0.923 | — | — |
-| 2 | frame | rare_marks | 3225 | 576 | 5.599 | 0.886 | — | — |
-| 3 | frame | rare_marks | 3098 | 576 | 5.378 | 0.852 | — | — |
-| 4 | frame | rare_marks | 2981 | 576 | 5.175 | 0.819 | — | — |
-| 6 | frame | rare_marks | 2754 | 576 | 4.781 | 0.757 | — | — |
-| 8 | frame | rare_marks | 2541 | 576 | 4.411 | 0.698 | — | — |
-| 12 | frame | rare_marks | 2140 | 576 | 3.715 | 0.588 | — | — |
-| −∞ | gating | rare_marks | 2133 | 421 | 5.067 | 1.000 | — | — |
-| 0 | gating | rare_marks | 2024 | 421 | 4.808 | 0.949 | — | — |
-| 0.5 | gating | rare_marks | 1989 | 421 | 4.724 | 0.932 | — | — |
-| 1 | gating | rare_marks | 1943 | 421 | 4.615 | 0.911 | — | — |
-| 2 | gating | rare_marks | 1861 | 421 | 4.420 | 0.872 | — | — |
-| 3 | gating | rare_marks | 1783 | 421 | 4.235 | 0.836 | — | — |
-| 4 | gating | rare_marks | 1713 | 421 | 4.069 | 0.803 | — | — |
-| 6 | gating | rare_marks | 1570 | 421 | 3.729 | 0.736 | — | — |
-| 8 | gating | rare_marks | 1444 | 421 | 3.430 | 0.677 | — | — |
-| 12 | gating | rare_marks | 1201 | 421 | 2.853 | 0.563 | — | — |
-| −∞ | frame | madd_collapse | 3636 | 576 | 6.312 | 1.000 | — | — |
-| 0 | frame | madd_collapse | 3480 | 576 | 6.042 | 0.957 | — | — |
-| 0.5 | frame | madd_collapse | 3425 | 576 | 5.946 | 0.942 | — | — |
-| 1 | frame | madd_collapse | 3356 | 576 | 5.826 | 0.923 | — | — |
-| 2 | frame | madd_collapse | 3224 | 576 | 5.597 | 0.887 | — | — |
-| 3 | frame | madd_collapse | 3097 | 576 | 5.377 | 0.852 | — | — |
-| 4 | frame | madd_collapse | 2980 | 576 | 5.174 | 0.820 | — | — |
-| 6 | frame | madd_collapse | 2753 | 576 | 4.780 | 0.757 | — | — |
-| 8 | frame | madd_collapse | 2540 | 576 | 4.410 | 0.699 | — | — |
-| 12 | frame | madd_collapse | 2137 | 576 | 3.710 | 0.588 | — | — |
-| −∞ | gating | madd_collapse | 2131 | 421 | 5.062 | 1.000 | — | — |
-| 0 | gating | madd_collapse | 2022 | 421 | 4.803 | 0.949 | — | — |
-| 0.5 | gating | madd_collapse | 1987 | 421 | 4.720 | 0.932 | — | — |
-| 1 | gating | madd_collapse | 1941 | 421 | 4.610 | 0.911 | — | — |
-| 2 | gating | madd_collapse | 1859 | 421 | 4.416 | 0.872 | — | — |
-| 3 | gating | madd_collapse | 1781 | 421 | 4.230 | 0.836 | — | — |
-| 4 | gating | madd_collapse | 1711 | 421 | 4.064 | 0.803 | — | — |
-| 6 | gating | madd_collapse | 1568 | 421 | 3.724 | 0.736 | — | — |
-| 8 | gating | madd_collapse | 1442 | 421 | 3.425 | 0.677 | — | — |
-| 12 | gating | madd_collapse | 1199 | 421 | 2.848 | 0.563 | — | — |
-| −∞ | frame | all | 3635 | 576 | 6.311 | 1.000 | — | — |
-| 0 | frame | all | 3479 | 576 | 6.040 | 0.957 | — | — |
-| 0.5 | frame | all | 3424 | 576 | 5.944 | 0.942 | — | — |
-| 1 | frame | all | 3355 | 576 | 5.825 | 0.923 | — | — |
-| 2 | frame | all | 3223 | 576 | 5.595 | 0.887 | — | — |
-| 3 | frame | all | 3096 | 576 | 5.375 | 0.852 | — | — |
-| 4 | frame | all | 2979 | 576 | 5.172 | 0.820 | — | — |
-| 6 | frame | all | 2752 | 576 | 4.778 | 0.757 | — | — |
-| 8 | frame | all | 2539 | 576 | 4.408 | 0.698 | — | — |
-| 12 | frame | all | 2136 | 576 | 3.708 | 0.588 | — | — |
-| −∞ | gating | all | 2131 | 421 | 5.062 | 1.000 | — | — |
-| 0 | gating | all | 2022 | 421 | 4.803 | 0.949 | — | — |
-| 0.5 | gating | all | 1987 | 421 | 4.720 | 0.932 | — | — |
-| 1 | gating | all | 1941 | 421 | 4.610 | 0.911 | — | — |
-| 2 | gating | all | 1859 | 421 | 4.416 | 0.872 | — | — |
-| 3 | gating | all | 1781 | 421 | 4.230 | 0.836 | — | — |
-| 4 | gating | all | 1711 | 421 | 4.064 | 0.803 | — | — |
-| 6 | gating | all | 1568 | 421 | 3.724 | 0.736 | — | — |
-| 8 | gating | all | 1442 | 421 | 3.425 | 0.677 | — | — |
-| 12 | gating | all | 1199 | 421 | 2.848 | 0.563 | — | — |
+| −∞ | frame | none | 4183 | 573 | 7.300 | 1.000 | — | — |
+| 0 | frame | none | 3977 | 573 | 6.941 | 0.951 | — | — |
+| 0.5 | frame | none | 3910 | 573 | 6.824 | 0.935 | — | — |
+| 1 | frame | none | 3823 | 573 | 6.672 | 0.914 | — | — |
+| 2 | frame | none | 3643 | 573 | 6.358 | 0.871 | — | — |
+| 3 | frame | none | 3480 | 573 | 6.073 | 0.832 | — | — |
+| 4 | frame | none | 3319 | 573 | 5.792 | 0.793 | — | — |
+| 6 | frame | none | 3011 | 573 | 5.255 | 0.720 | — | — |
+| 8 | frame | none | 2745 | 573 | 4.791 | 0.656 | — | — |
+| 12 | frame | none | 2227 | 573 | 3.887 | 0.532 | — | — |
+| −∞ | gating | none | 2410 | 421 | 5.724 | 1.000 | — | — |
+| 0 | gating | none | 2279 | 421 | 5.413 | 0.946 | — | — |
+| 0.5 | gating | none | 2235 | 421 | 5.309 | 0.927 | — | — |
+| 1 | gating | none | 2178 | 421 | 5.173 | 0.904 | — | — |
+| 2 | gating | none | 2068 | 421 | 4.912 | 0.858 | — | — |
+| 3 | gating | none | 1970 | 421 | 4.679 | 0.817 | — | — |
+| 4 | gating | none | 1879 | 421 | 4.463 | 0.780 | — | — |
+| 6 | gating | none | 1690 | 421 | 4.014 | 0.701 | — | — |
+| 8 | gating | none | 1537 | 421 | 3.651 | 0.638 | — | — |
+| 12 | gating | none | 1238 | 421 | 2.941 | 0.514 | — | — |
+| −∞ | frame | rare_marks | 4181 | 573 | 7.297 | 1.000 | — | — |
+| 0 | frame | rare_marks | 3975 | 573 | 6.937 | 0.951 | — | — |
+| 0.5 | frame | rare_marks | 3908 | 573 | 6.820 | 0.935 | — | — |
+| 1 | frame | rare_marks | 3821 | 573 | 6.668 | 0.914 | — | — |
+| 2 | frame | rare_marks | 3641 | 573 | 6.354 | 0.871 | — | — |
+| 3 | frame | rare_marks | 3478 | 573 | 6.070 | 0.832 | — | — |
+| 4 | frame | rare_marks | 3317 | 573 | 5.789 | 0.793 | — | — |
+| 6 | frame | rare_marks | 3009 | 573 | 5.251 | 0.720 | — | — |
+| 8 | frame | rare_marks | 2743 | 573 | 4.787 | 0.656 | — | — |
+| 12 | frame | rare_marks | 2225 | 573 | 3.883 | 0.532 | — | — |
+| −∞ | gating | rare_marks | 2410 | 421 | 5.724 | 1.000 | — | — |
+| 0 | gating | rare_marks | 2279 | 421 | 5.413 | 0.946 | — | — |
+| 0.5 | gating | rare_marks | 2235 | 421 | 5.309 | 0.927 | — | — |
+| 1 | gating | rare_marks | 2178 | 421 | 5.173 | 0.904 | — | — |
+| 2 | gating | rare_marks | 2068 | 421 | 4.912 | 0.858 | — | — |
+| 3 | gating | rare_marks | 1970 | 421 | 4.679 | 0.817 | — | — |
+| 4 | gating | rare_marks | 1879 | 421 | 4.463 | 0.780 | — | — |
+| 6 | gating | rare_marks | 1690 | 421 | 4.014 | 0.701 | — | — |
+| 8 | gating | rare_marks | 1537 | 421 | 3.651 | 0.638 | — | — |
+| 12 | gating | rare_marks | 1238 | 421 | 2.941 | 0.514 | — | — |
+| −∞ | frame | madd_collapse | 4181 | 573 | 7.297 | 1.000 | — | — |
+| 0 | frame | madd_collapse | 3976 | 573 | 6.939 | 0.951 | — | — |
+| 0.5 | frame | madd_collapse | 3909 | 573 | 6.822 | 0.935 | — | — |
+| 1 | frame | madd_collapse | 3822 | 573 | 6.670 | 0.914 | — | — |
+| 2 | frame | madd_collapse | 3642 | 573 | 6.356 | 0.871 | — | — |
+| 3 | frame | madd_collapse | 3479 | 573 | 6.072 | 0.832 | — | — |
+| 4 | frame | madd_collapse | 3318 | 573 | 5.791 | 0.794 | — | — |
+| 6 | frame | madd_collapse | 3009 | 573 | 5.251 | 0.720 | — | — |
+| 8 | frame | madd_collapse | 2743 | 573 | 4.787 | 0.656 | — | — |
+| 12 | frame | madd_collapse | 2224 | 573 | 3.881 | 0.532 | — | — |
+| −∞ | gating | madd_collapse | 2408 | 421 | 5.720 | 1.000 | — | — |
+| 0 | gating | madd_collapse | 2277 | 421 | 5.409 | 0.946 | — | — |
+| 0.5 | gating | madd_collapse | 2233 | 421 | 5.304 | 0.927 | — | — |
+| 1 | gating | madd_collapse | 2176 | 421 | 5.169 | 0.904 | — | — |
+| 2 | gating | madd_collapse | 2066 | 421 | 4.907 | 0.858 | — | — |
+| 3 | gating | madd_collapse | 1968 | 421 | 4.675 | 0.817 | — | — |
+| 4 | gating | madd_collapse | 1877 | 421 | 4.458 | 0.779 | — | — |
+| 6 | gating | madd_collapse | 1688 | 421 | 4.010 | 0.701 | — | — |
+| 8 | gating | madd_collapse | 1535 | 421 | 3.646 | 0.637 | — | — |
+| 12 | gating | madd_collapse | 1236 | 421 | 2.936 | 0.513 | — | — |
+| −∞ | frame | all | 4179 | 573 | 7.293 | 1.000 | — | — |
+| 0 | frame | all | 3974 | 573 | 6.935 | 0.951 | — | — |
+| 0.5 | frame | all | 3907 | 573 | 6.818 | 0.935 | — | — |
+| 1 | frame | all | 3820 | 573 | 6.667 | 0.914 | — | — |
+| 2 | frame | all | 3640 | 573 | 6.353 | 0.871 | — | — |
+| 3 | frame | all | 3477 | 573 | 6.068 | 0.832 | — | — |
+| 4 | frame | all | 3316 | 573 | 5.787 | 0.793 | — | — |
+| 6 | frame | all | 3007 | 573 | 5.248 | 0.720 | — | — |
+| 8 | frame | all | 2741 | 573 | 4.784 | 0.656 | — | — |
+| 12 | frame | all | 2222 | 573 | 3.878 | 0.532 | — | — |
+| −∞ | gating | all | 2408 | 421 | 5.720 | 1.000 | — | — |
+| 0 | gating | all | 2277 | 421 | 5.409 | 0.946 | — | — |
+| 0.5 | gating | all | 2233 | 421 | 5.304 | 0.927 | — | — |
+| 1 | gating | all | 2176 | 421 | 5.169 | 0.904 | — | — |
+| 2 | gating | all | 2066 | 421 | 4.907 | 0.858 | — | — |
+| 3 | gating | all | 1968 | 421 | 4.675 | 0.817 | — | — |
+| 4 | gating | all | 1877 | 421 | 4.458 | 0.779 | — | — |
+| 6 | gating | all | 1688 | 421 | 4.010 | 0.701 | — | — |
+| 8 | gating | all | 1535 | 421 | 3.646 | 0.637 | — | — |
+| 12 | gating | all | 1236 | 421 | 2.936 | 0.513 | — | — |
 
 ### h448
 
 | τ | population | fold | flags | pages | flags/page | kept share | catches | false flags |
 |---|---|---|---|---|---|---|---|---|
-| −∞ | frame | none | 6578 | 576 | 11.420 | 1.000 | — | — |
-| 0 | frame | none | 6391 | 576 | 11.095 | 0.972 | — | — |
-| 0.5 | frame | none | 6330 | 576 | 10.990 | 0.962 | — | — |
-| 1 | frame | none | 6269 | 576 | 10.884 | 0.953 | — | — |
-| 2 | frame | none | 6113 | 576 | 10.613 | 0.929 | — | — |
-| 3 | frame | none | 5888 | 576 | 10.222 | 0.895 | — | — |
-| 4 | frame | none | 5642 | 576 | 9.795 | 0.858 | — | — |
-| 6 | frame | none | 5106 | 576 | 8.865 | 0.776 | — | — |
-| 8 | frame | none | 4592 | 576 | 7.972 | 0.698 | — | — |
-| 12 | frame | none | 3665 | 576 | 6.363 | 0.557 | — | — |
-| −∞ | gating | none | 4022 | 421 | 9.553 | 1.000 | — | — |
-| 0 | gating | none | 3886 | 421 | 9.230 | 0.966 | — | — |
-| 0.5 | gating | none | 3848 | 421 | 9.140 | 0.957 | — | — |
-| 1 | gating | none | 3802 | 421 | 9.031 | 0.945 | — | — |
-| 2 | gating | none | 3701 | 421 | 8.791 | 0.920 | — | — |
-| 3 | gating | none | 3543 | 421 | 8.416 | 0.881 | — | — |
-| 4 | gating | none | 3385 | 421 | 8.040 | 0.842 | — | — |
-| 6 | gating | none | 3025 | 421 | 7.185 | 0.752 | — | — |
-| 8 | gating | none | 2671 | 421 | 6.344 | 0.664 | — | — |
-| 12 | gating | none | 2095 | 421 | 4.976 | 0.521 | — | — |
-| −∞ | frame | rare_marks | 6577 | 576 | 11.418 | 1.000 | — | — |
-| 0 | frame | rare_marks | 6390 | 576 | 11.094 | 0.972 | — | — |
-| 0.5 | frame | rare_marks | 6329 | 576 | 10.988 | 0.962 | — | — |
-| 1 | frame | rare_marks | 6268 | 576 | 10.882 | 0.953 | — | — |
-| 2 | frame | rare_marks | 6112 | 576 | 10.611 | 0.929 | — | — |
-| 3 | frame | rare_marks | 5887 | 576 | 10.220 | 0.895 | — | — |
-| 4 | frame | rare_marks | 5641 | 576 | 9.793 | 0.858 | — | — |
-| 6 | frame | rare_marks | 5105 | 576 | 8.863 | 0.776 | — | — |
-| 8 | frame | rare_marks | 4591 | 576 | 7.970 | 0.698 | — | — |
-| 12 | frame | rare_marks | 3664 | 576 | 6.361 | 0.557 | — | — |
-| −∞ | gating | rare_marks | 4022 | 421 | 9.553 | 1.000 | — | — |
-| 0 | gating | rare_marks | 3886 | 421 | 9.230 | 0.966 | — | — |
-| 0.5 | gating | rare_marks | 3848 | 421 | 9.140 | 0.957 | — | — |
-| 1 | gating | rare_marks | 3802 | 421 | 9.031 | 0.945 | — | — |
-| 2 | gating | rare_marks | 3701 | 421 | 8.791 | 0.920 | — | — |
-| 3 | gating | rare_marks | 3543 | 421 | 8.416 | 0.881 | — | — |
-| 4 | gating | rare_marks | 3385 | 421 | 8.040 | 0.842 | — | — |
-| 6 | gating | rare_marks | 3025 | 421 | 7.185 | 0.752 | — | — |
-| 8 | gating | rare_marks | 2671 | 421 | 6.344 | 0.664 | — | — |
-| 12 | gating | rare_marks | 2095 | 421 | 4.976 | 0.521 | — | — |
-| −∞ | frame | madd_collapse | 6590 | 576 | 11.441 | 1.000 | — | — |
-| 0 | frame | madd_collapse | 6403 | 576 | 11.116 | 0.972 | — | — |
-| 0.5 | frame | madd_collapse | 6342 | 576 | 11.010 | 0.962 | — | — |
-| 1 | frame | madd_collapse | 6281 | 576 | 10.905 | 0.953 | — | — |
-| 2 | frame | madd_collapse | 6124 | 576 | 10.632 | 0.929 | — | — |
-| 3 | frame | madd_collapse | 5900 | 576 | 10.243 | 0.895 | — | — |
-| 4 | frame | madd_collapse | 5655 | 576 | 9.818 | 0.858 | — | — |
-| 6 | frame | madd_collapse | 5121 | 576 | 8.891 | 0.777 | — | — |
-| 8 | frame | madd_collapse | 4608 | 576 | 8.000 | 0.699 | — | — |
-| 12 | frame | madd_collapse | 3679 | 576 | 6.387 | 0.558 | — | — |
-| −∞ | gating | madd_collapse | 4027 | 421 | 9.565 | 1.000 | — | — |
-| 0 | gating | madd_collapse | 3892 | 421 | 9.245 | 0.966 | — | — |
-| 0.5 | gating | madd_collapse | 3854 | 421 | 9.154 | 0.957 | — | — |
-| 1 | gating | madd_collapse | 3808 | 421 | 9.045 | 0.946 | — | — |
-| 2 | gating | madd_collapse | 3707 | 421 | 8.805 | 0.921 | — | — |
-| 3 | gating | madd_collapse | 3550 | 421 | 8.432 | 0.882 | — | — |
-| 4 | gating | madd_collapse | 3393 | 421 | 8.059 | 0.843 | — | — |
-| 6 | gating | madd_collapse | 3036 | 421 | 7.211 | 0.754 | — | — |
-| 8 | gating | madd_collapse | 2682 | 421 | 6.371 | 0.666 | — | — |
-| 12 | gating | madd_collapse | 2108 | 421 | 5.007 | 0.523 | — | — |
-| −∞ | frame | all | 6589 | 576 | 11.439 | 1.000 | — | — |
-| 0 | frame | all | 6402 | 576 | 11.115 | 0.972 | — | — |
-| 0.5 | frame | all | 6341 | 576 | 11.009 | 0.962 | — | — |
-| 1 | frame | all | 6280 | 576 | 10.903 | 0.953 | — | — |
-| 2 | frame | all | 6123 | 576 | 10.630 | 0.929 | — | — |
-| 3 | frame | all | 5899 | 576 | 10.241 | 0.895 | — | — |
-| 4 | frame | all | 5654 | 576 | 9.816 | 0.858 | — | — |
-| 6 | frame | all | 5120 | 576 | 8.889 | 0.777 | — | — |
-| 8 | frame | all | 4607 | 576 | 7.998 | 0.699 | — | — |
-| 12 | frame | all | 3678 | 576 | 6.385 | 0.558 | — | — |
-| −∞ | gating | all | 4027 | 421 | 9.565 | 1.000 | — | — |
-| 0 | gating | all | 3892 | 421 | 9.245 | 0.966 | — | — |
-| 0.5 | gating | all | 3854 | 421 | 9.154 | 0.957 | — | — |
-| 1 | gating | all | 3808 | 421 | 9.045 | 0.946 | — | — |
-| 2 | gating | all | 3707 | 421 | 8.805 | 0.921 | — | — |
-| 3 | gating | all | 3550 | 421 | 8.432 | 0.882 | — | — |
-| 4 | gating | all | 3393 | 421 | 8.059 | 0.843 | — | — |
-| 6 | gating | all | 3036 | 421 | 7.211 | 0.754 | — | — |
-| 8 | gating | all | 2682 | 421 | 6.371 | 0.666 | — | — |
-| 12 | gating | all | 2108 | 421 | 5.007 | 0.523 | — | — |
+| −∞ | frame | none | 7261 | 573 | 12.672 | 1.000 | — | — |
+| 0 | frame | none | 6979 | 573 | 12.180 | 0.961 | — | — |
+| 0.5 | frame | none | 6895 | 573 | 12.033 | 0.950 | — | — |
+| 1 | frame | none | 6808 | 573 | 11.881 | 0.938 | — | — |
+| 2 | frame | none | 6597 | 573 | 11.513 | 0.909 | — | — |
+| 3 | frame | none | 6308 | 573 | 11.009 | 0.869 | — | — |
+| 4 | frame | none | 6001 | 573 | 10.473 | 0.826 | — | — |
+| 6 | frame | none | 5332 | 573 | 9.305 | 0.734 | — | — |
+| 8 | frame | none | 4738 | 573 | 8.269 | 0.653 | — | — |
+| 12 | frame | none | 3666 | 573 | 6.398 | 0.505 | — | — |
+| −∞ | gating | none | 4417 | 421 | 10.492 | 1.000 | — | — |
+| 0 | gating | none | 4229 | 421 | 10.045 | 0.957 | — | — |
+| 0.5 | gating | none | 4179 | 421 | 9.926 | 0.946 | — | — |
+| 1 | gating | none | 4118 | 421 | 9.781 | 0.932 | — | — |
+| 2 | gating | none | 3981 | 421 | 9.456 | 0.901 | — | — |
+| 3 | gating | none | 3788 | 421 | 8.998 | 0.858 | — | — |
+| 4 | gating | none | 3588 | 421 | 8.523 | 0.812 | — | — |
+| 6 | gating | none | 3144 | 421 | 7.468 | 0.712 | — | — |
+| 8 | gating | none | 2746 | 421 | 6.523 | 0.622 | — | — |
+| 12 | gating | none | 2083 | 421 | 4.948 | 0.472 | — | — |
+| −∞ | frame | rare_marks | 7260 | 573 | 12.670 | 1.000 | — | — |
+| 0 | frame | rare_marks | 6978 | 573 | 12.178 | 0.961 | — | — |
+| 0.5 | frame | rare_marks | 6894 | 573 | 12.031 | 0.950 | — | — |
+| 1 | frame | rare_marks | 6807 | 573 | 11.880 | 0.938 | — | — |
+| 2 | frame | rare_marks | 6596 | 573 | 11.511 | 0.909 | — | — |
+| 3 | frame | rare_marks | 6307 | 573 | 11.007 | 0.869 | — | — |
+| 4 | frame | rare_marks | 6000 | 573 | 10.471 | 0.826 | — | — |
+| 6 | frame | rare_marks | 5331 | 573 | 9.304 | 0.734 | — | — |
+| 8 | frame | rare_marks | 4737 | 573 | 8.267 | 0.652 | — | — |
+| 12 | frame | rare_marks | 3665 | 573 | 6.396 | 0.505 | — | — |
+| −∞ | gating | rare_marks | 4417 | 421 | 10.492 | 1.000 | — | — |
+| 0 | gating | rare_marks | 4229 | 421 | 10.045 | 0.957 | — | — |
+| 0.5 | gating | rare_marks | 4179 | 421 | 9.926 | 0.946 | — | — |
+| 1 | gating | rare_marks | 4118 | 421 | 9.781 | 0.932 | — | — |
+| 2 | gating | rare_marks | 3981 | 421 | 9.456 | 0.901 | — | — |
+| 3 | gating | rare_marks | 3788 | 421 | 8.998 | 0.858 | — | — |
+| 4 | gating | rare_marks | 3588 | 421 | 8.523 | 0.812 | — | — |
+| 6 | gating | rare_marks | 3144 | 421 | 7.468 | 0.712 | — | — |
+| 8 | gating | rare_marks | 2746 | 421 | 6.523 | 0.622 | — | — |
+| 12 | gating | rare_marks | 2083 | 421 | 4.948 | 0.472 | — | — |
+| −∞ | frame | madd_collapse | 7274 | 573 | 12.695 | 1.000 | — | — |
+| 0 | frame | madd_collapse | 6991 | 573 | 12.201 | 0.961 | — | — |
+| 0.5 | frame | madd_collapse | 6908 | 573 | 12.056 | 0.950 | — | — |
+| 1 | frame | madd_collapse | 6821 | 573 | 11.904 | 0.938 | — | — |
+| 2 | frame | madd_collapse | 6610 | 573 | 11.536 | 0.909 | — | — |
+| 3 | frame | madd_collapse | 6321 | 573 | 11.031 | 0.869 | — | — |
+| 4 | frame | madd_collapse | 6014 | 573 | 10.496 | 0.827 | — | — |
+| 6 | frame | madd_collapse | 5346 | 573 | 9.330 | 0.735 | — | — |
+| 8 | frame | madd_collapse | 4750 | 573 | 8.290 | 0.653 | — | — |
+| 12 | frame | madd_collapse | 3673 | 573 | 6.410 | 0.505 | — | — |
+| −∞ | gating | madd_collapse | 4426 | 421 | 10.513 | 1.000 | — | — |
+| 0 | gating | madd_collapse | 4237 | 421 | 10.064 | 0.957 | — | — |
+| 0.5 | gating | madd_collapse | 4187 | 421 | 9.945 | 0.946 | — | — |
+| 1 | gating | madd_collapse | 4126 | 421 | 9.800 | 0.932 | — | — |
+| 2 | gating | madd_collapse | 3989 | 421 | 9.475 | 0.901 | — | — |
+| 3 | gating | madd_collapse | 3796 | 421 | 9.017 | 0.858 | — | — |
+| 4 | gating | madd_collapse | 3596 | 421 | 8.542 | 0.812 | — | — |
+| 6 | gating | madd_collapse | 3153 | 421 | 7.489 | 0.712 | — | — |
+| 8 | gating | madd_collapse | 2754 | 421 | 6.542 | 0.622 | — | — |
+| 12 | gating | madd_collapse | 2090 | 421 | 4.964 | 0.472 | — | — |
+| −∞ | frame | all | 7273 | 573 | 12.693 | 1.000 | — | — |
+| 0 | frame | all | 6990 | 573 | 12.199 | 0.961 | — | — |
+| 0.5 | frame | all | 6907 | 573 | 12.054 | 0.950 | — | — |
+| 1 | frame | all | 6820 | 573 | 11.902 | 0.938 | — | — |
+| 2 | frame | all | 6609 | 573 | 11.534 | 0.909 | — | — |
+| 3 | frame | all | 6320 | 573 | 11.030 | 0.869 | — | — |
+| 4 | frame | all | 6013 | 573 | 10.494 | 0.827 | — | — |
+| 6 | frame | all | 5345 | 573 | 9.328 | 0.735 | — | — |
+| 8 | frame | all | 4749 | 573 | 8.288 | 0.653 | — | — |
+| 12 | frame | all | 3672 | 573 | 6.408 | 0.505 | — | — |
+| −∞ | gating | all | 4426 | 421 | 10.513 | 1.000 | — | — |
+| 0 | gating | all | 4237 | 421 | 10.064 | 0.957 | — | — |
+| 0.5 | gating | all | 4187 | 421 | 9.945 | 0.946 | — | — |
+| 1 | gating | all | 4126 | 421 | 9.800 | 0.932 | — | — |
+| 2 | gating | all | 3989 | 421 | 9.475 | 0.901 | — | — |
+| 3 | gating | all | 3796 | 421 | 9.017 | 0.858 | — | — |
+| 4 | gating | all | 3596 | 421 | 8.542 | 0.812 | — | — |
+| 6 | gating | all | 3153 | 421 | 7.489 | 0.712 | — | — |
+| 8 | gating | all | 2754 | 421 | 6.542 | 0.622 | — | — |
+| 12 | gating | all | 2090 | 421 | 4.964 | 0.472 | — | — |
 
 ## shipped_default (secondary)
 
@@ -285,168 +288,168 @@ The shipped default grading, for continuity with what the app grades today.
 
 | τ | population | fold | flags | pages | flags/page | kept share | catches | false flags |
 |---|---|---|---|---|---|---|---|---|
-| −∞ | frame | none | 2991 | 576 | 5.193 | 1.000 | — | — |
-| 0 | frame | none | 2867 | 576 | 4.977 | 0.959 | — | — |
-| 0.5 | frame | none | 2820 | 576 | 4.896 | 0.943 | — | — |
-| 1 | frame | none | 2766 | 576 | 4.802 | 0.925 | — | — |
-| 2 | frame | none | 2659 | 576 | 4.616 | 0.889 | — | — |
-| 3 | frame | none | 2564 | 576 | 4.451 | 0.857 | — | — |
-| 4 | frame | none | 2467 | 576 | 4.283 | 0.825 | — | — |
-| 6 | frame | none | 2293 | 576 | 3.981 | 0.767 | — | — |
-| 8 | frame | none | 2131 | 576 | 3.700 | 0.712 | — | — |
-| 12 | frame | none | 1826 | 576 | 3.170 | 0.610 | — | — |
-| −∞ | gating | none | 1737 | 421 | 4.126 | 1.000 | — | — |
-| 0 | gating | none | 1652 | 421 | 3.924 | 0.951 | — | — |
-| 0.5 | gating | none | 1625 | 421 | 3.860 | 0.936 | — | — |
-| 1 | gating | none | 1590 | 421 | 3.777 | 0.915 | — | — |
-| 2 | gating | none | 1527 | 421 | 3.627 | 0.879 | — | — |
-| 3 | gating | none | 1467 | 421 | 3.485 | 0.845 | — | — |
-| 4 | gating | none | 1406 | 421 | 3.340 | 0.809 | — | — |
-| 6 | gating | none | 1298 | 421 | 3.083 | 0.747 | — | — |
-| 8 | gating | none | 1200 | 421 | 2.850 | 0.691 | — | — |
-| 12 | gating | none | 1015 | 421 | 2.411 | 0.584 | — | — |
-| −∞ | frame | rare_marks | 2990 | 576 | 5.191 | 1.000 | — | — |
-| 0 | frame | rare_marks | 2866 | 576 | 4.976 | 0.959 | — | — |
-| 0.5 | frame | rare_marks | 2819 | 576 | 4.894 | 0.943 | — | — |
-| 1 | frame | rare_marks | 2765 | 576 | 4.800 | 0.925 | — | — |
-| 2 | frame | rare_marks | 2658 | 576 | 4.615 | 0.889 | — | — |
-| 3 | frame | rare_marks | 2563 | 576 | 4.450 | 0.857 | — | — |
-| 4 | frame | rare_marks | 2466 | 576 | 4.281 | 0.825 | — | — |
-| 6 | frame | rare_marks | 2292 | 576 | 3.979 | 0.767 | — | — |
-| 8 | frame | rare_marks | 2130 | 576 | 3.698 | 0.712 | — | — |
-| 12 | frame | rare_marks | 1825 | 576 | 3.168 | 0.610 | — | — |
-| −∞ | gating | rare_marks | 1737 | 421 | 4.126 | 1.000 | — | — |
-| 0 | gating | rare_marks | 1652 | 421 | 3.924 | 0.951 | — | — |
-| 0.5 | gating | rare_marks | 1625 | 421 | 3.860 | 0.936 | — | — |
-| 1 | gating | rare_marks | 1590 | 421 | 3.777 | 0.915 | — | — |
-| 2 | gating | rare_marks | 1527 | 421 | 3.627 | 0.879 | — | — |
-| 3 | gating | rare_marks | 1467 | 421 | 3.485 | 0.845 | — | — |
-| 4 | gating | rare_marks | 1406 | 421 | 3.340 | 0.809 | — | — |
-| 6 | gating | rare_marks | 1298 | 421 | 3.083 | 0.747 | — | — |
-| 8 | gating | rare_marks | 1200 | 421 | 2.850 | 0.691 | — | — |
-| 12 | gating | rare_marks | 1015 | 421 | 2.411 | 0.584 | — | — |
-| −∞ | frame | madd_collapse | 2989 | 576 | 5.189 | 1.000 | — | — |
-| 0 | frame | madd_collapse | 2866 | 576 | 4.976 | 0.959 | — | — |
-| 0.5 | frame | madd_collapse | 2819 | 576 | 4.894 | 0.943 | — | — |
-| 1 | frame | madd_collapse | 2765 | 576 | 4.800 | 0.925 | — | — |
-| 2 | frame | madd_collapse | 2658 | 576 | 4.615 | 0.889 | — | — |
-| 3 | frame | madd_collapse | 2563 | 576 | 4.450 | 0.857 | — | — |
-| 4 | frame | madd_collapse | 2466 | 576 | 4.281 | 0.825 | — | — |
-| 6 | frame | madd_collapse | 2292 | 576 | 3.979 | 0.767 | — | — |
-| 8 | frame | madd_collapse | 2130 | 576 | 3.698 | 0.713 | — | — |
-| 12 | frame | madd_collapse | 1822 | 576 | 3.163 | 0.610 | — | — |
-| −∞ | gating | madd_collapse | 1736 | 421 | 4.124 | 1.000 | — | — |
-| 0 | gating | madd_collapse | 1651 | 421 | 3.922 | 0.951 | — | — |
-| 0.5 | gating | madd_collapse | 1624 | 421 | 3.857 | 0.935 | — | — |
-| 1 | gating | madd_collapse | 1589 | 421 | 3.774 | 0.915 | — | — |
-| 2 | gating | madd_collapse | 1526 | 421 | 3.625 | 0.879 | — | — |
-| 3 | gating | madd_collapse | 1466 | 421 | 3.482 | 0.844 | — | — |
-| 4 | gating | madd_collapse | 1405 | 421 | 3.337 | 0.809 | — | — |
-| 6 | gating | madd_collapse | 1297 | 421 | 3.081 | 0.747 | — | — |
-| 8 | gating | madd_collapse | 1199 | 421 | 2.848 | 0.691 | — | — |
-| 12 | gating | madd_collapse | 1013 | 421 | 2.406 | 0.584 | — | — |
-| −∞ | frame | all | 2988 | 576 | 5.188 | 1.000 | — | — |
-| 0 | frame | all | 2865 | 576 | 4.974 | 0.959 | — | — |
-| 0.5 | frame | all | 2818 | 576 | 4.892 | 0.943 | — | — |
-| 1 | frame | all | 2764 | 576 | 4.799 | 0.925 | — | — |
-| 2 | frame | all | 2657 | 576 | 4.613 | 0.889 | — | — |
-| 3 | frame | all | 2562 | 576 | 4.448 | 0.857 | — | — |
-| 4 | frame | all | 2465 | 576 | 4.280 | 0.825 | — | — |
-| 6 | frame | all | 2291 | 576 | 3.977 | 0.767 | — | — |
-| 8 | frame | all | 2129 | 576 | 3.696 | 0.713 | — | — |
-| 12 | frame | all | 1821 | 576 | 3.161 | 0.609 | — | — |
-| −∞ | gating | all | 1736 | 421 | 4.124 | 1.000 | — | — |
-| 0 | gating | all | 1651 | 421 | 3.922 | 0.951 | — | — |
-| 0.5 | gating | all | 1624 | 421 | 3.857 | 0.935 | — | — |
-| 1 | gating | all | 1589 | 421 | 3.774 | 0.915 | — | — |
-| 2 | gating | all | 1526 | 421 | 3.625 | 0.879 | — | — |
-| 3 | gating | all | 1466 | 421 | 3.482 | 0.844 | — | — |
-| 4 | gating | all | 1405 | 421 | 3.337 | 0.809 | — | — |
-| 6 | gating | all | 1297 | 421 | 3.081 | 0.747 | — | — |
-| 8 | gating | all | 1199 | 421 | 2.848 | 0.691 | — | — |
-| 12 | gating | all | 1013 | 421 | 2.406 | 0.584 | — | — |
+| −∞ | frame | none | 3446 | 573 | 6.014 | 1.000 | — | — |
+| 0 | frame | none | 3277 | 573 | 5.719 | 0.951 | — | — |
+| 0.5 | frame | none | 3222 | 573 | 5.623 | 0.935 | — | — |
+| 1 | frame | none | 3158 | 573 | 5.511 | 0.916 | — | — |
+| 2 | frame | none | 3011 | 573 | 5.255 | 0.874 | — | — |
+| 3 | frame | none | 2883 | 573 | 5.031 | 0.837 | — | — |
+| 4 | frame | none | 2750 | 573 | 4.799 | 0.798 | — | — |
+| 6 | frame | none | 2513 | 573 | 4.386 | 0.729 | — | — |
+| 8 | frame | none | 2308 | 573 | 4.028 | 0.670 | — | — |
+| 12 | frame | none | 1911 | 573 | 3.335 | 0.555 | — | — |
+| −∞ | gating | none | 1975 | 421 | 4.691 | 1.000 | — | — |
+| 0 | gating | none | 1869 | 421 | 4.439 | 0.946 | — | — |
+| 0.5 | gating | none | 1835 | 421 | 4.359 | 0.929 | — | — |
+| 1 | gating | none | 1794 | 421 | 4.261 | 0.908 | — | — |
+| 2 | gating | none | 1708 | 421 | 4.057 | 0.865 | — | — |
+| 3 | gating | none | 1629 | 421 | 3.869 | 0.825 | — | — |
+| 4 | gating | none | 1550 | 421 | 3.682 | 0.785 | — | — |
+| 6 | gating | none | 1406 | 421 | 3.340 | 0.712 | — | — |
+| 8 | gating | none | 1283 | 421 | 3.048 | 0.650 | — | — |
+| 12 | gating | none | 1056 | 421 | 2.508 | 0.535 | — | — |
+| −∞ | frame | rare_marks | 3444 | 573 | 6.010 | 1.000 | — | — |
+| 0 | frame | rare_marks | 3275 | 573 | 5.716 | 0.951 | — | — |
+| 0.5 | frame | rare_marks | 3220 | 573 | 5.620 | 0.935 | — | — |
+| 1 | frame | rare_marks | 3156 | 573 | 5.508 | 0.916 | — | — |
+| 2 | frame | rare_marks | 3009 | 573 | 5.251 | 0.874 | — | — |
+| 3 | frame | rare_marks | 2881 | 573 | 5.028 | 0.837 | — | — |
+| 4 | frame | rare_marks | 2748 | 573 | 4.796 | 0.798 | — | — |
+| 6 | frame | rare_marks | 2511 | 573 | 4.382 | 0.729 | — | — |
+| 8 | frame | rare_marks | 2306 | 573 | 4.024 | 0.670 | — | — |
+| 12 | frame | rare_marks | 1909 | 573 | 3.332 | 0.554 | — | — |
+| −∞ | gating | rare_marks | 1975 | 421 | 4.691 | 1.000 | — | — |
+| 0 | gating | rare_marks | 1869 | 421 | 4.439 | 0.946 | — | — |
+| 0.5 | gating | rare_marks | 1835 | 421 | 4.359 | 0.929 | — | — |
+| 1 | gating | rare_marks | 1794 | 421 | 4.261 | 0.908 | — | — |
+| 2 | gating | rare_marks | 1708 | 421 | 4.057 | 0.865 | — | — |
+| 3 | gating | rare_marks | 1629 | 421 | 3.869 | 0.825 | — | — |
+| 4 | gating | rare_marks | 1550 | 421 | 3.682 | 0.785 | — | — |
+| 6 | gating | rare_marks | 1406 | 421 | 3.340 | 0.712 | — | — |
+| 8 | gating | rare_marks | 1283 | 421 | 3.048 | 0.650 | — | — |
+| 12 | gating | rare_marks | 1056 | 421 | 2.508 | 0.535 | — | — |
+| −∞ | frame | madd_collapse | 3445 | 573 | 6.012 | 1.000 | — | — |
+| 0 | frame | madd_collapse | 3277 | 573 | 5.719 | 0.951 | — | — |
+| 0.5 | frame | madd_collapse | 3222 | 573 | 5.623 | 0.935 | — | — |
+| 1 | frame | madd_collapse | 3158 | 573 | 5.511 | 0.917 | — | — |
+| 2 | frame | madd_collapse | 3011 | 573 | 5.255 | 0.874 | — | — |
+| 3 | frame | madd_collapse | 2883 | 573 | 5.031 | 0.837 | — | — |
+| 4 | frame | madd_collapse | 2750 | 573 | 4.799 | 0.798 | — | — |
+| 6 | frame | madd_collapse | 2512 | 573 | 4.384 | 0.729 | — | — |
+| 8 | frame | madd_collapse | 2307 | 573 | 4.026 | 0.670 | — | — |
+| 12 | frame | madd_collapse | 1908 | 573 | 3.330 | 0.554 | — | — |
+| −∞ | gating | madd_collapse | 1974 | 421 | 4.689 | 1.000 | — | — |
+| 0 | gating | madd_collapse | 1868 | 421 | 4.437 | 0.946 | — | — |
+| 0.5 | gating | madd_collapse | 1834 | 421 | 4.356 | 0.929 | — | — |
+| 1 | gating | madd_collapse | 1793 | 421 | 4.259 | 0.908 | — | — |
+| 2 | gating | madd_collapse | 1707 | 421 | 4.055 | 0.865 | — | — |
+| 3 | gating | madd_collapse | 1628 | 421 | 3.867 | 0.825 | — | — |
+| 4 | gating | madd_collapse | 1549 | 421 | 3.679 | 0.785 | — | — |
+| 6 | gating | madd_collapse | 1405 | 421 | 3.337 | 0.712 | — | — |
+| 8 | gating | madd_collapse | 1282 | 421 | 3.045 | 0.649 | — | — |
+| 12 | gating | madd_collapse | 1054 | 421 | 2.504 | 0.534 | — | — |
+| −∞ | frame | all | 3443 | 573 | 6.009 | 1.000 | — | — |
+| 0 | frame | all | 3275 | 573 | 5.716 | 0.951 | — | — |
+| 0.5 | frame | all | 3220 | 573 | 5.620 | 0.935 | — | — |
+| 1 | frame | all | 3156 | 573 | 5.508 | 0.917 | — | — |
+| 2 | frame | all | 3009 | 573 | 5.251 | 0.874 | — | — |
+| 3 | frame | all | 2881 | 573 | 5.028 | 0.837 | — | — |
+| 4 | frame | all | 2748 | 573 | 4.796 | 0.798 | — | — |
+| 6 | frame | all | 2510 | 573 | 4.380 | 0.729 | — | — |
+| 8 | frame | all | 2305 | 573 | 4.023 | 0.669 | — | — |
+| 12 | frame | all | 1906 | 573 | 3.326 | 0.554 | — | — |
+| −∞ | gating | all | 1974 | 421 | 4.689 | 1.000 | — | — |
+| 0 | gating | all | 1868 | 421 | 4.437 | 0.946 | — | — |
+| 0.5 | gating | all | 1834 | 421 | 4.356 | 0.929 | — | — |
+| 1 | gating | all | 1793 | 421 | 4.259 | 0.908 | — | — |
+| 2 | gating | all | 1707 | 421 | 4.055 | 0.865 | — | — |
+| 3 | gating | all | 1628 | 421 | 3.867 | 0.825 | — | — |
+| 4 | gating | all | 1549 | 421 | 3.679 | 0.785 | — | — |
+| 6 | gating | all | 1405 | 421 | 3.337 | 0.712 | — | — |
+| 8 | gating | all | 1282 | 421 | 3.045 | 0.649 | — | — |
+| 12 | gating | all | 1054 | 421 | 2.504 | 0.534 | — | — |
 
 ### h448
 
 | τ | population | fold | flags | pages | flags/page | kept share | catches | false flags |
 |---|---|---|---|---|---|---|---|---|
-| −∞ | frame | none | 5860 | 576 | 10.174 | 1.000 | — | — |
-| 0 | frame | none | 5699 | 576 | 9.894 | 0.973 | — | — |
-| 0.5 | frame | none | 5646 | 576 | 9.802 | 0.963 | — | — |
-| 1 | frame | none | 5595 | 576 | 9.714 | 0.955 | — | — |
-| 2 | frame | none | 5466 | 576 | 9.490 | 0.933 | — | — |
-| 3 | frame | none | 5277 | 576 | 9.161 | 0.901 | — | — |
-| 4 | frame | none | 5060 | 576 | 8.785 | 0.863 | — | — |
-| 6 | frame | none | 4611 | 576 | 8.005 | 0.787 | — | — |
-| 8 | frame | none | 4163 | 576 | 7.227 | 0.710 | — | — |
-| 12 | frame | none | 3356 | 576 | 5.826 | 0.573 | — | — |
-| −∞ | gating | none | 3596 | 421 | 8.542 | 1.000 | — | — |
-| 0 | gating | none | 3480 | 421 | 8.266 | 0.968 | — | — |
-| 0.5 | gating | none | 3445 | 421 | 8.183 | 0.958 | — | — |
-| 1 | gating | none | 3408 | 421 | 8.095 | 0.948 | — | — |
-| 2 | gating | none | 3326 | 421 | 7.900 | 0.925 | — | — |
-| 3 | gating | none | 3191 | 421 | 7.580 | 0.887 | — | — |
-| 4 | gating | none | 3049 | 421 | 7.242 | 0.848 | — | — |
-| 6 | gating | none | 2740 | 421 | 6.508 | 0.762 | — | — |
-| 8 | gating | none | 2422 | 421 | 5.753 | 0.674 | — | — |
-| 12 | gating | none | 1919 | 421 | 4.558 | 0.534 | — | — |
-| −∞ | frame | rare_marks | 5859 | 576 | 10.172 | 1.000 | — | — |
-| 0 | frame | rare_marks | 5698 | 576 | 9.892 | 0.973 | — | — |
-| 0.5 | frame | rare_marks | 5645 | 576 | 9.800 | 0.963 | — | — |
-| 1 | frame | rare_marks | 5594 | 576 | 9.712 | 0.955 | — | — |
-| 2 | frame | rare_marks | 5465 | 576 | 9.488 | 0.933 | — | — |
-| 3 | frame | rare_marks | 5276 | 576 | 9.160 | 0.900 | — | — |
-| 4 | frame | rare_marks | 5059 | 576 | 8.783 | 0.863 | — | — |
-| 6 | frame | rare_marks | 4610 | 576 | 8.003 | 0.787 | — | — |
-| 8 | frame | rare_marks | 4162 | 576 | 7.226 | 0.710 | — | — |
-| 12 | frame | rare_marks | 3355 | 576 | 5.825 | 0.573 | — | — |
-| −∞ | gating | rare_marks | 3596 | 421 | 8.542 | 1.000 | — | — |
-| 0 | gating | rare_marks | 3480 | 421 | 8.266 | 0.968 | — | — |
-| 0.5 | gating | rare_marks | 3445 | 421 | 8.183 | 0.958 | — | — |
-| 1 | gating | rare_marks | 3408 | 421 | 8.095 | 0.948 | — | — |
-| 2 | gating | rare_marks | 3326 | 421 | 7.900 | 0.925 | — | — |
-| 3 | gating | rare_marks | 3191 | 421 | 7.580 | 0.887 | — | — |
-| 4 | gating | rare_marks | 3049 | 421 | 7.242 | 0.848 | — | — |
-| 6 | gating | rare_marks | 2740 | 421 | 6.508 | 0.762 | — | — |
-| 8 | gating | rare_marks | 2422 | 421 | 5.753 | 0.674 | — | — |
-| 12 | gating | rare_marks | 1919 | 421 | 4.558 | 0.534 | — | — |
-| −∞ | frame | madd_collapse | 5865 | 576 | 10.182 | 1.000 | — | — |
-| 0 | frame | madd_collapse | 5706 | 576 | 9.906 | 0.973 | — | — |
-| 0.5 | frame | madd_collapse | 5653 | 576 | 9.814 | 0.964 | — | — |
-| 1 | frame | madd_collapse | 5602 | 576 | 9.726 | 0.955 | — | — |
-| 2 | frame | madd_collapse | 5472 | 576 | 9.500 | 0.933 | — | — |
-| 3 | frame | madd_collapse | 5283 | 576 | 9.172 | 0.901 | — | — |
-| 4 | frame | madd_collapse | 5067 | 576 | 8.797 | 0.864 | — | — |
-| 6 | frame | madd_collapse | 4622 | 576 | 8.024 | 0.788 | — | — |
-| 8 | frame | madd_collapse | 4175 | 576 | 7.248 | 0.712 | — | — |
-| 12 | frame | madd_collapse | 3368 | 576 | 5.847 | 0.574 | — | — |
-| −∞ | gating | madd_collapse | 3597 | 421 | 8.544 | 1.000 | — | — |
-| 0 | gating | madd_collapse | 3484 | 421 | 8.276 | 0.969 | — | — |
-| 0.5 | gating | madd_collapse | 3449 | 421 | 8.192 | 0.959 | — | — |
-| 1 | gating | madd_collapse | 3412 | 421 | 8.105 | 0.949 | — | — |
-| 2 | gating | madd_collapse | 3330 | 421 | 7.910 | 0.926 | — | — |
-| 3 | gating | madd_collapse | 3195 | 421 | 7.589 | 0.888 | — | — |
-| 4 | gating | madd_collapse | 3054 | 421 | 7.254 | 0.849 | — | — |
-| 6 | gating | madd_collapse | 2749 | 421 | 6.530 | 0.764 | — | — |
-| 8 | gating | madd_collapse | 2432 | 421 | 5.777 | 0.676 | — | — |
-| 12 | gating | madd_collapse | 1931 | 421 | 4.587 | 0.537 | — | — |
-| −∞ | frame | all | 5864 | 576 | 10.181 | 1.000 | — | — |
-| 0 | frame | all | 5705 | 576 | 9.905 | 0.973 | — | — |
-| 0.5 | frame | all | 5652 | 576 | 9.812 | 0.964 | — | — |
-| 1 | frame | all | 5601 | 576 | 9.724 | 0.955 | — | — |
-| 2 | frame | all | 5471 | 576 | 9.498 | 0.933 | — | — |
-| 3 | frame | all | 5282 | 576 | 9.170 | 0.901 | — | — |
-| 4 | frame | all | 5066 | 576 | 8.795 | 0.864 | — | — |
-| 6 | frame | all | 4621 | 576 | 8.023 | 0.788 | — | — |
-| 8 | frame | all | 4174 | 576 | 7.247 | 0.712 | — | — |
-| 12 | frame | all | 3367 | 576 | 5.845 | 0.574 | — | — |
-| −∞ | gating | all | 3597 | 421 | 8.544 | 1.000 | — | — |
-| 0 | gating | all | 3484 | 421 | 8.276 | 0.969 | — | — |
-| 0.5 | gating | all | 3449 | 421 | 8.192 | 0.959 | — | — |
-| 1 | gating | all | 3412 | 421 | 8.105 | 0.949 | — | — |
-| 2 | gating | all | 3330 | 421 | 7.910 | 0.926 | — | — |
-| 3 | gating | all | 3195 | 421 | 7.589 | 0.888 | — | — |
-| 4 | gating | all | 3054 | 421 | 7.254 | 0.849 | — | — |
-| 6 | gating | all | 2749 | 421 | 6.530 | 0.764 | — | — |
-| 8 | gating | all | 2432 | 421 | 5.777 | 0.676 | — | — |
-| 12 | gating | all | 1931 | 421 | 4.587 | 0.537 | — | — |
+| −∞ | frame | none | 6419 | 573 | 11.202 | 1.000 | — | — |
+| 0 | frame | none | 6170 | 573 | 10.768 | 0.961 | — | — |
+| 0.5 | frame | none | 6102 | 573 | 10.649 | 0.951 | — | — |
+| 1 | frame | none | 6030 | 573 | 10.524 | 0.939 | — | — |
+| 2 | frame | none | 5860 | 573 | 10.227 | 0.913 | — | — |
+| 3 | frame | none | 5611 | 573 | 9.792 | 0.874 | — | — |
+| 4 | frame | none | 5342 | 573 | 9.323 | 0.832 | — | — |
+| 6 | frame | none | 4789 | 573 | 8.358 | 0.746 | — | — |
+| 8 | frame | none | 4276 | 573 | 7.462 | 0.666 | — | — |
+| 12 | frame | none | 3344 | 573 | 5.836 | 0.521 | — | — |
+| −∞ | gating | none | 3909 | 421 | 9.285 | 1.000 | — | — |
+| 0 | gating | none | 3746 | 421 | 8.898 | 0.958 | — | — |
+| 0.5 | gating | none | 3703 | 421 | 8.796 | 0.947 | — | — |
+| 1 | gating | none | 3655 | 421 | 8.682 | 0.935 | — | — |
+| 2 | gating | none | 3542 | 421 | 8.413 | 0.906 | — | — |
+| 3 | gating | none | 3374 | 421 | 8.014 | 0.863 | — | — |
+| 4 | gating | none | 3198 | 421 | 7.596 | 0.818 | — | — |
+| 6 | gating | none | 2820 | 421 | 6.698 | 0.721 | — | — |
+| 8 | gating | none | 2469 | 421 | 5.865 | 0.632 | — | — |
+| 12 | gating | none | 1896 | 421 | 4.504 | 0.485 | — | — |
+| −∞ | frame | rare_marks | 6418 | 573 | 11.201 | 1.000 | — | — |
+| 0 | frame | rare_marks | 6169 | 573 | 10.766 | 0.961 | — | — |
+| 0.5 | frame | rare_marks | 6101 | 573 | 10.647 | 0.951 | — | — |
+| 1 | frame | rare_marks | 6029 | 573 | 10.522 | 0.939 | — | — |
+| 2 | frame | rare_marks | 5859 | 573 | 10.225 | 0.913 | — | — |
+| 3 | frame | rare_marks | 5610 | 573 | 9.791 | 0.874 | — | — |
+| 4 | frame | rare_marks | 5341 | 573 | 9.321 | 0.832 | — | — |
+| 6 | frame | rare_marks | 4788 | 573 | 8.356 | 0.746 | — | — |
+| 8 | frame | rare_marks | 4275 | 573 | 7.461 | 0.666 | — | — |
+| 12 | frame | rare_marks | 3343 | 573 | 5.834 | 0.521 | — | — |
+| −∞ | gating | rare_marks | 3909 | 421 | 9.285 | 1.000 | — | — |
+| 0 | gating | rare_marks | 3746 | 421 | 8.898 | 0.958 | — | — |
+| 0.5 | gating | rare_marks | 3703 | 421 | 8.796 | 0.947 | — | — |
+| 1 | gating | rare_marks | 3655 | 421 | 8.682 | 0.935 | — | — |
+| 2 | gating | rare_marks | 3542 | 421 | 8.413 | 0.906 | — | — |
+| 3 | gating | rare_marks | 3374 | 421 | 8.014 | 0.863 | — | — |
+| 4 | gating | rare_marks | 3198 | 421 | 7.596 | 0.818 | — | — |
+| 6 | gating | rare_marks | 2820 | 421 | 6.698 | 0.721 | — | — |
+| 8 | gating | rare_marks | 2469 | 421 | 5.865 | 0.632 | — | — |
+| 12 | gating | rare_marks | 1896 | 421 | 4.504 | 0.485 | — | — |
+| −∞ | frame | madd_collapse | 6428 | 573 | 11.218 | 1.000 | — | — |
+| 0 | frame | madd_collapse | 6180 | 573 | 10.785 | 0.961 | — | — |
+| 0.5 | frame | madd_collapse | 6112 | 573 | 10.667 | 0.951 | — | — |
+| 1 | frame | madd_collapse | 6040 | 573 | 10.541 | 0.940 | — | — |
+| 2 | frame | madd_collapse | 5870 | 573 | 10.244 | 0.913 | — | — |
+| 3 | frame | madd_collapse | 5620 | 573 | 9.808 | 0.874 | — | — |
+| 4 | frame | madd_collapse | 5351 | 573 | 9.339 | 0.832 | — | — |
+| 6 | frame | madd_collapse | 4801 | 573 | 8.379 | 0.747 | — | — |
+| 8 | frame | madd_collapse | 4288 | 573 | 7.483 | 0.667 | — | — |
+| 12 | frame | madd_collapse | 3352 | 573 | 5.850 | 0.521 | — | — |
+| −∞ | gating | madd_collapse | 3916 | 421 | 9.302 | 1.000 | — | — |
+| 0 | gating | madd_collapse | 3754 | 421 | 8.917 | 0.959 | — | — |
+| 0.5 | gating | madd_collapse | 3711 | 421 | 8.815 | 0.948 | — | — |
+| 1 | gating | madd_collapse | 3663 | 421 | 8.701 | 0.935 | — | — |
+| 2 | gating | madd_collapse | 3550 | 421 | 8.432 | 0.907 | — | — |
+| 3 | gating | madd_collapse | 3381 | 421 | 8.031 | 0.863 | — | — |
+| 4 | gating | madd_collapse | 3205 | 421 | 7.613 | 0.818 | — | — |
+| 6 | gating | madd_collapse | 2829 | 421 | 6.720 | 0.722 | — | — |
+| 8 | gating | madd_collapse | 2479 | 421 | 5.888 | 0.633 | — | — |
+| 12 | gating | madd_collapse | 1904 | 421 | 4.523 | 0.486 | — | — |
+| −∞ | frame | all | 6427 | 573 | 11.216 | 1.000 | — | — |
+| 0 | frame | all | 6179 | 573 | 10.784 | 0.961 | — | — |
+| 0.5 | frame | all | 6111 | 573 | 10.665 | 0.951 | — | — |
+| 1 | frame | all | 6039 | 573 | 10.539 | 0.940 | — | — |
+| 2 | frame | all | 5869 | 573 | 10.243 | 0.913 | — | — |
+| 3 | frame | all | 5619 | 573 | 9.806 | 0.874 | — | — |
+| 4 | frame | all | 5350 | 573 | 9.337 | 0.832 | — | — |
+| 6 | frame | all | 4800 | 573 | 8.377 | 0.747 | — | — |
+| 8 | frame | all | 4287 | 573 | 7.482 | 0.667 | — | — |
+| 12 | frame | all | 3351 | 573 | 5.848 | 0.521 | — | — |
+| −∞ | gating | all | 3916 | 421 | 9.302 | 1.000 | — | — |
+| 0 | gating | all | 3754 | 421 | 8.917 | 0.959 | — | — |
+| 0.5 | gating | all | 3711 | 421 | 8.815 | 0.948 | — | — |
+| 1 | gating | all | 3663 | 421 | 8.701 | 0.935 | — | — |
+| 2 | gating | all | 3550 | 421 | 8.432 | 0.907 | — | — |
+| 3 | gating | all | 3381 | 421 | 8.031 | 0.863 | — | — |
+| 4 | gating | all | 3205 | 421 | 7.613 | 0.818 | — | — |
+| 6 | gating | all | 2829 | 421 | 6.720 | 0.722 | — | — |
+| 8 | gating | all | 2479 | 421 | 5.888 | 0.633 | — | — |
+| 12 | gating | all | 1904 | 421 | 4.523 | 0.486 | — | — |

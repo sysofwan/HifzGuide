@@ -1,0 +1,236 @@
+{
+  "count": 20,
+  "excluded_reciters": [
+    32,
+    45,
+    51,
+    65,
+    66,
+    78,
+    79,
+    101,
+    435,
+    518,
+    586,
+    720
+  ],
+  "items": 40,
+  "pairs": 20,
+  "reciters": 14,
+  "refused": {
+    "not_periodic": 1
+  },
+  "residual_voiced": {
+    "vowel_run:tadabur_spk0050_S22_A96_c8d094ce_000014.wav:65:decoy": {
+      "periods": 13.49,
+      "samples": 1336
+    },
+    "vowel_run:tadabur_spk0050_S22_A96_c8d094ce_000014.wav:65:edit": {
+      "periods": 5.41,
+      "samples": 536
+    },
+    "vowel_run:tadabur_spk0142_S10_A112_30b1e4cb_000001.wav:42:decoy": {
+      "periods": 25.88,
+      "samples": 1656
+    },
+    "vowel_run:tadabur_spk0142_S10_A112_30b1e4cb_000001.wav:42:edit": {
+      "periods": 18.38,
+      "samples": 1176
+    },
+    "vowel_run:tadabur_spk0142_S38_A60_5f3a96f8_000001.wav:118:decoy": {
+      "periods": 33.12,
+      "samples": 1656
+    },
+    "vowel_run:tadabur_spk0142_S38_A60_5f3a96f8_000001.wav:118:edit": {
+      "periods": 25.12,
+      "samples": 1256
+    },
+    "vowel_run:tadabur_spk0222_S20_A99_4a1b3eaf_000009.wav:34:decoy": {
+      "periods": 16.29,
+      "samples": 1336
+    },
+    "vowel_run:tadabur_spk0222_S20_A99_4a1b3eaf_000009.wav:34:edit": {
+      "periods": 11.41,
+      "samples": 936
+    },
+    "vowel_run:tadabur_spk0377_S20_A84_6249358a_000001.wav:23:decoy": {
+      "periods": 18.02,
+      "samples": 1496
+    },
+    "vowel_run:tadabur_spk0377_S20_A84_6249358a_000001.wav:23:edit": {
+      "periods": 0.0,
+      "samples": 0
+    },
+    "vowel_run:tadabur_spk0389_S1_A272_20765fdb_000008.wav:111:decoy": {
+      "periods": 5.01,
+      "samples": 696
+    },
+    "vowel_run:tadabur_spk0389_S1_A272_20765fdb_000008.wav:111:edit": {
+      "periods": 3.28,
+      "samples": 456
+    },
+    "vowel_run:tadabur_spk0389_S1_A284_20765fdb_000014.wav:82:decoy": {
+      "periods": 11.42,
+      "samples": 1096
+    },
+    "vowel_run:tadabur_spk0389_S1_A284_20765fdb_000014.wav:82:edit": {
+      "periods": 8.08,
+      "samples": 776
+    },
+    "vowel_run:tadabur_spk0424_S3_A50_2a303c4c_000002.wav:50:decoy": {
+      "periods": 11.21,
+      "samples": 1256
+    },
+    "vowel_run:tadabur_spk0424_S3_A50_2a303c4c_000002.wav:50:edit": {
+      "periods": 4.79,
+      "samples": 536
+    },
+    "vowel_run:tadabur_spk0424_S69_A4_93ab1524_000002.wav:19:decoy": {
+      "periods": 13.69,
+      "samples": 1656
+    },
+    "vowel_run:tadabur_spk0424_S69_A4_93ab1524_000002.wav:19:edit": {
+      "periods": 4.43,
+      "samples": 536
+    },
+    "vowel_run:tadabur_spk0428_S22_A91_94299d52_000001.wav:179:decoy": {
+      "periods": 15.42,
+      "samples": 1496
+    },
+    "vowel_run:tadabur_spk0428_S22_A91_94299d52_000001.wav:179:edit": {
+      "periods": 0.0,
+      "samples": 0
+    },
+    "vowel_run:tadabur_spk0536_S26_A17_1cb12912_000012.wav:2:decoy": {
+      "periods": 12.79,
+      "samples": 1496
+    },
+    "vowel_run:tadabur_spk0536_S26_A17_1cb12912_000012.wav:2:edit": {
+      "periods": 6.63,
+      "samples": 776
+    },
+    "vowel_run:tadabur_spk0536_S26_A22_1cb12912_000014.wav:4:decoy": {
+      "periods": 14.52,
+      "samples": 1336
+    },
+    "vowel_run:tadabur_spk0536_S26_A22_1cb12912_000014.wav:4:edit": {
+      "periods": 8.43,
+      "samples": 776
+    },
+    "vowel_run:tadabur_spk0543_S17_A47_ce9f8d4a_000001.wav:48:decoy": {
+      "periods": 13.75,
+      "samples": 1416
+    },
+    "vowel_run:tadabur_spk0543_S17_A47_ce9f8d4a_000001.wav:48:edit": {
+      "periods": 5.98,
+      "samples": 616
+    },
+    "vowel_run:tadabur_spk0635_S49_A30_6f25bded_000002.wav:45:decoy": {
+      "periods": 28.64,
+      "samples": 1976
+    },
+    "vowel_run:tadabur_spk0635_S49_A30_6f25bded_000002.wav:45:edit": {
+      "periods": 27.48,
+      "samples": 1896
+    },
+    "vowel_run:tadabur_spk0687_S2_A55_0f1c4fd0_000000.wav:223:decoy": {
+      "periods": 11.82,
+      "samples": 1336
+    },
+    "vowel_run:tadabur_spk0687_S2_A55_0f1c4fd0_000000.wav:223:edit": {
+      "periods": 5.45,
+      "samples": 616
+    },
+    "vowel_run:tadabur_spk0687_S2_A61_0f1c4fd0_000006.wav:182:decoy": {
+      "periods": 3.68,
+      "samples": 456
+    },
+    "vowel_run:tadabur_spk0687_S2_A61_0f1c4fd0_000006.wav:182:edit": {
+      "periods": 3.68,
+      "samples": 456
+    },
+    "vowel_run:tadabur_spk0705_S51_A22_329ecf66_000001.wav:26:decoy": {
+      "periods": 16.97,
+      "samples": 1256
+    },
+    "vowel_run:tadabur_spk0705_S51_A22_329ecf66_000001.wav:26:edit": {
+      "periods": 26.7,
+      "samples": 1976
+    },
+    "vowel_run:tadabur_spk0714_S66_A17_51a30696_000017.wav:70:decoy": {
+      "periods": 15.72,
+      "samples": 1336
+    },
+    "vowel_run:tadabur_spk0714_S66_A17_51a30696_000017.wav:70:edit": {
+      "periods": 10.07,
+      "samples": 856
+    },
+    "vowel_run:tadabur_spk0714_S66_A29_51a30696_000027.wav:66:decoy": {
+      "periods": 10.34,
+      "samples": 1096
+    },
+    "vowel_run:tadabur_spk0714_S66_A29_51a30696_000027.wav:66:edit": {
+      "periods": 7.32,
+      "samples": 776
+    },
+    "vowel_run:tadabur_spk0740_S20_A99_be6614ca_000010.wav:34:decoy": {
+      "periods": 18.7,
+      "samples": 1496
+    },
+    "vowel_run:tadabur_spk0740_S20_A99_be6614ca_000010.wav:34:edit": {
+      "periods": 9.7,
+      "samples": 776
+    }
+  },
+  "salt": "issue-379-plant-v2-v1",
+  "staged_clips": [
+    "tadabur_spk0428_S22_A91_94299d52_000001.wav",
+    "tadabur_spk0714_S66_A17_51a30696_000017.wav",
+    "tadabur_spk0424_S69_A4_93ab1524_000002.wav",
+    "tadabur_spk0389_S1_A272_20765fdb_000008.wav",
+    "tadabur_spk0142_S38_A60_5f3a96f8_000001.wav",
+    "tadabur_spk0536_S26_A17_1cb12912_000012.wav",
+    "tadabur_spk0705_S51_A22_329ecf66_000001.wav",
+    "tadabur_spk0536_S26_A22_1cb12912_000014.wav",
+    "tadabur_spk0222_S20_A99_4a1b3eaf_000009.wav",
+    "tadabur_spk0714_S66_A29_51a30696_000027.wav",
+    "tadabur_spk0424_S3_A50_2a303c4c_000002.wav",
+    "tadabur_spk0129_S68_A9_0e7fd9b4_000000.wav",
+    "tadabur_spk0687_S2_A55_0f1c4fd0_000000.wav",
+    "tadabur_spk0635_S49_A30_6f25bded_000002.wav",
+    "tadabur_spk0389_S1_A284_20765fdb_000014.wav",
+    "tadabur_spk0142_S10_A112_30b1e4cb_000001.wav",
+    "tadabur_spk0740_S20_A99_be6614ca_000010.wav",
+    "tadabur_spk0050_S22_A96_c8d094ce_000014.wav",
+    "tadabur_spk0687_S2_A61_0f1c4fd0_000006.wav",
+    "tadabur_spk0377_S20_A84_6249358a_000001.wav",
+    "tadabur_spk0543_S17_A47_ce9f8d4a_000001.wav"
+  ],
+  "tier2_used": false,
+  "unresolved_not_hafs_ids": [
+    "synthetic_edit:6e872005df0ff52f3dff"
+  ],
+  "walked_clips": [
+    "tadabur_spk0428_S22_A91_94299d52_000001.wav",
+    "tadabur_spk0714_S66_A17_51a30696_000017.wav",
+    "tadabur_spk0424_S69_A4_93ab1524_000002.wav",
+    "tadabur_spk0389_S1_A272_20765fdb_000008.wav",
+    "tadabur_spk0142_S38_A60_5f3a96f8_000001.wav",
+    "tadabur_spk0536_S26_A17_1cb12912_000012.wav",
+    "tadabur_spk0705_S51_A22_329ecf66_000001.wav",
+    "tadabur_spk0536_S26_A22_1cb12912_000014.wav",
+    "tadabur_spk0222_S20_A99_4a1b3eaf_000009.wav",
+    "tadabur_spk0714_S66_A29_51a30696_000027.wav",
+    "tadabur_spk0424_S3_A50_2a303c4c_000002.wav",
+    "tadabur_spk0129_S68_A9_0e7fd9b4_000000.wav",
+    "tadabur_spk0687_S2_A55_0f1c4fd0_000000.wav",
+    "tadabur_spk0635_S49_A30_6f25bded_000002.wav",
+    "tadabur_spk0389_S1_A284_20765fdb_000014.wav",
+    "tadabur_spk0142_S10_A112_30b1e4cb_000001.wav",
+    "tadabur_spk0740_S20_A99_be6614ca_000010.wav",
+    "tadabur_spk0050_S22_A96_c8d094ce_000014.wav",
+    "tadabur_spk0687_S2_A61_0f1c4fd0_000006.wav",
+    "tadabur_spk0377_S20_A84_6249358a_000001.wav",
+    "tadabur_spk0543_S17_A47_ce9f8d4a_000001.wav"
+  ]
+}

@@ -10,19 +10,23 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from tadabur import plant_v2
+from tadabur import plant_v2, plant_v2_redecode
 from tadabur.listening_session import NATURAL, UNNATURAL, Verdict, write_verdicts
 from tadabur.plant_sites import plan_plants
 from tadabur.planted_edits import TRAIN
 from tadabur.planted_edits_admission import read_admission
 from tadabur.planted_fixtures import UNSEEN_SHARD
 from tadabur.plant_v2_fixtures import ONE_SITE, vowel_recitation
+from tadabur.resegment import BASE_TEACHER
 from tadabur.synthetic_edit_plan import EDIT, Token
 from tadabur.synthetic_edits import evaluation_reciters
+from tadabur.tlog_ident import BASE_REVISION
 from tadabur.test_plant_v2 import (
     _empty_verdicts,
     _free_reciter,
@@ -33,8 +37,11 @@ from tadabur.test_plant_v2 import (
     _walk,
 )
 from tadabur.truth_sites import SUKUN, load_truth_sites
+from training import decoding, lineage
 
 VOWEL = 3
+#: The repo root, for the committed provenance's repo-relative input paths.
+REPO = Path(__file__).resolve().parents[2]
 
 
 def _roles(out: Path) -> dict[str, str]:
@@ -175,3 +182,87 @@ def test_the_residual_reads_zero_below_its_frame_and_the_whole_frame_above_it():
     assert plant_v2.residual_voiced_samples(v.samples, onset, onset + 320) == 0
     assert plant_v2.residual_voiced_samples(
         v.samples, onset, onset + plant_v2.WINDOW) == plant_v2.WINDOW
+
+
+# --- the committed run's provenance and re-decode ---------------------------------------
+
+
+def test_the_redecode_answers_whether_the_vowel_was_heard_or_is_unanchored():
+    # Carrier X at index 2, its vowel v at 3; the plant's label drops the vowel.
+    plant = {"reference": "abXvcd", "labelled_reference": "abXcd", "reference_index": 2}
+    assert plant_v2_redecode.vowel_heard(plant, "abXcd") is False
+    decoy = {"reference": "abXvcd", "labelled_reference": "abXvcd", "reference_index": 2}
+    assert plant_v2_redecode.vowel_heard(decoy, "abXvcd") is True
+    # The join moved the carrier out of any run with two characters either side.
+    assert plant_v2_redecode.vowel_heard(plant, "abYcd") is None
+
+
+def test_the_redecode_pins_the_recorded_base_revision(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    item = {"item_id": "vowel_run:x.wav:2:edit", "role": "edit",
+            "reference": "abXvcd", "labelled_reference": "abXcd", "reference_index": 2,
+            "output": {"audio_filename": "a.wav", "audio_sha256": "0" * 64}}
+    (run / "plants.jsonl").write_text(json.dumps(item) + "\n", encoding="utf-8")
+    monkeypatch.setattr(plant_v2_redecode, "audio_sha256", lambda path: "0" * 64)
+    monkeypatch.setattr(plant_v2_redecode, "read_audio", lambda path, dtype: (None, 16000))
+    calls = {}
+
+    class FakeDecoder:
+        def decode_spans(self, spans):
+            return ["abXcd"]
+
+        def fingerprint(self, mode):
+            return SimpleNamespace(as_dict=lambda: {"model": "fake"})
+
+    def load(model_ref, device, **kwargs):
+        calls.update(model_ref=model_ref, device=device, **kwargs)
+        return FakeDecoder()
+
+    monkeypatch.setattr(decoding.Decoder, "load", staticmethod(load))
+    record = plant_v2_redecode.re_decode(run, "cpu")
+    assert calls["model_ref"] == BASE_TEACHER
+    assert calls["revision"] == BASE_REVISION
+    assert calls["weights_dtype"] == "fp32"
+    assert record["items"][item["item_id"]]["vowel_heard"] is False
+
+
+def test_the_committed_provenance_pins_the_inputs_outputs_and_lineage():
+    root = Path(__file__).parent / "plant_v2"
+    record = json.loads((root / "provenance.json").read_text(encoding="utf-8"))
+    lineage.require_clean(record)
+    (teacher,) = record["parents"]
+    assert teacher == lineage.base_parent(teacher["hub_revision"])
+    assert teacher["hub_revision"] == BASE_REVISION
+    outputs = record["outputs"]
+    for name, digest in outputs.items():
+        if name != "audio":
+            assert lineage.sha256_file(root / name) == digest
+    assert lineage.sha256_file(root / "SHA256SUMS") == outputs["audio"]["sha256sums"]
+    for spec in record["inputs"].values():
+        assert lineage.sha256_file(REPO / spec["path"]) == spec["sha256"]
+    summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+    assert record["exclusions"]["reciters"] == summary["excluded_reciters"]
+    assert record["exclusions"]["unresolved_not_hafs_ids"] == summary["unresolved_not_hafs_ids"]
+    teacher_check = json.loads((root / "teacher_check.json").read_text(encoding="utf-8"))
+    assert record["teacher_check"]["decode_fingerprint"] == teacher_check["decode_fingerprint"]
+
+
+# --- the readout command ---------------------------------------------------------------
+
+
+def test_the_readout_command_reads_the_v2_paths_and_writes_the_gate(tmp_path, monkeypatch):
+    base = _free_reciter()
+    _, timed, words, audio = _stage(tmp_path, monkeypatch, [base + i for i in range(3)])
+    out = _generate(tmp_path, monkeypatch, "out", timed, words, audio,
+                    _empty_verdicts(tmp_path), count=3)
+    verdicts = tmp_path / "answered.jsonl"
+    write_verdicts(_answered(out), verdicts)
+    destination = tmp_path / "readout.json"
+    monkeypatch.setattr(sys, "argv", [
+        "plant_v2", "readout", "--verdicts", str(verdicts),
+        "--worklist", str(out / "blind_check.jsonl"), "--plants", str(out / "plants.jsonl"),
+        "--count", "3", "--out", str(destination)])
+    plant_v2.main()
+    assert json.loads(destination.read_text(encoding="utf-8")) == plant_v2.readout(
+        verdicts, out / "blind_check.jsonl", out / "plants.jsonl", count=3)

@@ -91,101 +91,6 @@
       }
     }
   },
-  "by_position": {
-    "first": {
-      "decoys": {
-        "admission_rate": null,
-        "admitted": 0,
-        "heard": 0,
-        "pending": 0,
-        "rejected": {
-          "unclear": 0,
-          "unnatural": 0,
-          "wrong_mark": 0
-        }
-      },
-      "pairs": {
-        "admission_rate": null,
-        "admitted": 0,
-        "heard": 0,
-        "pairs": 0
-      },
-      "plant_count": 0,
-      "plants": {
-        "admission_rate": null,
-        "admitted": 0,
-        "heard": 0,
-        "pending": 0,
-        "rejected": {
-          "unclear": 0,
-          "unnatural": 0,
-          "wrong_mark": 0
-        }
-      }
-    },
-    "last": {
-      "decoys": {
-        "admission_rate": null,
-        "admitted": 0,
-        "heard": 0,
-        "pending": 0,
-        "rejected": {
-          "unclear": 0,
-          "unnatural": 0,
-          "wrong_mark": 0
-        }
-      },
-      "pairs": {
-        "admission_rate": null,
-        "admitted": 0,
-        "heard": 0,
-        "pairs": 0
-      },
-      "plant_count": 0,
-      "plants": {
-        "admission_rate": null,
-        "admitted": 0,
-        "heard": 0,
-        "pending": 0,
-        "rejected": {
-          "unclear": 0,
-          "unnatural": 0,
-          "wrong_mark": 0
-        }
-      }
-    },
-    "middle": {
-      "decoys": {
-        "admission_rate": 0.9569,
-        "admitted": 111,
-        "heard": 116,
-        "pending": 0,
-        "rejected": {
-          "unclear": 0,
-          "unnatural": 2,
-          "wrong_mark": 3
-        }
-      },
-      "pairs": {
-        "admission_rate": 0.0,
-        "admitted": 0,
-        "heard": 116,
-        "pairs": 116
-      },
-      "plant_count": 116,
-      "plants": {
-        "admission_rate": 0.0259,
-        "admitted": 3,
-        "heard": 116,
-        "pending": 0,
-        "rejected": {
-          "unclear": 3,
-          "unnatural": 1,
-          "wrong_mark": 109
-        }
-      }
-    }
-  },
   "decoys": {
     "admission_rate": 0.9569,
     "admitted": 111,
@@ -195,21 +100,6 @@
       "unclear": 0,
       "unnatural": 2,
       "wrong_mark": 3
-    }
-  },
-  "not_hafs": {
-    "decoys": {
-      "admitted": 4,
-      "noted": 4
-    },
-    "items": 6,
-    "pairs": {
-      "admitted": 0,
-      "noted": 4
-    },
-    "plants": {
-      "admitted": 0,
-      "noted": 2
     }
   },
   "pairs": {
@@ -227,38 +117,6 @@
       "unclear": 3,
       "unnatural": 1,
       "wrong_mark": 109
-    }
-  },
-  "plants_by_heard": {
-    "damma": {
-      "admitted": 0,
-      "heard_as_prescribed": 21,
-      "plants": 21
-    },
-    "fatha": {
-      "admitted": 0,
-      "heard_as_prescribed": 62,
-      "plants": 62
-    },
-    "kasra": {
-      "admitted": 0,
-      "heard_as_prescribed": 26,
-      "plants": 26
-    },
-    "pending": {
-      "admitted": 0,
-      "heard_as_prescribed": 0,
-      "plants": 0
-    },
-    "sukun": {
-      "admitted": 3,
-      "heard_as_prescribed": 0,
-      "plants": 4
-    },
-    "unclear": {
-      "admitted": 0,
-      "heard_as_prescribed": 0,
-      "plants": 3
     }
   },
   "verdicts_sha256": "81494c4513f5ba298e65e77f1e0ea132a5cb369c203c89e844705f6cd184450b"

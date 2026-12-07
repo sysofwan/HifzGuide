@@ -1,4 +1,4 @@
-# The #343 eval sitting: verdicts, admission and the train-half path
+# The #343 eval sitting: verdicts, admission and the negative result
 
 The owner judged the eval half's 232 items (116 pairs) on 2026-12-06 at
 `http://10.0.1.195:8003`, served in worklist order. The session is blind to plant vs decoy
@@ -35,74 +35,33 @@ Per haraka:
 | kasra | 26 | 0 | 0 | 26 |
 | damma | 24 | 0 | 3 | 21 |
 
-The plants heard as sukun were four: three damma pairs (their decoys were also heard as
-sukun) and one fatha plant heard as sukun but unnatural. With the other plants heard as a
-haraka or `unclear`, no pair has both items admitted. No pair was relabelled.
+## Why the plants failed
 
-## The planted vowel's position in its word
+The plant crops one CTC step, not the vowel. `plan_plants` sets the crop to
+`syllable().haraka` — the teacher's 40 ms emission of V1, one step of the CTC grid — and the
+vowel's nucleus and tail lie in the blank frames after it. On the 184 train pairs the C1→C2
+span is a median 200 ms (p10 160 ms, p90 320 ms), so the plant removes about a fifth of the
+audio in which the vowel is heard; the decoy removes about half that.
 
-The owner's changelog note: usually only a word's first or last vowel differs between ayat, so
-a middle vowel is the predictable one. Each manifest row carries its reference and word
-offsets; the reader takes the crop vowel's rank among its word's harakat.
+The ear agrees. The owner heard the prescribed haraka in 109 of the 116 plants, sukun in 4
+and `unclear` in 3; the decoys were heard as prescribed in 113. The four sukun plants are
+three damma pairs whose decoys were also heard as sukun and one fatha plant heard unnatural —
+reciter or quality noise, not a working plant. The memory caveat below does not explain the
+result.
 
-| position | plants | plant admitted | decoys | decoy admitted | pairs | pair admitted |
-|---|---:|---:|---:|---:|---:|---:|
-| first | 0 | 0 | 0 | 0 | 0 | 0 |
-| middle | 116 | 3 | 116 | 111 | 116 | 0 |
-| last | 0 | 0 | 0 | 0 | 0 | 0 |
+## Train half suspended: v1 plants are not training material (owner 2026-12-06)
 
-Every site is a window `C0 V0 C1 V1 C2 V2` inside one word, so V1 always has a vowel (V0)
-before it and one (V2) after it: every planted vowel this generator makes is a middle vowel.
-The sitting's items are therefore entirely the "predictable" middle vowels, and the first/last
-half of the hypothesis is untested here. Reported, not reweighted.
-
-## What the owner heard on the plants
-
-| heard | plants | admitted | heard as the prescribed haraka |
-|---|---:|---:|---:|
-| sukun | 4 | 3 | 0 |
-| fatha | 62 | 0 | 62 |
-| kasra | 26 | 0 | 26 |
-| damma | 21 | 0 | 21 |
-| unclear | 3 | 0 | 0 |
-| pending | 0 | 0 | 0 |
-
-All 109 plants heard as a haraka were heard as exactly the haraka their source reference
-prescribes — none was heard as another haraka. This is the pattern the owner's caveat predicts,
-and it is measured, not corrected.
-
-## The not-Hafs notes
-
-Six verdict notes deny the recitation is Hafs ("not hafs" ×4, "Not hafs" ×2), on four pairs:
-two plants (both rejected, one heard `unclear` and one heard its haraka and unnatural) and four
-decoys (all admitted). None of the four pairs is admitted.
-
-| | noted | admitted |
-|---|---:|---:|
-| plants | 2 | 0 |
-| decoys | 4 | 4 |
-| pairs | 4 | 0 |
-
-The owner-confirmed rule does not exclude these items, so they stay in every count above;
-excluding them under the canonical `not_hafs` rule would not change the admitted-pair count
-(0).
-
-## The train half (ruling 6): path (B)
-
-The eval plant admission rate is 3/116 = 2.6%, far below the 90% bar for path (A). The train
-half therefore takes path **(B)**: the owner hears every one of the 184 train pairs (368
-items); the base-teacher screen and its seeded 30-pair audit are not used. Train admission
-remains the #346 prerequisite.
+Path (B) is cancelled: the owner does not hear the 184 train pairs and they are never labelled
+sukun. A plant keeps most of its vowel, so training on it would teach the sukun arm to fire on
+vowels — the false-flag direction the PRD exists to fix. #341's deliberate takes carry the
+dropped-vowel catch; the v2 whole-vowel crop pilot is a separate, non-blocking try.
 
 ## The owner's caveat, verbatim
 
 > Note that may affect eveluation, I can guess some of the tashkeel based on memory so I know
 > if a tashkeel sounds wrong.
 
-Expectation can bias the listening toward the haraka the owner remembers: a decoy's shortened
-vowel or a plant's dropped one may be heard as the correct haraka because that is what the
-ayah should have, which is consistent with 111 decoys heard as their prescribed haraka and
-only 4 plants heard as sukun.
+The owner reports the vowel audible in the plants; the timing confirms the generator left it in.
 
 ## Artifacts and checks
 
@@ -115,3 +74,7 @@ only 4 plants heard as sukun.
 - `admission.json` — the record the reader reproduces; its `verdicts_sha256` names the
   committed verdicts.
 
+Six verdict notes deny the recitation is Hafs ("not hafs" ×4, "Not hafs" ×2). The
+owner-confirmed rule does not exclude them, so they stay in the counts above; none of the
+three admitted plants carries such a note, so excluding them under the canonical `not_hafs`
+rule would leave the admitted-pair count at 0 regardless.

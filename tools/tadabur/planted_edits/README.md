@@ -20,6 +20,10 @@ manifest, split, worklist, the run's commands). The crop is
 | `eval_clips.jsonl` | the eval half's clips, in selection order | `select` |
 | `eval_selection.json` | the selection's provenance: index checksum, salt, cap, count, exclusion counts, selection checksum | `select` |
 | `provenance.json` | the run's parents (Tadabur index, base teacher, phonetizer) and output checksums | written from `run-note.md` |
+| `verdicts.jsonl` | the owner's eval sitting: one row per judged item, answers only | the sitting (copied from scratch) |
+| `admission.json` | the eval half's admission under ruling 5, per role and per haraka | `planted_edits_admission` |
+| `EVAL_SITTING.md` | the sitting's readout: rates, the train-half path, the owner's caveat | hand |
+| `SHA256SUMS` | SHA-256 of every judged WAV backed up to the NAS | `sha256sum` on cuda-dev |
 | `run-note.md` | the run's environment, counts, determinism evidence and the page | hand |
 
 Both halves have been generated: `summary.json` and `run-note.md` carry the counts. The eval
@@ -156,6 +160,12 @@ cp <scratch>/verdicts.jsonl tools/tadabur/planted_edits/verdicts.jsonl
 `.gitignore`); `<scratch>/verdicts.jsonl` is not, and a lost scratch root loses the owner's
 answers. `--host 0.0.0.0 --port 8003` serves the page to the LAN; 8000-8002 are the listening
 page, the #340 panel and S5's fallback.
+
+After the sitting, `python -m tadabur.planted_edits_admission` reads the verdicts with the
+manifest's eval rows and the worklist and writes `admission.json`: the pair, plant and decoy
+rates of ruling 5, the rejection reasons, and each haraka's split. `EVAL_SITTING.md` reports
+those numbers and the train-half path ruling 6 implies; the judged audio is backed up to the
+NAS and `SHA256SUMS` (committed) pins it, but the audio itself is not committed.
 
 Each row names the item's opaque audio file and the **source's** reference, carrier, mark and
 prescription — a plant and its decoy read identically — and never the pair, the role or the

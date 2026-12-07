@@ -3,11 +3,12 @@
 The owner asked the page to "auto save and go next and auto play when i make a verdict", and chose
 the shape: a click on correct / not sure / different text is the whole answer — one POST, the next
 item, its clip playing at once; a mistake and an unusable clip open their detail (kinds, the
-sub-reason) and wait, then Enter or Save does the same; the last item stays shown instead of
-wrapping; a refused save never advances. This drives the served ``<script type="module">`` through
-the shared runner (:mod:`tadabur.followalong_audit.page_node`) with clicks, kinds, Enter and the
-player, including the two ways a click can lie: the second half of a double click on the item that
-just appeared, and a click that lands while an answer is in flight.
+sub-reason) and wait, then Enter or Next (which saves the draft first) does the same; the last
+item stays shown instead of wrapping; a refused save never advances. This drives the served
+``<script type="module">`` through the shared runner
+(:mod:`tadabur.followalong_audit.page_node`) with clicks, kinds, Enter and the player, including
+the two ways a click can lie: the second half of a double click on the item that just appeared,
+and a click that lands while an answer is in flight.
 
 The sibling ``test_followalong_ui_page_script.py`` pins the PR3 draft rules through ``choose`` and
 ``save``; this file owns the click flow, so a regression in one cannot hide behind the other.
@@ -82,7 +83,12 @@ check("a reply never moves a page the owner has navigated", () => {
 check("the answered count still follows the file", () =>
   assert.equal(el("progress").textContent, "2 of 4 answered"));
 fire(el("next"), "click");
-check("Next goes to the first unanswered item", () => {
+await settle();
+check("Next saves the answer it shows, then goes to the first unanswered item", () => {
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2], { key: "k0", verdict: "correct", kinds: [], sub_reason: null,
+    note: "typed before choosing",
+    previous: { verdict: "correct", kinds: [], sub_reason: null, note: "typed before choosing" } });
   assert.equal(page.state.index, 2);
   assert.equal(played(), 4);
 });
@@ -93,7 +99,7 @@ click("not sure");
 await settle();
 check("a refused save stays on its item and says why", () => {
   assert.equal(page.state.index, 2);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(el("status").textContent, "disk full");
   assert.equal(played(), 4);
 });
@@ -102,7 +108,7 @@ click("different text");
 await settle();
 check("an unreachable box stays on its item and says why", () => {
   assert.equal(page.state.index, 2);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(el("status").textContent, "not saved (network down)");
 });
 setRefuse({ status: 409, error: "another tab" });
@@ -111,7 +117,7 @@ click("correct");
 await settle();
 check("a 409 whose reload also fails still says why", () => {
   assert.equal(page.state.index, 2);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(el("status").textContent, "another tab");
 });
 failSites(false);
@@ -119,26 +125,28 @@ failSites(false);
 click("mistake");
 await settle();
 check("a mistake posts nothing on the click", () => {
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(page.state.index, 2);
   assert.equal(el("kinds").classList.contains("hidden"), false);
 });
 enter();
 await settle();
 check("Enter without a kind saves nothing and asks for one", () => {
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(el("status").textContent, "Tick what was wrong.");
 });
 
 const kind = el("kinds").children[0].children[0];
 kind.checked = true;
 fire(kind, "change");
-enter();
+el("note").value = "note for the mistake";
+fire(el("next"), "click");
 await settle();
-check("Enter with a kind posts it and steps on", () => {
-  assert.equal(requests.length, 3);
-  assert.deepEqual(requests[2], { key: "k2", verdict: "mistake",
-    kinds: [payload.vocabulary.kinds[0]], sub_reason: null, note: "", previous: null });
+check("Next with a kind posts it, note included, and steps on", () => {
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests[3], { key: "k2", verdict: "mistake",
+    kinds: [payload.vocabulary.kinds[0]], sub_reason: null, note: "note for the mistake",
+    previous: null });
   assert.equal(page.state.index, 3);
 });
 check("the step plays the new item's clip", () => assert.equal(played(), 5));
@@ -147,7 +155,7 @@ elapse(500);
 click("unusable audio");
 await settle();
 check("an unusable clip waits like a mistake", () => {
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   assert.equal(page.state.index, 3);
   assert.equal(el("sub").classList.contains("hidden"), false);
 });
@@ -155,8 +163,8 @@ el("sub-reason").value = payload.vocabulary.sub_reasons[0];
 enter();
 await settle();
 check("Enter posts the unusable clip with its reason, on the last item", () => {
-  assert.equal(requests.length, 4);
-  assert.deepEqual(requests[3], { key: "k3", verdict: "unusable audio", kinds: [],
+  assert.equal(requests.length, 5);
+  assert.deepEqual(requests[4], { key: "k3", verdict: "unusable audio", kinds: [],
     sub_reason: payload.vocabulary.sub_reasons[0], note: "", previous: null });
   assert.equal(page.state.index, 3);
   assert.equal(el("status").textContent, "saved — done: this is the last item");
@@ -165,8 +173,8 @@ check("Enter posts the unusable clip with its reason, on the last item", () => {
 click("correct");
 await settle();
 check("a re-answer of the last item posts the answer it replaces", () => {
-  assert.equal(requests.length, 5);
-  assert.deepEqual(requests[4].previous, { verdict: "unusable audio", kinds: [],
+  assert.equal(requests.length, 6);
+  assert.deepEqual(requests[5].previous, { verdict: "unusable audio", kinds: [],
     sub_reason: payload.vocabulary.sub_reasons[0], note: "" });
   assert.equal(page.state.index, 3);
 });
@@ -260,6 +268,25 @@ check("a conflict never moves a navigated page, nor plays it", () => {
 """
 
 
+# Next is the Save button's replacement: an item with no verdict has nothing to save, so Next
+# must move rather than refuse with "Choose a verdict first.".
+NO_DRAFT = r"""
+await settle();
+fire(el("next"), "click");
+await settle();
+check("Next with no draft posts nothing and moves to the first unanswered item", () => {
+  assert.equal(requests.length, 0);
+  assert.equal(page.state.index, 1);
+  assert.equal(el("status").textContent, "");
+  assert.equal(el("progress").textContent, "0 of 4 answered");
+});
+"""
+
+
+def test_next_without_a_draft_moves_and_posts_nothing(tmp_path):
+    assert run(NO_DRAFT, _payload(4), Path(tmp_path)) == {"checks": 1, "requests": 0}
+
+
 def test_a_conflict_refreshes_the_shown_answer_without_stepping(tmp_path):
     result = run(CONFLICT, _payload(3), Path(tmp_path))
     assert result == {"checks": 3, "requests": 3}, result
@@ -267,4 +294,4 @@ def test_a_conflict_refreshes_the_shown_answer_without_stepping(tmp_path):
 
 def test_a_verdict_click_saves_steps_on_and_plays_the_next_item(tmp_path):
     result = run(SCENARIO, _payload(4), Path(tmp_path))
-    assert result == {"checks": CHECKS, "requests": 5}, result
+    assert result == {"checks": CHECKS, "requests": 6}, result

@@ -32,6 +32,7 @@ import json
 import random
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from tadabur.followalong_audit.app_arm import read_jsonl, read_jsonl_gz
@@ -70,14 +71,60 @@ RULE_ONE_BUCKETS = ("F1", "F1-align", "M1r", "M1", "M1u", "M-nograde")
 MISS_THRESHOLD = 60
 
 
+@dataclass(frozen=True)
+class Vocabulary:
+    """A listening page's verdicts, mistake kinds and sub-reasons, and the one schema they hold.
+
+    S5's page is :data:`S5_VOCABULARY`; the look-mistake page (#380) reuses the same server and
+    page with ``unclear`` in place of ``not sure``, no sub-reasons and no unusable-audio verdict.
+    """
+
+    verdicts: tuple[str, ...]
+    kinds: tuple[str, ...]
+    sub_reasons: tuple[str, ...] = ()
+    #: The one verdict a sub-reason rides on, or ``None`` when this page has none.
+    sub_reason_verdict: str | None = None
+
+    def check(self, row: Mapping) -> None:
+        """Refuse a verdict row outside this vocabulary; the id's membership is the caller's."""
+        if not isinstance(row, Mapping) or set(row) != VERDICT_FIELDS:
+            raise ValueError(f"a verdict's fields are exactly {sorted(VERDICT_FIELDS)}, not "
+                             f"{sorted(row) if isinstance(row, Mapping) else row!r}")
+        verdict = row["verdict"]
+        if verdict not in self.verdicts:
+            raise ValueError(f"{row['id']}: {verdict!r} is not a verdict: {self.verdicts}")
+        kinds = row["kinds"]
+        if not isinstance(kinds, list) or any(kind not in self.kinds for kind in kinds) or \
+                len(set(kinds)) != len(kinds):
+            raise ValueError(f"{row['id']}: the mistake kinds are a duplicate-free subset of "
+                             f"{self.kinds}, not {kinds!r}")
+        if (verdict == "mistake") != bool(kinds):
+            raise ValueError(f"{row['id']}: kinds are non-empty exactly for a mistake")
+        if row["sub_reason"] is not None and (
+                self.sub_reason_verdict is None or row["sub_reason"] not in self.sub_reasons
+                or verdict != self.sub_reason_verdict):
+            where = ("on no verdict" if self.sub_reason_verdict is None
+                     else f"on {self.sub_reason_verdict} only")
+            raise ValueError(f"{row['id']}: a sub-reason {self.sub_reasons} is {where}")
+        if not isinstance(row["whole_played"], bool):
+            raise ValueError(f"{row['id']}: whole_played is a bool")
+        if not isinstance(row["note"], str):
+            raise ValueError(f"{row['id']}: note is a string")
+
+
+#: The S5 page's vocabulary and the verdicts schema it holds.
+S5_VOCABULARY = Vocabulary(VERDICTS, MISTAKE_KINDS, SUB_REASONS, "unusable audio")
+
+
 # --- the verdicts file ---------------------------------------------------------------------------
 
-def read_verdicts(path: Path, key: Sequence[Mapping]) -> dict[str, dict]:
+def read_verdicts(path: Path, key: Sequence[Mapping], *,
+                   vocabulary: Vocabulary = S5_VOCABULARY) -> dict[str, dict]:
     """The verdicts file's rows by served id; a missing file is no verdicts.
 
-    Every row must have exactly :data:`VERDICT_FIELDS`, a verdict from :data:`VERDICTS`, mistake
-    kinds exactly when it is a mistake, a sub-reason only on ``unusable audio``, and an id the
-    key holds. One id answered twice is refused: two answers cannot both be first.
+    Every row must have exactly :data:`VERDICT_FIELDS`, a verdict from ``vocabulary``, mistake
+    kinds exactly when it is a mistake, a sub-reason only on the vocabulary's sub-reason verdict,
+    and an id the key holds. One id answered twice is refused: two answers cannot both be first.
     """
     target = Path(path)
     ids = {row["id"] for row in key}
@@ -88,45 +135,26 @@ def read_verdicts(path: Path, key: Sequence[Mapping]) -> dict[str, dict]:
         if not line.strip():
             continue
         row = json.loads(line)
-        _check_verdict(row, ids)
+        _check_verdict(row, ids, vocabulary)
         if row["id"] in verdicts:
             raise ValueError(f"{row['id']} is answered twice")
         verdicts[row["id"]] = row
     return verdicts
 
 
-def _check_verdict(row: Mapping, ids: set[str]) -> None:
-    check_verdict(row)
+def _check_verdict(row: Mapping, ids: set[str], vocabulary: Vocabulary) -> None:
+    vocabulary.check(row)
     if row["id"] not in ids:
         raise ValueError(f"{row['id']!r} is not a served id of this draw")
 
 
 def check_verdict(row: Mapping) -> None:
-    """Refuse a verdict row that breaks the schema; the id's membership is the caller's check.
+    """Refuse a verdict row that breaks S5's schema; the id's membership is the caller's check.
 
     :func:`read_verdicts` holds the file to it, and the listening UI (:mod:`s5_ui`) to it
     before it writes, so the page can never save an answer the scorer would refuse to read.
     """
-    if not isinstance(row, Mapping) or set(row) != VERDICT_FIELDS:
-        raise ValueError(f"a verdict's fields are exactly {sorted(VERDICT_FIELDS)}, not "
-                         f"{sorted(row) if isinstance(row, Mapping) else row!r}")
-    verdict = row["verdict"]
-    if verdict not in VERDICTS:
-        raise ValueError(f"{row['id']}: {verdict!r} is not a verdict: {VERDICTS}")
-    kinds = row["kinds"]
-    if not isinstance(kinds, list) or any(kind not in MISTAKE_KINDS for kind in kinds) or \
-            len(set(kinds)) != len(kinds):
-        raise ValueError(f"{row['id']}: the mistake kinds are a duplicate-free subset of "
-                         f"{MISTAKE_KINDS}, not {kinds!r}")
-    if (verdict == "mistake") != bool(kinds):
-        raise ValueError(f"{row['id']}: kinds are non-empty exactly for a mistake")
-    if row["sub_reason"] is not None and (row["sub_reason"] not in SUB_REASONS
-                                         or verdict != "unusable audio"):
-        raise ValueError(f"{row['id']}: a sub-reason is {SUB_REASONS} on unusable audio only")
-    if not isinstance(row["whole_played"], bool):
-        raise ValueError(f"{row['id']}: whole_played is a bool")
-    if not isinstance(row["note"], str):
-        raise ValueError(f"{row['id']}: note is a string")
+    S5_VOCABULARY.check(row)
 
 
 def agreement(key: Sequence[Mapping], verdicts: Mapping[str, Mapping]) -> dict:

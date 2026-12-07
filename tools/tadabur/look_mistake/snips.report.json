@@ -1,0 +1,10 @@
+{
+ "alignment": 146,
+ "fallback_rate": 0.02666666666666667,
+ "reasons": {
+  "ll_per_frame is below the gate": 3,
+  "the excerpt covers the whole clip": 1
+ },
+ "rows": 150,
+ "whole_clip": 4
+}

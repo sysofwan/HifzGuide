@@ -134,12 +134,29 @@ is scratch, not a backup:
 ## The gate (owner-approved 2026-12-06, #343 ruling 5)
 
 Pass when **plant admission ≥ 14/20, pair admission ≥ 12/20 and ≤ 2 items are heard as
-unnatural**. Pending the owner's ~15-minute sitting. After it:
+unnatural**. Pending the owner's ~15-minute sitting. After it, from `tools/`:
 
 ```bash
-python -m tadabur.plant_v2 readout   # or planted_edits_admission --split train --salt issue-379-plant-v2-v1
+python -m tadabur.plant_v2 readout \
+    --verdicts tadabur/plant_v2/verdicts.jsonl \
+    --worklist tadabur/plant_v2/blind_check.jsonl \
+    --plants tadabur/plant_v2/plants.jsonl \
+    --out tadabur/plant_v2/readout.json
 ```
 
-and record the outcome here (pass: `planted_v2` becomes a secondary catch source and candidate
+That writes the admission and gate record (`readout.json`) and prints it. The shared
+admission-only CLI reads the same inputs — the gate's components, not the gate — and needs
+the v2 paths and salt explicitly:
+
+```bash
+python -m tadabur.planted_edits_admission \
+    --verdicts tadabur/plant_v2/verdicts.jsonl \
+    --worklist tadabur/plant_v2/blind_check.jsonl \
+    --plants tadabur/plant_v2/plants.jsonl \
+    --split train --salt issue-379-plant-v2-v1 \
+    --out tadabur/plant_v2/admission.json
+```
+
+Record the outcome here (pass: `planted_v2` becomes a secondary catch source and candidate
 training negatives, each a new dated decision; fail: the synthetic dropped-vowel route closes
 and this result is the second negative).

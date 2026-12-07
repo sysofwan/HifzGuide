@@ -212,3 +212,23 @@ def test_the_committed_provenance_pins_the_inputs_outputs_and_lineage():
     assert record["exclusions"]["unresolved_not_hafs_ids"] == summary["unresolved_not_hafs_ids"]
     teacher_check = json.loads((root / "teacher_check.json").read_text(encoding="utf-8"))
     assert record["teacher_check"]["decode_fingerprint"] == teacher_check["decode_fingerprint"]
+
+
+# --- the readout command ---------------------------------------------------------------
+
+
+def test_the_readout_command_reads_the_v2_paths_and_writes_the_gate(tmp_path, monkeypatch):
+    base = _free_reciter()
+    _, timed, words, audio = _stage(tmp_path, monkeypatch, [base + i for i in range(3)])
+    out = _generate(tmp_path, monkeypatch, "out", timed, words, audio,
+                    _empty_verdicts(tmp_path), count=3)
+    verdicts = tmp_path / "answered.jsonl"
+    write_verdicts(_answered(out), verdicts)
+    destination = tmp_path / "readout.json"
+    monkeypatch.setattr(sys, "argv", [
+        "plant_v2", "readout", "--verdicts", str(verdicts),
+        "--worklist", str(out / "blind_check.jsonl"), "--plants", str(out / "plants.jsonl"),
+        "--count", "3", "--out", str(destination)])
+    plant_v2.main()
+    assert json.loads(destination.read_text(encoding="utf-8")) == plant_v2.readout(
+        verdicts, out / "blind_check.jsonl", out / "plants.jsonl", count=3)

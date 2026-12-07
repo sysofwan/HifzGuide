@@ -51,6 +51,11 @@ Usage (from ``tools/``; staging and the real run belong on ``cuda-dev`` or NAS s
 
   python -m tadabur.plant_v2 generate --timed <timed frames> --audio-dir <staged clips> \\
       --out-dir <run dir> --words <words.json> --verdicts <verdicts.jsonl> --count 20
+  python -m tadabur.plant_v2 readout --verdicts <verdicts.jsonl> \\
+      --worklist <run dir>/blind_check.jsonl --plants <run dir>/plants.jsonl \\
+      --out <run dir>/readout.json
+
+:mod:`tadabur.plant_v2_redecode` is the separate, optional base-teacher re-decode instrument.
 """
 
 from __future__ import annotations
@@ -480,9 +485,27 @@ def main() -> None:
                           help="the verdicts the not_hafs reciters are read from")
     generate.add_argument("--count", type=int, default=DEFAULT_COUNT,
                           help="the number of pairs to cut (default: the pilot's 20)")
+    readout_ = commands.add_parser(
+        "readout", help="the sitting's gate through the shared #343 admission")
+    readout_.add_argument("--verdicts", type=Path, required=True,
+                          help="the owner's answers, copied beside this run after the sitting")
+    readout_.add_argument("--worklist", type=Path, required=True,
+                          help="the run's blind_check.jsonl")
+    readout_.add_argument("--plants", type=Path, required=True,
+                          help="the run's plants.jsonl")
+    readout_.add_argument("--count", type=int, default=DEFAULT_COUNT,
+                          help="the pilot's population (default: 20)")
+    readout_.add_argument("--out", type=Path, default=None,
+                          help="write the admission and gate record here")
     args = parser.parse_args()
     if args.command == "generate":
         _generate(args)
+    elif args.command == "readout":
+        record = readout(args.verdicts, args.worklist, args.plants, count=args.count)
+        text = json.dumps(record, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+        if args.out is not None:
+            write_text_atomically(args.out, text)
+        print(text, end="")
 
 
 if __name__ == "__main__":

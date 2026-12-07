@@ -172,8 +172,19 @@ plants)` counts through `tadabur.planted_edits_admission.read_admission_and_judg
 train split and this work's salt, and refuses a population that is not the pilot's 20 pairs —
 14 of 19 cannot pass. Its `unnatural` is `unnatural_count` over the validated items, so an
 unnatural answer still counts when the mark heard was wrong or unclear (the admission's
-first-rejection buckets stop at those). Do not write a second admission reader. The CLI
-reaches the same admission:
+first-rejection buckets stop at those). Do not write a second admission reader. The readout
+command applies it and writes the record:
+
+```bash
+python -m tadabur.plant_v2 readout \
+    --verdicts tadabur/plant_v2/verdicts.jsonl \
+    --worklist tadabur/plant_v2/blind_check.jsonl \
+    --plants tadabur/plant_v2/plants.jsonl \
+    --out tadabur/plant_v2/readout.json
+```
+
+The shared admission-only CLI reads the same inputs — the components of the gate, not the
+gate — with the v2 paths and salt spelled out:
 
 ```bash
 python -m tadabur.planted_edits_admission \

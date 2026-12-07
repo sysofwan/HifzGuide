@@ -36,7 +36,12 @@ and its look-file digest, and the producer's identity, so a committed report tie
 that made it. Measure (i) folds the trainer's logits before the argmax, the labeller's own
 class space. Measure (d) joins the #339 panel's clips to their owner verdicts and reports the
 measured word margins split teacher-right / teacher-wrong / unclear / unanswered, with the
-panel's digests; the sample's own words-with-ops distribution stays beside it. Measure (g)
+panel's digests, a per-item table (id, strata, rule, ops, margin) and the margins split
+eligible-differing vs agree; the sample's own words-with-ops distribution stays beside it.
+Measure (h1) is the substitution sites of the unsure words the run labelled; (h2), the rail, is
+every eligible word's sub ops whatever its margin, split by op kind and by lost cause (blank /
+third class / uncovered / neighbour). ``flip_causes`` splits the flipped words by the first
+flipping window's decode (length / harakat-soft / other), report only. Measure (g)
 (identification parity) compares against #337's look ident tree, word span included, and is
 reported, not a rail -- it is informational. ``cost`` times only the per-clip analysis and is
 union-wide over every decoded clip (the sample plus the panel's own), with ``decoded_clips``
@@ -66,7 +71,10 @@ import numpy as np
 from tadabur import panel_rules, tlog_fresh, tlog_ident, tlog_pool, tlog_schedule
 from tadabur.phoneme_vocab import fold_to_grading
 from tadabur.tlog_index import read_jsonl, sha256_file, write_json, write_jsonl
-from training import distill_data, lineage, tlog_flip, tlog_labels
+from training import distill_data, lineage, tlog_flip, tlog_labeller, tlog_labels
+from training.confidence_dial import (
+    reference_label_positions, whole_item_alignment, word_spans,
+)
 from training.decoding import SPANS
 from training.distill_stream import cut_window
 from training.tlog_labeller import label_item
@@ -88,6 +96,11 @@ STOP_SHARE = 0.20
 STOP_FLIP_RATE = 0.30
 #: Gate measure (i) covers this many labelled clips that have windows.
 PARITY_CLIPS = 8
+#: Gate measure (h2)'s lost-op causes: the classes an op's anchor windows hear outside its
+#: pair, or the ownership the op lost to (`sub_op_outcomes`).
+SUB_CAUSES = ("blank", "third_class", "uncovered", "neighbour")
+#: Measure (h)'s report-only flip causes (never a rail); ``flipped_words`` is the total.
+FLIP_CAUSES = ("harakat_soft", "length", "other")
 #: The item-clustered bootstrap behind each lost-share interval: seeded, so a report repeats.
 BOOTSTRAP_DRAWS = 1000
 BOOTSTRAP_SEED = 20_261_206
@@ -158,6 +171,10 @@ class _Analysis:
     flipped: tuple[bool, ...]
     all_agree: np.ndarray | None
     frame_count: int
+    #: Every eligible word's ``sub_*`` outcomes (architect r10 R1's (h2) population).
+    sub_ops: tuple = ()
+    #: Per word, its first flipping window's cause or ``None`` (measure (h)'s report split).
+    flip_causes: tuple = ()
 
 
 def label_clip(
@@ -191,6 +208,7 @@ def _analyse(
     reference_of: Callable[[Mapping], tuple],
     config: RunConfig,
     window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
+    collect_sub_ops: bool = False,
 ) -> _Analysis:
     key = {name: row[name] for name in ("split", "shard_file", "row")}
     audio_sha256 = row["audio_sha256"]
@@ -232,11 +250,12 @@ def _analyse(
     span = {"assigned_label": facts["assigned_label"], "word_from": facts["word_from"],
             "word_to": facts["word_to"]}
 
-    def body(agreed: np.ndarray, flipped: Sequence[bool]) -> dict:
+    def body(agreed: np.ndarray, flipped: Sequence[bool],
+             sets: Sequence[frozenset[int]] | None = None) -> dict:
         return label_item(
             whole, reference, offsets, unsure_margin=config.unsure_margin,
             flipped=list(flipped), max_sukun_frames=config.max_sukun_frames,
-            agreed_classes=agreed,
+            agreed_classes=agreed, window_class_sets=sets,
         )
 
     try:
@@ -244,7 +263,10 @@ def _analyse(
         # whole pass is the same counted skip as a broken window, never a raise.
         all_agree = tlog_flip.agreed_classes(frames, [(0, whole)])
         agreed = tlog_flip.agreed_classes(frames, passes)
-        flipped = tuple(tlog_flip.flipped_words(whole, passes, reference, offsets))
+        # The per-frame window class sets the sub term reads: a window hearing the reference
+        # class agrees with the CE target, so a split pair still places the label.
+        window_sets = tlog_flip.window_class_sets(frames, passes) if passes else None
+        causes = tlog_flip.flip_causes(whole, passes, reference, offsets)
     except tlog_flip.BrokenWindowPass:
         return skipped("broken_window_pass", facts)
     except ValueError:
@@ -256,11 +278,50 @@ def _analyse(
         return _Analysis(record, record, facts, windows, window_classes, starts, whole,
                          reference, tuple(offsets), unaligned, all_agree, frames)
 
-    record = _record(key, audio_sha256, body(agreed, flipped), reference, offsets, span, total)
+    flipped = tuple(cause is not None for cause in causes)
+    record = _record(key, audio_sha256, body(agreed, flipped, window_sets), reference, offsets,
+                     span, total)
     comparison = _record(key, audio_sha256, body(all_agree, flipped), reference, offsets,
                          span, total)
+    if record["status"] != "labelled":
+        # A skipped record has no words: causes measured on its alignment would not sum to the
+        # report's flip count, so the item contributes none.
+        causes = ()
+    sub_ops = _sub_ops_of(whole, reference, offsets, window_sets, record["words"]) \
+        if collect_sub_ops and window_sets is not None and record["status"] == "labelled" else ()
     return _Analysis(record, comparison, facts, windows, window_classes, starts, whole,
-                     reference, tuple(offsets), flipped, all_agree, frames)
+                     reference, tuple(offsets), flipped, all_agree, frames,
+                     sub_ops=sub_ops, flip_causes=tuple(causes))
+
+
+def _sub_ops_of(
+    whole: np.ndarray,
+    reference: str,
+    offsets: Sequence[int],
+    window_sets: Sequence[frozenset[int]],
+    words: Sequence[Mapping],
+) -> tuple:
+    """Every eligible word's ``sub_*`` outcomes, whatever the word's margin (measure h2).
+
+    The word's ops are the record's own (the labeller's edit alignment); the anchors come from
+    the same whole-item Viterbi alignment the record used. Eligibility is the labeller's own
+    rule -- an ``unsure`` or ``confident`` word, which may mix a substitution with an omission,
+    exactly as :func:`training.tlog_labeller._rule` classifies it; ``sub_op_outcomes`` then
+    keeps only the word's ``sub_*`` ops, so an ``agree``, ``omitted`` or ``ineligible`` word
+    contributes nothing.
+    """
+    labels, label_spans = whole_item_alignment(
+        fold_to_grading(whole), reference, offsets)
+    spans = word_spans(label_spans, labels)
+    ordinals = {index: ordinal
+                for ordinal, (index, _, _) in enumerate(reference_label_positions(reference))}
+    outcomes = []
+    for number, word in enumerate(words):
+        if word["rule"] not in (tlog_labeller.UNSURE, tlog_labeller.CONFIDENT):
+            continue
+        outcomes.extend(tlog_labeller.sub_op_outcomes(
+            word["ops"], spans[number], label_spans, ordinals, window_sets))
+    return tuple(outcomes)
 
 
 def _placeable(facts: Mapping) -> bool:
@@ -505,6 +566,9 @@ class PanelItem:
     target_word: int
     reference: str
     verdict_group: str
+    #: The draw's item id and strata, for the committed per-item table.
+    item_id: str = ""
+    strata: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -558,6 +622,8 @@ def read_panel(
             target_word=target,
             reference=row["reference"],
             verdict_group=_verdict_group(frame, verdicts_by_id.get(item_id)),
+            item_id=item_id,
+            strata=tuple(item.get("strata") or ()),
         ))
     return Panel(
         items=tuple(items),
@@ -587,35 +653,74 @@ def panel_margins(
     An item whose clip was not decoded, not labelled or whose realized reference differs from
     the panel's is counted, never measured: the target word would be numbered on another
     reference. Otherwise its margin is the label word's whole-item margin.
+
+    ``items`` is one row per panel item, in panel order, carrying its id, strata, target word,
+    verdict group and outcome, plus the measured word's rule, ops and margin (``None`` unless
+    measured). The margins are also split into ``eligible_differing`` (rule ``unsure`` or
+    ``confident``) and ``agree`` so the two populations are never pooled; a word of another
+    rule is in neither split. ``margins`` still holds every measured word.
     """
     groups: dict[str, list[float]] = {name: [] for name in PANEL_GROUPS}
+    splits = {
+        "eligible_differing": {name: [] for name in PANEL_GROUPS},
+        "agree": {name: [] for name in PANEL_GROUPS},
+    }
     counts: Counter[str] = Counter()
+    rows = []
     for item, analysis in measured:
-        if analysis is None:
-            counts["missing"] += 1
+        outcome, word = _panel_outcome(item, analysis)
+        counts[outcome] += 1
+        row = {
+            "item_id": item.item_id,
+            "strata": list(item.strata),
+            "target_word": item.target_word,
+            "verdict_group": item.verdict_group,
+            "outcome": outcome,
+            "rule": None,
+            "ops": None,
+            "margin": None,
+        }
+        rows.append(row)
+        if word is None:
             continue
-        if analysis.record["status"] != "labelled":
-            counts["not_labelled"] += 1
-            continue
-        if analysis.reference != item.reference:
-            counts["reference_mismatch"] += 1
-            continue
-        words = analysis.record["words"]
-        if not 0 <= item.target_word < len(words):
-            counts["word_out_of_range"] += 1
-            continue
-        margin = float(words[item.target_word]["margin"])
-        if not np.isfinite(margin):
-            counts["nonfinite_margin"] += 1
-            continue
+        margin = float(word["margin"])
         groups[item.verdict_group].append(margin)
-        counts["measured"] += 1
+        rule = word.get("rule")
+        row["rule"], row["ops"], row["margin"] = rule, word.get("ops"), margin
+        if rule in ("unsure", "confident"):
+            splits["eligible_differing"][item.verdict_group].append(margin)
+        elif rule == "agree":
+            splits["agree"][item.verdict_group].append(margin)
     return {
         "inputs": dict(inputs),
         "clips": dict(counts),
-        "margins": {name: {"words": len(values), "quantiles": _quantiles(values)}
-                    for name, values in groups.items()},
+        "items": rows,
+        "margins": {name: _panel_group(values) for name, values in groups.items()},
+        **{name: {group: _panel_group(values) for group, values in split.items()}
+           for name, split in splits.items()},
     }
+
+
+def _panel_outcome(item: PanelItem, analysis: "_Analysis | None") -> tuple[str, Mapping | None]:
+    """One panel item's outcome and, when measured, its target word."""
+    if analysis is None:
+        return "missing", None
+    if analysis.record["status"] != "labelled":
+        return "not_labelled", None
+    if analysis.reference != item.reference:
+        return "reference_mismatch", None
+    words = analysis.record["words"]
+    if not 0 <= item.target_word < len(words):
+        return "word_out_of_range", None
+    word = words[item.target_word]
+    if not np.isfinite(float(word["margin"])):
+        return "nonfinite_margin", None
+    return "measured", word
+
+
+def _panel_group(values: Sequence[float]) -> dict:
+    """One verdict group's measured words: its count and margin quantiles."""
+    return {"words": len(values), "quantiles": _quantiles(values)}
 
 
 def _analysis_of(analyses: Sequence[_Analysis], item: PanelItem) -> _Analysis | None:
@@ -675,7 +780,8 @@ def gate_report(
         before = time.monotonic()
         analyses.append(_analyse(row, samples, decoder=decoder, identify=identify,
                                  reference_of=reference_of, config=config,
-                                 window_posteriors=window_posteriors))
+                                 window_posteriors=window_posteriors,
+                                 collect_sub_ops=True))
         analyse_seconds += time.monotonic() - before
     wall_seconds = time.monotonic() - began
     sample = [analysis for analysis in analyses
@@ -738,11 +844,36 @@ def _sample_measures(
                 sub_ops += 1
                 sub_lost += outcome == "sub_no_window_spike"
 
+    # (h2): every eligible sub op, whatever the word's margin -- the snap is a mapping
+    # property, so the rail must not grow and shrink with the dial.
+    sub_all_ops = sub_all_lost = 0
+    sub_kinds: dict[str, dict[str, int]] = {}
+    sub_causes = {cause: 0 for cause in SUB_CAUSES}
+    for analysis in with_windows:
+        for outcome in analysis.sub_ops:
+            sub_all_ops += 1
+            kind = sub_kinds.setdefault(outcome.kind, {"ops": 0, "no_window_spike": 0})
+            kind["ops"] += 1
+            if outcome.frames:
+                continue
+            sub_all_lost += 1
+            kind["no_window_spike"] += 1
+            sub_causes[outcome.cause] += 1
+
+    flip_causes = {cause: 0 for cause in FLIP_CAUSES}
+    flip_causes["flipped_words"] = 0
+    for analysis in with_windows:
+        for cause in analysis.flip_causes:
+            if cause is None:
+                continue
+            flip_causes["flipped_words"] += 1
+            flip_causes[cause] += 1
+
     parity = _parity(with_windows, trainer_pass)
     stop_reasons = rails_tripped(
         sukun_lost=sukun_lost, sukun_candidates=sukun_candidates,
         blank_lost=blank_lost, blank_candidates=blank_candidates,
-        sub_lost=sub_lost, sub_ops=sub_ops, flipped=flipped, words=words,
+        sub_lost=sub_all_lost, sub_ops=sub_all_ops, flipped=flipped, words=words,
         mismatched=parity["mismatched_frames"],
     )
     return {
@@ -768,8 +899,12 @@ def _sample_measures(
         },
         "flip": {"words": words, "flipped": flipped,
                  "rate": _share(flipped, words)},
+        "flip_causes": flip_causes,
         "sub": {"ops": sub_ops, "no_window_spike": sub_lost,
                 "share": _share(sub_lost, sub_ops)},
+        "sub_all": {"ops": sub_all_ops, "no_window_spike": sub_all_lost,
+                    "share": _share(sub_all_lost, sub_all_ops),
+                    "by_kind": sub_kinds, "by_cause": sub_causes},
         "parity": parity,
         "gap_lengths": _gap_lengths(analyses, config),
         "margins": _margins(records),

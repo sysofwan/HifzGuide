@@ -236,10 +236,9 @@ def test_every_neighbouring_frame_the_windows_hear_the_spike_on_is_labelled():
 @pytest.mark.parametrize("moved", [
     {"f2": BLANK},
     {"f2": UNAGREED},
-    {"f2": _id(FATHA)},
     {"f2": BLANK, "f4": _id(DAMMA)},
     {"f2": BLANK, "f0": _id(DAMMA)},
-], ids=["blank", "split", "the-reference-haraka", "two-frames-away", "outside-the-word"])
+], ids=["blank", "split", "two-frames-away", "outside-the-word"])
 def test_no_window_spike_within_a_frame_of_the_anchor_gives_the_op_no_frame(moved):
     body = _substitution(_with(SUBSTITUTION_AGREED, **moved))
 
@@ -247,6 +246,15 @@ def test_no_window_spike_within_a_frame_of_the_anchor_gives_the_op_no_frame(move
     assert body["words"][0]["ops"] == [["sub_haraka", 1, FATHA, DAMMA]]
     assert body["terms"] == NO_TERMS
     assert body["words"][0]["sites"] == [[1, "sub", "sub_no_window_spike"]]
+
+
+def test_a_window_that_hears_the_reference_haraka_keeps_the_op():
+    # The window hears the reference class at the anchor: its KL target already equals the
+    # CE target, so the pair rule keeps the frame (the frame is not a "no window spike").
+    body = _substitution(_with(SUBSTITUTION_AGREED, f2=_id(FATHA)))
+
+    assert body["terms"]["sub"] == [[2, 1, SUBSTITUTED_CLASS]]
+    assert body["words"][0]["sites"] == [[1, "sub", "labelled"]]
 
 
 def test_a_soft_pair_substitution_snaps_the_same_way():

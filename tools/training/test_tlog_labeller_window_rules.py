@@ -56,7 +56,9 @@ def _record(body):
 
 
 def test_two_ops_claiming_one_frame_write_one_class_and_the_loser_is_counted():
-    # both anchors (10 and 12) see only frame 11 as their heard class: one frame, two targets
+    # Frame 11 is the substituted class for both anchors (10 and 12), and each anchor's own
+    # frame hears its reference haraka. Under the pair rule both ops keep a frame: frame 11
+    # goes to the nearer -- here equally near, so earlier -- op, and each op keeps its anchor.
     agreed = tf.agreed_classes(FRAMES, [(0, _window(f10=FATHA, f11=DAMMA, f12=KASRA))])
 
     body = _label(agreed)
@@ -65,9 +67,10 @@ def test_two_ops_claiming_one_frame_write_one_class_and_the_loser_is_counted():
         ["sub_haraka", 1, FATHA, DAMMA], ["sub_haraka", 3, KASRA, DAMMA],
     ]
     assert body["words"][0]["sites"] == [
-        [1, "sub", "labelled"], [3, "sub", "sub_no_window_spike"],
+        [1, "sub", "labelled"], [3, "sub", "labelled"],
     ]
-    assert body["terms"]["sub"] == [[11, 1, PHONEME_CHAR_TO_ID[FATHA]]]
+    assert body["terms"]["sub"] == [[10, 2, PHONEME_CHAR_TO_ID[FATHA]],
+                                    [12, 1, PHONEME_CHAR_TO_ID[KASRA]]]
     tlog_labels.validate_record(_record(body))
 
 

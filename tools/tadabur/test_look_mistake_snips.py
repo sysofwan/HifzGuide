@@ -162,6 +162,36 @@ def test_the_ayah_index_places_no_word_in_a_window_record_but_the_window_index_d
     assert right[0].start_sample < 2 * 16_000 * 5 and right[0].end_sample <= 16_000 * 20
 
 
+def test_cache_fetches_each_drawn_clip_once_and_verifies_it(tmp_path, monkeypatch):
+    from tadabur import tlog_eval_decode as ted
+    from tadabur.look_mistake_snips import cache
+    from tadabur.test_tlog_eval_decode import _stream
+
+    payload = b"clip-1"
+    digest = hashlib.sha256(payload).hexdigest()
+    worklist = tmp_path / "worklist.jsonl"
+    worklist.write_text(json.dumps(worklist_row("a1", 0, digest=digest)) + "\n",
+                        encoding="utf-8")
+    calls: list[str] = []
+    monkeypatch.setattr(ted, "shard_stream",
+                        lambda cache_dir, on_download=None: _stream({23: payload}, calls))
+    assert cache(worklist=worklist, clip_cache=tmp_path / "clips",
+                 shard_cache=tmp_path / "shards") == {
+        "shards": 1, "rows": 1, "written": 1, "bytes": len(payload)}
+    assert (tmp_path / "clips" / f"{digest}.audio").read_bytes() == payload
+    assert calls == ["data/clean-00002-of-00411.parquet"]
+
+    def refuse(cache_dir, on_download=None):
+        def stream(name):
+            raise AssertionError("streamed a shard the cache already holds")
+        return stream
+
+    monkeypatch.setattr(ted, "shard_stream", refuse)
+    assert cache(worklist=worklist, clip_cache=tmp_path / "clips",
+                 shard_cache=tmp_path / "shards") == {
+        "shards": 0, "rows": 0, "written": 0, "bytes": 0}
+
+
 def test_stage_decodes_the_unclean_mp4_aac_container(tmp_path):
     """53 of the drawn words are unclean, whose clips are MP4/AAC behind ``.wav`` paths; the
     stage must read them with the decoder the #378 manifests used, not soundfile alone."""

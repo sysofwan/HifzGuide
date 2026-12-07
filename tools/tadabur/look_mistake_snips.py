@@ -18,6 +18,8 @@ reports the fallback rate.
 
 On cuda-dev, under the GPU lock, from ``tools/``::
 
+  python -m tadabur.look_mistake_snips cache --worklist tadabur/look_mistake/worklist.jsonl \\
+      --clip-cache /root/scratch/tlog/fresh-clips --shard-cache /root/scratch/tlog/fresh-shards
   flock /root/scratch/gpu.lock python -m tadabur.look_mistake_snips align \\
       --key tadabur/look_mistake/key.jsonl --worklist tadabur/look_mistake/worklist.jsonl \\
       --ident-dir /root/scratch/issue-337-fresh/ident \\
@@ -121,6 +123,23 @@ def _read_jsonl(path: Path) -> list[dict]:
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8") as handle:
         return [json.loads(line) for line in handle if line.strip()]
+
+
+def cache(*, worklist: Path, clip_cache: Path, shard_cache: Path) -> dict:
+    """Fetch the drawn clips into the clip cache, one pass over the shards they come from.
+
+    The stored bytes are the source clip's own, each verified against the worklist's digest,
+    and each shard is deleted once read (:func:`tadabur.tlog_eval_decode.cache_selection`), so
+    a later ``align`` or ``stage`` needs no shard. A clip already cached is not fetched again.
+    """
+    from tadabur import tlog_eval_decode as ted
+
+    rows = [row for row in _read_jsonl(Path(worklist))
+            if not ted.clip_path(clip_cache, row["audio_sha256"]).is_file()]
+    summary = ted.cache_selection(Path(clip_cache), Path(shard_cache), rows=rows)
+    print(f"{summary['written']} clips from {summary['shards']} shards -> {clip_cache}",
+          flush=True)
+    return summary
 
 
 def _write_jsonl_gz(rows: Sequence[Mapping], path: Path) -> None:
@@ -244,6 +263,12 @@ def build_parser() -> argparse.ArgumentParser:
                                      description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    cache_parser = commands.add_parser("cache", help="fetch the drawn clips from their shards")
+    cache_parser.add_argument("--worklist", type=Path, required=True)
+    cache_parser.add_argument("--clip-cache", type=Path, required=True)
+    cache_parser.add_argument("--shard-cache", type=Path, required=True)
+    cache_parser.set_defaults(handler=cache)
+
     align_parser = commands.add_parser("align", help="teacher-align each drawn clip's window")
     align_parser.add_argument("--worklist", type=Path, required=True)
     align_parser.add_argument("--key", type=Path, required=True)

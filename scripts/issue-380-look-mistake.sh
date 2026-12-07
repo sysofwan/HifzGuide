@@ -9,8 +9,9 @@
 #   scripts/issue-380-look-mistake.sh ui lan           # the same page via the box's LAN IP
 #   scripts/issue-380-look-mistake.sh ui check|fetch DIR
 #
-# `prepare` is the GPU half: the base teacher aligns each drawn clip's own window (not its whole
-# ayah) under `flock /root/scratch/gpu.lock`, `word_snips` builds the sidecar (a window that
+# `prepare` fetches the drawn clips from their shards into the box's clip cache (each verified
+# against its digest), then the base teacher aligns each clip's own window (not its whole ayah)
+# under `flock /root/scratch/gpu.lock`, `word_snips` builds the sidecar (a window that
 # cannot be aligned plays whole, and the report records how many), and each drawn clip is
 # decoded to a verified 16 kHz mono WAV with a digest manifest.
 #
@@ -39,9 +40,11 @@ ROOT=${ISSUE_ROOT:-/root/scratch/look_mistake}
 PORT_GIVEN=${PORT:+1}
 PORT=${PORT:-8000}
 PORT_FALLBACK=8002
-# The #337 fresh trees the window reference is sliced from, and the box's look clip cache.
+# The #337 fresh trees the window reference is sliced from, and the box's look clip and shard
+# caches (the drawn clips are fetched from their shards once, then the clip cache holds them).
 IDENT_DIR=${IDENT_DIR:-/root/scratch/issue-337-fresh/ident}
 CLIP_CACHE=${CLIP_CACHE:-/root/scratch/tlog/fresh-clips}
+SHARD_CACHE=${SHARD_CACHE:-/root/scratch/tlog/fresh-shards}
 GPU_LOCK=${GPU_LOCK:-/root/scratch/gpu.lock}
 LOGS=$ROOT/logs
 REPO=$ROOT/repo
@@ -61,16 +64,21 @@ esac
 command_for() {
   case "$job" in
     prepare)
-      echo "mkdir -p '$RUNS' '$ROOT/wav'
-        flock '$GPU_LOCK' python -u -m tadabur.look_mistake_snips align \
+      # One `&&` chain: a failed step stops the rest and its status is the runner's, so the
+      # shared runner writes this job's exit file (a bare `|| exit` skips that write).
+      echo "mkdir -p '$RUNS' '$ROOT/wav' \
+        && python -u -m tadabur.look_mistake_snips cache \
+          --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
+          --shard-cache '$SHARD_CACHE' \
+        && flock '$GPU_LOCK' python -u -m tadabur.look_mistake_snips align \
           --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
           --ident-dir '$IDENT_DIR' --clip-cache '$CLIP_CACHE' \
-          --out '$RUNS/word_times.jsonl.gz' || exit
-        python -u -m tadabur.look_mistake_snips build \
+          --out '$RUNS/word_times.jsonl.gz' \
+        && python -u -m tadabur.look_mistake_snips build \
           --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
           --word-times '$RUNS/word_times.jsonl.gz' \
-          --out '$RUNS/snips.jsonl' --report '$RUNS/snips.report.json' || exit
-        python -u -m tadabur.look_mistake_snips stage \
+          --out '$RUNS/snips.jsonl' --report '$RUNS/snips.report.json' \
+        && python -u -m tadabur.look_mistake_snips stage \
           --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
           --wav-dir '$ROOT/wav' --manifest '$ROOT/audio_manifest.jsonl.gz'" ;;
     ui)

@@ -259,7 +259,7 @@ def _require_decode_producer(decodes_dir: Path, roles: Sequence[str]) -> None:
                              "(docs/adr/0014-clean-lineage.md)")
 
 
-def _ident_producer(ident_dir: Path) -> tuple[list[dict], dict[str, str]]:
+def ident_producer(ident_dir: Path) -> tuple[list[dict], dict[str, str]]:
     """The identification run's checked producer record: its parents and label digests.
 
     Refuses a missing record, excluded lineage, a record that is not a ``tlog`` ``label`` run
@@ -405,6 +405,18 @@ def _manifest_rows(fresh_dir: Path, role: str) -> list[dict]:
     return read_jsonl(path) if path.is_file() else []
 
 
+def sealed_row_keys(fresh_dir: Path = FRESH_DIR) -> set[tuple[str, str, int]]:
+    """Every committed fresh slice's row keys, both sealed confirms included, for exclusion only.
+
+    A training run proves a prefix row is not reserved by comparing its key here. Only the key
+    is used: the slices' audio, decodes and labels are never read, and none of these rows may
+    enter a label set (the amendment's prefix property). Reading the committed manifests for
+    their keys is what :func:`load_training_v2_rows` already does to build the training set.
+    """
+    return {tlog_pool.row_key(row) for role in FRESH_ROLES
+            for row in _manifest_rows(Path(fresh_dir), role)}
+
+
 def fresh_groups(fresh_dir: Path = FRESH_DIR) -> dict[str, set[str]]:
     """Each fresh clip use's ``group_key``s, from its committed manifest; absent is empty."""
     return {f"tlog.{role}": {row["group_key"] for row in _manifest_rows(fresh_dir, role)}
@@ -434,7 +446,7 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
         raise ValueError(
             f"the fresh slices hold {len(shared)} group(s) an old tlog role already reserves; "
             "a leakage group cannot be both a sealed old role's and a fresh slice's")
-    parents, digests = _ident_producer(Path(ident_dir))
+    parents, digests = ident_producer(Path(ident_dir))
     rows_by_role: dict[str, list[dict]] = {}
     split_counts = {}
     ident_files = []

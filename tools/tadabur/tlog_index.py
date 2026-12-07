@@ -222,7 +222,7 @@ def write_shard(rows: Sequence[Mapping[str, object]], path: Path) -> None:
     """
     text = "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
                    for row in rows).encode("utf-8")
-    _write_atomically(path, gzip.compress(text, mtime=0))
+    write_bytes(path, gzip.compress(text, mtime=0))
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -240,7 +240,7 @@ def write_jsonl(rows: Iterable[Mapping[str, object]], path: Path, *,
     """
     text = "".join(json.dumps(dict(row), ensure_ascii=False, sort_keys=sort_keys) + "\n"
                    for row in rows)
-    _write_atomically(path, text.encode("utf-8"))
+    write_bytes(path, text.encode("utf-8"))
 
 
 def write_json(record: Mapping[str, object], path: Path) -> None:
@@ -249,10 +249,15 @@ def write_json(record: Mapping[str, object], path: Path) -> None:
     Every tlog meta uses this shape, so a meta diff shows only what changed.
     """
     text = json.dumps(dict(record), ensure_ascii=False, indent=1, sort_keys=True) + "\n"
-    _write_atomically(path, text.encode("utf-8"))
+    write_bytes(path, text.encode("utf-8"))
 
 
-def _write_atomically(path: Path, data: bytes) -> None:
+def write_bytes(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically: the one definition every tlog artifact uses.
+
+    The temporary is fsynced and renamed into place, so a reader never sees a half-written
+    file and a killed writer leaves only its ``.tmp``.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     with open(temporary, "wb") as handle:

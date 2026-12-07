@@ -35,6 +35,16 @@ from training.tlog_labels import SAMPLES_PER_FRAME, window_base_frame
 #: A frame no window covers, or one where covering windows disagree.
 UNAGREED = -1
 
+
+class BrokenWindowPass(ValueError):
+    """A window pass that is numerically broken (NaN, +inf, or a row with no finite class).
+
+    Distinct from an alignment failure so a caller can count it as a skipped item
+    (``broken_window_pass``) rather than the labeller's ``too_few_frames``. Never swallowed:
+    another window covering the same frames would otherwise carry agreement the teacher's own
+    pass contradicts.
+    """
+
 _MIN_WINDOW_SAMPLES = int(distill_data.SAMPLE_RATE * distill_data.DEFAULT_MIN_WINDOW_SECONDS)
 
 #: One window pass: its start sample and the teacher's ``[rows, 43|44]`` log-posteriors.
@@ -132,5 +142,7 @@ def _pass_classes(log_posteriors: np.ndarray, start_sample: int) -> np.ndarray:
         or np.isposinf(graded).any()
         or not np.isfinite(graded).any(axis=-1).all()
     ):
-        raise ValueError(f"the window at sample {start_sample} is numerically broken")
+        raise BrokenWindowPass(
+            f"the window at sample {start_sample} is numerically broken"
+        )
     return graded.argmax(axis=-1)

@@ -1,0 +1,24 @@
+{
+ "caps": {
+  "final_wasl": 2,
+  "mid_word": 5
+ },
+ "counts": {
+  "final_wasl": 10,
+  "mid_word": 100
+ },
+ "population": {
+  "final_wasl": 3236,
+  "mid_word": 1551
+ },
+ "salt": "issue-341-deliberate-takes-v1",
+ "skipped_ayat": [
+  "90:8",
+  "90:9",
+  "90:10",
+  "106:1",
+  "106:2",
+  "106:3",
+  "106:4"
+ ]
+}

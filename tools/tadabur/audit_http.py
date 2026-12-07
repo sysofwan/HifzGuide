@@ -5,8 +5,8 @@
 JSON API plus sandboxed clip-audio streaming, all with no database or framework.
 This module owns the parts that are identical between them — the ``Content-Type`` sniffing, a
 base request handler with JSON/bytes senders and a path-traversal-proof audio
-route, and the threading-server builder — so neither UI re-implements (or drifts
-on) that boilerplate. Each UI subclasses :class:`AuditHandler`, implements its own
+route, the static assets the recording pages share, and the threading-server builder — so
+neither UI re-implements (or drifts on) that boilerplate. Each UI subclasses :class:`AuditHandler`, implements its own
 ``do_GET`` / ``do_POST`` routing, and reads its state object off ``self.state``.
 """
 
@@ -15,6 +15,11 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+#: Assets the recording pages both load from their own origin, by URL path.
+STATIC_FILES = {
+    "record.js": Path(__file__).parent / "record.js",
+}
 
 
 def sniff_audio_content_type(data: bytes) -> str:
@@ -63,6 +68,14 @@ class AuditHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def serve_static(self, path: str) -> bool:
+        """Serve one of :data:`STATIC_FILES`; ``False`` when ``path`` names none."""
+        file = STATIC_FILES.get(path.lstrip("/"))
+        if file is None:
+            return False
+        self.send_bytes(file.read_bytes(), "text/javascript; charset=utf-8")
+        return True
 
     def serve_audio(self, audio_dir: Path, name: str) -> None:
         """Stream ``name`` from ``audio_dir``, refusing anything that escapes it.

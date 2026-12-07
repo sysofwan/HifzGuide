@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# issue-380-look-mistake.sh — the look-mistake listening page on cuda-dev (#380).
+#
+# Mac side, from the worktree root:
+#   scripts/issue-380-look-mistake.sh prepare launch   # align, build snips, stage WAVs (GPU)
+#   scripts/issue-380-look-mistake.sh prepare check    # running? its log and exit file
+#   scripts/issue-380-look-mistake.sh prepare fetch DIR
+#   scripts/issue-380-look-mistake.sh ui launch        # serve the 150 drawn words on :8000
+#   scripts/issue-380-look-mistake.sh ui lan           # the same page via the box's LAN IP
+#   scripts/issue-380-look-mistake.sh ui check|fetch DIR
+#
+# `prepare` is the GPU half: the base teacher aligns each drawn clip's own window (not its whole
+# ayah) under `flock /root/scratch/gpu.lock`, `word_snips` builds the sidecar (a window that
+# cannot be aligned plays whole, and the report records how many), and each drawn clip is
+# decoded to a verified 16 kHz mono WAV with a digest manifest.
+#
+# `ui` serves the committed blind worklist in the committed order. The page is checked from
+# 127.0.0.1 by the shared launcher's audio probe; `ui lan` repeats the check through the box's
+# own LAN address, which is the one the owner's browser uses.
+#
+# The owner's answers live in the scratch root, not in the clone: `ui fetch` pulls
+# verdicts.jsonl; commit it at tools/tadabur/look_mistake/verdicts.jsonl (the path the scorer
+# reads, and the one .gitignore exempts). The snips, their report and the word times are fetched
+# with `prepare fetch`. The file on the box is the only copy between sittings — fetch it.
+#
+# The operational half — bundle/clone staging, the detached runner, the page probe, the port's
+# owner check, the reservation — is scripts/lib/audit-launcher.sh, shared with the S5 launcher.
+# The cuda-dev half of this script has not been run in the task's worktree: the alignment needs
+# the box's GPU and clip cache, and the page check needs the WAVs only that run makes.
+set -euo pipefail
+
+SCRIPT=issue-380-look-mistake.sh
+HOST_GIVEN=${HOST:+1}
+HOST=${HOST:-root@cuda-dev}
+CONDA=${CONDA:-/root/miniconda3/etc/profile.d/conda.sh}
+ENV_NAME=${ENV_NAME:-hifzguide}
+REPO_DIR=${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+ROOT=${ISSUE_ROOT:-/root/scratch/look_mistake}
+PORT_GIVEN=${PORT:+1}
+PORT=${PORT:-8000}
+PORT_FALLBACK=8002
+# The #337 fresh trees the window reference is sliced from, and the box's look clip cache.
+IDENT_DIR=${IDENT_DIR:-/root/scratch/issue-337-fresh/ident}
+CLIP_CACHE=${CLIP_CACHE:-/root/scratch/tlog/fresh-clips}
+GPU_LOCK=${GPU_LOCK:-/root/scratch/gpu.lock}
+LOGS=$ROOT/logs
+REPO=$ROOT/repo
+RUNS=$ROOT/runs
+VERDICTS=$ROOT/verdicts.jsonl
+AUDIT=$REPO/tools/tadabur/look_mistake
+
+job=${1:-}
+action=${2:-}
+case "$job" in
+  prepare|ui) NAME=$job ;;
+  *) echo "usage: $0 prepare [launch|check|fetch DIR] | ui [launch|lan|check|fetch DIR]" >&2; exit 2 ;;
+esac
+
+. "$(dirname "${BASH_SOURCE[0]}")/lib/audit-launcher.sh"
+
+command_for() {
+  case "$job" in
+    prepare)
+      echo "mkdir -p '$RUNS' '$ROOT/wav'
+        flock '$GPU_LOCK' python -u -m tadabur.look_mistake_snips align \
+          --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
+          --ident-dir '$IDENT_DIR' --clip-cache '$CLIP_CACHE' \
+          --out '$RUNS/word_times.jsonl.gz' || exit
+        python -u -m tadabur.look_mistake_snips build \
+          --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
+          --word-times '$RUNS/word_times.jsonl.gz' \
+          --out '$RUNS/snips.jsonl' --report '$RUNS/snips.report.json' || exit
+        python -u -m tadabur.look_mistake_snips stage \
+          --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
+          --wav-dir '$ROOT/wav' --manifest '$ROOT/audio_manifest.jsonl.gz'" ;;
+    ui)
+      echo "python -u -m tadabur.look_mistake_ui \
+          --worklist '$AUDIT/worklist.jsonl' --snips '$RUNS/snips.jsonl' \
+          --order '$AUDIT/order.jsonl' --wav-dir '$ROOT/wav' \
+          --wav-manifest '$ROOT/audio_manifest.jsonl.gz' \
+          --verdicts '$VERDICTS' --port $PORT --host 0.0.0.0" ;;
+  esac
+}
+
+fetch_into() {  # destination directory: this job's artifacts
+  case "$job" in
+    prepare)
+      fetch_file "$RUNS/snips.jsonl" "$1"
+      fetch_file "$RUNS/snips.report.json" "$1"
+      fetch_file "$RUNS/word_times.jsonl.gz" "$1" ;;
+    ui)
+      fetch_file "$VERDICTS" "$1" ;;
+  esac
+}
+
+# A copyable check that selects this launch's root and port: a one-command environment
+# assignment does not survive into the next command, so repeat every setting given explicitly.
+launch_hint() {
+  local hint="scripts/$SCRIPT $job check"
+  if [ -n "${ISSUE_ROOT:-}" ]; then hint="ISSUE_ROOT='$ISSUE_ROOT' $hint"; fi
+  if [ -n "${PORT_GIVEN:-}" ]; then hint="PORT=$PORT $hint"; fi
+  if [ -n "${HOST_GIVEN:-}" ]; then hint="HOST='$HOST' $hint"; fi
+  echo "$hint"
+}
+
+# The page through the box's own LAN address: the check the owner's browser makes, and the one
+# the loopback probe cannot make for it.
+lan_probe() {
+  remote "python3 - <<'PY'
+import json, socket, urllib.request
+host = socket.gethostbyname(socket.gethostname())
+url = 'http://%s:$PORT/api/sites' % host
+sites = json.load(urllib.request.urlopen(url, timeout=5))['sites']
+print(len(sites), 'items via', url)
+PY"
+}
+
+if [ "$job" = ui ] && [ "$action" = lan ]; then
+  lan_probe
+  exit
+fi
+
+case "$job" in
+  prepare|ui)
+    dispatch_action "$action" "${3:-}"
+    ;;
+esac

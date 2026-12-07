@@ -42,13 +42,7 @@ from tadabur.audit_http import AuditHandler, serve
 from tadabur.catch_loss_worklist import CatchLossRow, read_catch_loss_worklist
 from tadabur.followalong_audit.app_arm import read_jsonl, read_jsonl_gz
 from tadabur.followalong_audit.clips import SAMPLE_RATE, verify_wav
-from tadabur.followalong_audit.s5_score import (
-    MISTAKE_KINDS,
-    SUB_REASONS,
-    VERDICTS,
-    check_verdict,
-    read_verdicts,
-)
+from tadabur.followalong_audit.s5_score import S5_VOCABULARY, Vocabulary, read_verdicts
 from tadabur.tashkeel_audit_ui import blind_reference, page_key, verify_snips
 from tadabur.word_snips import ALIGNMENT, WHOLE_CLIP, Snip, read_snips
 from tadabur.waqf_segments import uthmani_words
@@ -162,15 +156,17 @@ def _refuse_wasl_merged(rows: Sequence[CatchLossRow],
 class SessionState:
     """The served rows, their audio and the verdicts file the page writes as it goes.
 
-    Every answer is validated against :func:`s5_score.check_verdict` and written whole, sorted by
-    id, so a restart resumes from the file and an answer the scorer could not read never lands.
+    Every answer is validated against its :class:`~s5_score.Vocabulary` and written whole,
+    sorted by id, so a restart resumes from the file and an answer the scorer could not read
+    never lands.
     Rows the file holds for ids this sitting does not serve are kept: the pilot sitting's file
     already answers for main, and a relaunch must not drop them.
     """
 
     def __init__(self, rows: Sequence[CatchLossRow], snips: Mapping[str, Snip], *, wav_dir: Path,
                  manifest: Mapping[str, Mapping], verdicts: Path,
-                 stored: Mapping[str, Mapping]) -> None:
+                 stored: Mapping[str, Mapping],
+                 vocabulary: Vocabulary = S5_VOCABULARY) -> None:
         self.rows = list(rows)
         self._by_id = {row.site.site_id: row for row in self.rows}
         self._ids_by_key = {page_key(row.site.site_id): row.site.site_id for row in self.rows}
@@ -178,6 +174,7 @@ class SessionState:
         self.wav_dir = Path(wav_dir)
         self.manifest = manifest
         self.verdicts_path = Path(verdicts)
+        self.vocabulary = vocabulary
         self._verdicts = dict(stored)
         self._served_whole: set[str] = set()
         self._lock = threading.Lock()
@@ -187,16 +184,18 @@ class SessionState:
              wav_manifest: Path, verdicts: Path,
              uthmani_words: Callable[[str], list[str]],
              references: Callable[[str], object] | None = None,
-             sittings: Sequence[str] = ("pilot",)) -> SessionState:
+             sittings: Sequence[str] = ("pilot",),
+             vocabulary: Vocabulary = S5_VOCABULARY) -> SessionState:
         """The served rows, their snips, their verified WAVs and the verdicts already given."""
         draw = _read_draw(worklist, snips, orders, uthmani_words=uthmani_words,
                           references=references, sittings=sittings)
         manifest = read_audio_manifest(wav_manifest)
         for digest in sorted({row.site.audio_sha256 for row in draw.rows}):
             _verify_clip(Path(wav_dir) / f"{digest}.wav", manifest.get(digest))
-        stored = read_verdicts(Path(verdicts), [{"id": ident} for ident in draw.by_id])
+        stored = read_verdicts(Path(verdicts), [{"id": ident} for ident in draw.by_id],
+                               vocabulary=vocabulary)
         return cls(draw.rows, draw.snips, wav_dir=wav_dir, manifest=manifest,
-                   verdicts=verdicts, stored=stored)
+                   verdicts=verdicts, stored=stored, vocabulary=vocabulary)
 
     def payload(self) -> dict:
         """What the page is told: its sites in served order, progress, and the vocabulary.
@@ -208,8 +207,9 @@ class SessionState:
                 "progress": {"answered": sum(1 for row in self.rows
                                              if row.site.site_id in self._verdicts),
                              "total": len(self.rows)},
-                "vocabulary": {"verdicts": list(VERDICTS), "kinds": list(MISTAKE_KINDS),
-                               "sub_reasons": list(SUB_REASONS)}}
+                "vocabulary": {"verdicts": list(self.vocabulary.verdicts),
+                               "kinds": list(self.vocabulary.kinds),
+                               "sub_reasons": list(self.vocabulary.sub_reasons)}}
 
     def _site(self, row: CatchLossRow) -> dict:
         before, carrier, after = blind_reference(row, {})
@@ -234,7 +234,7 @@ class SessionState:
             row = {"id": ident, "verdict": verdict, "kinds": list(kinds),
                    "sub_reason": sub_reason, "whole_played": self._whole_played(ident, stored),
                    "note": note}
-            check_verdict(row)
+            self.vocabulary.check(row)
             proposed = {**self._verdicts, ident: row}
             self._write(proposed)
             self._verdicts = proposed
@@ -330,12 +330,18 @@ class Handler(AuditHandler):
     """Routes the page, the blind site list, an item's audio, and an answer."""
 
     state: SessionState
+    page = PAGE
+    title = "S5 listening"
+
+    def _page(self) -> bytes:
+        text = self.page.read_text(encoding="utf-8").replace("{{title}}", self.title)
+        return text.encode("utf-8")
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         if path == "/":
-            self.send_bytes(PAGE.read_bytes(), "text/html; charset=utf-8")
+            self.send_bytes(self._page(), "text/html; charset=utf-8")
         elif path == "/api/sites":
             self.send_json(self.state.payload())
         elif path == "/api/audio":

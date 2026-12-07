@@ -93,9 +93,9 @@ own salt, so no item id or opaque file name collides with v1's.
   half the vowel. Reported, never a gate.
 - **The base teacher's re-decode.** `python -m tadabur.plant_v2_redecode --run-dir <run dir>
   --out tools/tadabur/plant_v2/teacher_check.json` decodes every render with the base teacher
-  and asks whether the dropped vowel is still decoded after the carrier; a carrier the join
-  moved out of its aligned run is reported `null`, not guessed. Its counts are quoted in
-  `run-note.md`. Reported, never a gate.
+  at the pinned `tlog_ident.BASE_REVISION`, and asks whether the dropped vowel is still
+  decoded after the carrier; a carrier the join moved out of its aligned run is reported
+  `null`, not guessed. Its counts are quoted in `run-note.md`. Reported, never a gate.
 
 ## The run
 

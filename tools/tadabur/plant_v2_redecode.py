@@ -20,6 +20,13 @@ Usage, from ``tools/`` on the host that holds the run and the weights::
 CUDA decodes at the weights' bf16; any other device is timed at fp32, which
 ``training.decoding.Decoder.load`` requires off CUDA (the same rule
 :func:`tadabur.synthetic_edits.timed_frames` follows).
+
+The load passes ``revision=BASE_REVISION`` (:data:`tadabur.tlog_ident.BASE_REVISION`, the
+same pin the labeller uses), so the hub's default branch cannot change the weights a
+reproduction reads and ``Decoder.fingerprint`` names the model as
+``obadx/muaalem-model-v3_2@01a1ef9f...``. The committed 2026-12-07 ``teacher_check.json``
+predates the pin: its fingerprint carries the historical bare model name, taken over exactly
+those weights. A fresh record is not byte-identical to it by design.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from pathlib import Path
 from .audio import read_audio
 from .resegment import BASE_TEACHER, DECODE_BATCH_SIZE, WEIGHTS_DTYPE
 from .synthetic_edit_plan import anchored_positions
+from .tlog_ident import BASE_REVISION
 from .truth_sites import audio_sha256
 
 
@@ -50,11 +58,15 @@ def vowel_heard(item: Mapping, decode: str) -> bool | None:
     return decode[anchors[index] + 1:].lstrip()[:1] == vowel
 
 
-def re_decode(run_dir: Path, device: str = "cuda") -> dict:
+def re_decode(run_dir: Path, device: str = "cuda",
+              revision: str = BASE_REVISION) -> dict:
     """Decode ``run_dir``'s renders and classify each (module docstring).
 
     Every render is verified against the manifest's checksum first, so a substituted WAV is
-    refused rather than reported under another item's name.
+    refused rather than reported under another item's name. The load is pinned to
+    ``revision`` -- :data:`tadabur.tlog_ident.BASE_REVISION`, the revision the run's
+    provenance records -- so the hub's default branch cannot move the weights under a
+    reproduction.
     """
     import torch
 
@@ -63,7 +75,7 @@ def re_decode(run_dir: Path, device: str = "cuda") -> dict:
     items = [json.loads(line) for line in
              (run_dir / "plants.jsonl").read_text(encoding="utf-8").splitlines()]
     decoder = Decoder.load(
-        BASE_TEACHER, device,
+        BASE_TEACHER, device, revision=revision,
         weights_dtype="fp32" if torch.device(device).type != "cuda" else WEIGHTS_DTYPE,
         batch_size=DECODE_BATCH_SIZE,
     )

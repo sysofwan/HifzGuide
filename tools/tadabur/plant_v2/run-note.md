@@ -92,10 +92,12 @@ So the plant leaves a median of about half the decoy's residual, not the ≤ 1 p
 **The base teacher's re-decode** (`tools/tadabur/plant_v2_redecode.py`, run on the box:
 `python -m tadabur.plant_v2_redecode --run-dir /root/scratch/issue-379/stage/plants1 --out
 tools/tadabur/plant_v2/teacher_check.json` — `obadx/muaalem-model-v3_2` at hub revision
-`01a1ef9fbe40d144ef845101e89ff924aed3fef5`, CUDA bf16, whole-span; fingerprint `policy
-fp32-features-v1, weights bf16, batch 1`). Decoding each render and asking whether the
-dropped vowel is decoded right after the carrier (the carrier anchored against the item's
-labelled reference, 2 characters of equal context either side):
+`01a1ef9fbe40d144ef845101e89ff924aed3fef5`, CUDA bf16, whole-span). The producer now passes
+that revision to `Decoder.load` as `revision=BASE_REVISION`, so a reproduction cannot follow
+the hub's default branch and its fingerprint names the model `…@01a1ef9f…`. The committed
+`teacher_check.json` predates the pin: its fingerprint is the historical bare model name
+(`policy fp32-features-v1, weights bf16, batch 1`), taken over exactly those weights, so a
+fresh record matches its counts and decodes but not its fingerprint bytes by design.
 
 - plants: vowel absent **12/20**, carrier **unanchored 8/20** (the join moved the decoded
   neighbourhood, so the haraka is neither confirmed nor excluded; the vowel is not decoded

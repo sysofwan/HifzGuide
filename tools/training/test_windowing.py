@@ -16,7 +16,6 @@ import pytest
 
 from training.windowing import (
     DEPLOYED_WINDOW_FEATURE_FRAMES,
-    FEATURE_FRAME_SAMPLE_OFFSET,
     SAMPLES_PER_STUDENT_FRAME,
     SAMPLES_PER_TEACHER_FRAME,
     Window,
@@ -187,10 +186,12 @@ def test_enumerate_recitation_windows_rejects_an_unaligned_onset():
 
 @pytest.mark.parametrize(
     "num_samples,expected_frames",
-    # Golden values read off the real ``SeamlessM4TFeatureExtractor`` for
-    # ``obadx/muaalem-model-v3_2`` — the grid the model actually produces. The naive
-    # ``num_samples // 320`` disagrees on most of these.
-    [(66287, 206), (58870, 183), (62574, 195), (55648, 173), (47024, 146), (80000, 249)],
+    # Golden values read off the real ``SeamlessM4TFeatureExtractor``'s attention mask for
+    # ``obadx/muaalem-model-v3_2`` -- the frames the model actually runs, not its padded
+    # ``input_features``. 62 574 and 65 040 have an odd fbank count, where the padded form
+    # (195, 203) over-counts by one; the naive ``num_samples // 320`` disagrees on most.
+    [(66287, 206), (58870, 183), (62574, 194), (55648, 173), (47024, 146), (80000, 249),
+     (65040, 202)],
 )
 def test_feature_frames_match_the_real_extractor(num_samples, expected_frames):
     assert feature_frames_for_samples(num_samples) == expected_frames
@@ -198,7 +199,7 @@ def test_feature_frames_match_the_real_extractor(num_samples, expected_frames):
 
 def test_feature_frames_never_negative_for_sub_frame_audio():
     assert feature_frames_for_samples(0) == 0
-    assert feature_frames_for_samples(FEATURE_FRAME_SAMPLE_OFFSET) == 0
+    assert feature_frames_for_samples(399) == 0
 
 
 # --- word-snapped windows ------------------------------------------------------

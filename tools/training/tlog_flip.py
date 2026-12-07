@@ -30,12 +30,11 @@ from tadabur.phoneme_vocab import fold_to_grading
 from training import distill_data
 from training.confidence_dial import whole_item_alignment, word_spans
 from training.tlog_labeller import collapse_ids
-from training.tlog_labels import SAMPLES_PER_FRAME
+from training.tlog_labels import SAMPLES_PER_FRAME, window_base_frame
 
 #: A frame no window covers, or one where covering windows disagree.
 UNAGREED = -1
 
-_HALF_FRAME = SAMPLES_PER_FRAME // 2
 _MIN_WINDOW_SAMPLES = int(distill_data.SAMPLE_RATE * distill_data.DEFAULT_MIN_WINDOW_SECONDS)
 
 #: One window pass: its start sample and the teacher's ``[rows, 43|44]`` log-posteriors.
@@ -63,14 +62,17 @@ def agreed_classes(frames: int, windows: Iterable[Window]) -> np.ndarray:
 
     ``UNAGREED`` where no window covers the frame, where the covering windows' argmax classes
     differ, or where a later window contradicts an earlier one. A window row landing past the
-    clip's ``frames`` is padding and is ignored. Raises ``ValueError`` for a start that is not
-    a non-negative multiple of half a frame.
+    clip's ``frames`` is padding and is ignored; a numerically broken pass (NaN, +inf, or a
+    row with no finite class) is ignored entirely rather than read as blank agreement. Raises
+    ``ValueError`` for a start that is not a non-negative multiple of half a frame.
     """
     agreed = np.full(frames, UNAGREED, dtype=np.int64)
     covered = np.zeros(frames, dtype=bool)
     for start_sample, log_posteriors in windows:
-        base = _base_frame(start_sample)
-        classes = fold_to_grading(log_posteriors).argmax(axis=-1)
+        base = window_base_frame(start_sample)
+        classes = _pass_classes(log_posteriors)
+        if classes is None:
+            continue
         first, last = base, min(base + len(classes), frames)
         if first >= last:
             continue
@@ -103,23 +105,31 @@ def flipped_words(
     whole = [collapse_ids(graded[start:end].argmax(axis=-1)) for start, end in spans]
     flipped = [False] * len(spans)
     for start_sample, pass_posteriors in windows:
-        base = _base_frame(start_sample)
-        pass_graded = fold_to_grading(pass_posteriors)
-        rows = len(pass_graded)
+        classes = _pass_classes(pass_posteriors)
+        if classes is None:
+            continue
+        base = window_base_frame(start_sample)
+        rows = len(classes)
         for number, ((start, end), whole_ids) in enumerate(zip(spans, whole)):
             if flipped[number] or start < base or end > base + rows:
                 continue
-            heard = collapse_ids(pass_graded[start - base:end - base].argmax(axis=-1))
-            if heard != whole_ids:
+            if collapse_ids(classes[start - base:end - base]) != whole_ids:
                 flipped[number] = True
     return flipped
 
 
-def _base_frame(start_sample: int) -> int:
-    """The clip frame holding a pass's first row's centre (the ``window_labels`` rule)."""
-    if start_sample < 0 or start_sample % _HALF_FRAME:
-        raise ValueError(
-            f"a window start must be a non-negative multiple of {_HALF_FRAME}, "
-            f"got {start_sample}"
-        )
-    return (start_sample + _HALF_FRAME) // SAMPLES_PER_FRAME
+def _pass_classes(log_posteriors: np.ndarray) -> np.ndarray | None:
+    """One pass's grading-fold argmax per row, or ``None`` when the pass is numerically broken.
+
+    The whole-clip guard's rule (:func:`training.tlog_labeller.label_item`): NaN, +inf and a
+    row with no finite class are failures, while ``-inf`` is a legitimate log-probability. A
+    broken pass must not read as blank agreement, so the callers ignore it.
+    """
+    graded = fold_to_grading(log_posteriors)
+    if (
+        np.isnan(graded).any()
+        or np.isposinf(graded).any()
+        or not np.isfinite(graded).any(axis=-1).all()
+    ):
+        return None
+    return graded.argmax(axis=-1)

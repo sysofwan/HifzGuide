@@ -16,7 +16,8 @@ ids (``unsure_margin`` is tau, read only on a deviation):
 * ``omitted`` -- its only ops are ``omit_haraka``. Counted, never labelled: the owner's
   omission rule (ADR 0014 §5) is global.
 * ``unsure`` -- eligible ops with a substitution, margin ``<= tau`` or flipped. The ``sub``
-  term goes on each ``sub_*`` reference label's Viterbi frames, toward the reference character.
+  term trains the reference character where the windows hear the op's heard class (the
+  agreement paragraph below).
 * ``confident`` -- the same eligible ops but margin ``> tau`` and not flipped. Masked.
 
 The ``sukun`` term is written for each :func:`tadabur.sukun_reference.sukun_sites` site of an
@@ -37,8 +38,10 @@ Every label must also agree with the clean training windows that carry the KL ta
   the agreed class is blank;
 * the ``sub`` term snaps to the window spike: per ``sub_*`` op, the candidates are its
   whole-clip Viterbi frames and their neighbours (+-1) inside the word's frame span, and the
-  reference character is trained on those whose agreed class is the op's heard class. An op
-  with none is counted ``sub_no_window_spike`` and gets no frame.
+  reference character is trained on those whose agreed class is the op's heard class. A frame
+  two ops both claim goes to the op whose whole-clip anchor is nearest (the earlier op on a
+  tie), so one frame never carries two classes. An op left with no frame is counted
+  ``sub_no_window_spike``.
 
 A word's rule, margin and ops never read the agreement: only where a label lands does.
 """
@@ -84,7 +87,7 @@ ELIGIBLE_OPS = SUB_OPS | {"omit_haraka"}
 
 @dataclass(frozen=True)
 class _Alignment:
-    """The whole-clip Viterbi facts every per-word rule reads."""
+    """The whole-clip alignment facts, and the windows' agreement, every per-word rule reads."""
 
     reference: str
     label_spans: Sequence[tuple[int, int]]
@@ -347,6 +350,7 @@ def _sub_frames(
     op's heard class. An op with none gets no frame and is reported ``sub_no_window_spike``.
     """
     start, end = word_span
+    claims: list[tuple[int, str, int, int, list[int]]] = []
     for kind, index, reference_char, heard_char in ops:
         if kind not in SUB_OPS:
             continue
@@ -357,9 +361,30 @@ def _sub_frames(
             for frame in range(max(start, first - 1), min(end, last + 2))
             if alignment.agreed[frame] == heard
         ]
+        claims.append((index, reference_char, first, last, matched))
+
+    # One frame cannot carry two CE targets. A claimed frame goes to the op whose whole-clip
+    # anchor is nearest, the earlier op on a tie, so neighbouring ops' snap windows can
+    # overlap without writing the frame twice.
+    owner: dict[int, int] = {}
+    for number, (_, _, first, last, matched) in enumerate(claims):
+        for frame in matched:
+            held = owner.get(frame)
+            if held is None or _anchor_distance(frame, first, last) < _anchor_distance(
+                frame, claims[held][2], claims[held][3]
+            ):
+                owner[frame] = number
+
+    for number, (index, reference_char, _, _, matched) in enumerate(claims):
         class_id = STUDENT_CHAR_TO_ID[reference_char]
-        frames.extend((frame, class_id) for frame in matched)
-        sites.append([index, "sub", "labelled" if matched else "sub_no_window_spike"])
+        kept = [frame for frame in matched if owner[frame] == number]
+        frames.extend((frame, class_id) for frame in kept)
+        sites.append([index, "sub", "labelled" if kept else "sub_no_window_spike"])
+
+
+def _anchor_distance(frame: int, first: int, last: int) -> int:
+    """How far ``frame`` lies from a label's whole-clip anchor span, in frames."""
+    return max(first - frame, frame - last, 0)
 
 
 def _sukun_frames(
@@ -426,6 +451,8 @@ def _runs(frame_classes: Sequence[tuple[int, int]]) -> list[list[int]]:
     """Maximal ``[start_frame, n_frames, class_id]`` runs from ``(frame, class_id)`` pairs."""
     runs: list[list[int]] = []
     for frame, class_id in sorted(set(frame_classes)):
+        if runs and frame < runs[-1][0] + runs[-1][1]:
+            raise ValueError(f"frame {frame} was labelled with more than one class")
         if runs and runs[-1][0] + runs[-1][1] == frame and runs[-1][2] == class_id:
             runs[-1][1] += 1
         else:

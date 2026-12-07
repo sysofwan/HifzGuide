@@ -1,16 +1,21 @@
 """The per-word tlog labeller's rule engine on synthetic posteriors (PRD #333 S3, issue #342).
 
 ``tlog_labeller.label_item(log_posteriors, reference, offsets, *, pauses=(), unsure_margin,
-flipped, max_sukun_frames)`` aligns the reference to the base teacher's posteriors of one item
-(``[T, 43]``, or ``[T, 44]`` student posteriors, read through the grading fold like the #338
-dial), gives every word one rule, and returns the item's record body, a ``dict``:
+flipped, max_sukun_frames, agreed_classes)`` aligns the reference to the base teacher's
+posteriors of one item (``[T, 43]``, or ``[T, 44]`` student posteriors, read through the grading
+fold like the #338 dial), gives every word one rule, and returns the item's record body, a
+``dict``. ``agreed_classes`` is one class per frame from
+:func:`training.tlog_flip.agreed_classes`; this file feeds it an all-agree single window, and
+``test_tlog_labeller_agreement.py`` pins the rule. The tests below assert:
 
 * ``status`` ``"labelled"`` or ``"skipped"``, ``skip_reason`` (``None`` when labelled) and
   ``frames`` (T, the clip's 40 ms lattice length);
 * ``words``: one dict per word with exactly ``rule``, ``margin`` (the #338 margin), ``flipped``,
   ``ops`` (``[op, reference_index, reference_char, heard_char]``, in reference order) and
-  ``sites`` (``[reference_index, sukun_case, outcome]``); indexes are into ``reference`` as given,
-  spaces included, because the phonetizer's realized references keep them;
+  ``sites``: ``[reference_index, sukun_case, outcome]`` for each sukun site, and
+  ``[reference_index, "sub", "labelled"|"sub_no_window_spike"]`` for each ``sub_*`` op of an
+  ``unsure`` word; indexes are into ``reference`` as given, spaces included, because the
+  phonetizer's realized references keep them;
 * ``terms``: ``{"sub": runs, "sukun": runs, "blank": runs}``, each a sorted list of **maximal**
   ``[start_frame, n_frames, class_id]`` runs on the clip's lattice. There is no ``omit`` term
   anywhere: the owner's omission rule (ADR 0014 §5) is global.

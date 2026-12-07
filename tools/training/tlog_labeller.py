@@ -38,17 +38,19 @@ Every label must also agree with the clean training windows that carry the KL ta
   the agreed class is blank;
 * the ``sub`` term snaps to the window spike: per ``sub_*`` op, the candidates are its
   whole-clip Viterbi frames and their neighbours (+-1) inside the word's frame span, and the
-  reference character is trained on those whose agreed class is the op's heard class. A frame
-  two ops both claim goes to the op whose whole-clip anchor is nearest (the earlier op on a
-  tie), so one frame never carries two classes. An op left with no frame is counted
-  ``sub_no_window_spike``.
+  reference character is trained on those where every covering window hears either the op's
+  heard class or its reference class (a window hearing the reference already agrees with the
+  CE target; the per-frame sets come from :func:`training.tlog_flip.window_class_sets`). A
+  frame two ops both claim goes to the op whose whole-clip anchor is nearest (the earlier op
+  on a tie), so one frame never carries two classes. An op left with no frame is counted
+  ``sub_no_window_spike``, with its cause (blank / third class / uncovered / neighbour).
 
 A word's rule, margin and ops never read the agreement: only where a label lands does.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -95,6 +97,7 @@ class _Alignment:
     blank_argmax: np.ndarray
     agreed: np.ndarray
     frames: int
+    window_sets: Sequence[frozenset[int]]
 
     def gap(self, carrier_index: int) -> range:
         """The frames strictly between the carrier's label and the next reference label."""
@@ -116,6 +119,7 @@ def label_item(
     flipped: Sequence[bool],
     max_sukun_frames: int,
     agreed_classes: np.ndarray,
+    window_class_sets: Sequence[frozenset[int]] | None = None,
 ) -> dict:
     """One clip's label body: ``status``/``skip_reason``/``frames``, ``words`` and ``terms``.
 
@@ -125,9 +129,14 @@ def label_item(
     (:func:`training.tlog_flip.flipped_words`). ``agreed_classes`` holds one entry per frame:
     the grading-fold class every covering clean training window hears, or
     :data:`training.tlog_flip.UNAGREED` (:func:`training.tlog_flip.agreed_classes`).
-    ``unsure_margin``, ``max_sukun_frames`` and ``agreed_classes`` have no defaults on purpose
-    -- the first two are tuned on the look slice, and a silent default would bake a guess into a
-    persisted label set.
+    ``window_class_sets`` is the per-frame set of every covering window's class
+    (:func:`training.tlog_flip.window_class_sets`); the ``sub`` term reads it so a frame whose
+    windows split between the op's heard and reference class is kept. ``None`` derives it from
+    ``agreed_classes`` -- a singleton for an agreed class, empty for ``UNAGREED`` -- so a
+    caller holding only the agreement gets the pair rule on what it knows and keeps every
+    refusal. ``unsure_margin``, ``max_sukun_frames`` and ``agreed_classes`` have no defaults on
+    purpose -- the first two are tuned on the look slice, and a silent default would bake a
+    guess into a persisted label set.
     """
     log_posteriors = np.asarray(log_posteriors, dtype=np.float64)
     if log_posteriors.ndim == 2 and (
@@ -145,6 +154,17 @@ def label_item(
         raise ValueError(
             f"agreed_classes must hold one class per frame ({frames}), got shape {agreed.shape}"
         )
+    if window_class_sets is None:
+        # ``UNAGREED`` is negative in this module's terms (tlog_flip owns the constant, and
+        # importing it here would close an import cycle).
+        window_sets = [frozenset() if int(cls) < 0 else frozenset({int(cls)}) for cls in agreed]
+    else:
+        window_sets = [frozenset(classes) for classes in window_class_sets]
+        if len(window_sets) != frames:
+            raise ValueError(
+                f"window_class_sets must hold one set per frame ({frames}), "
+                f"got {len(window_sets)}"
+            )
     words = word_char_spans(reference, offsets)
     flipped = list(flipped)
     if len(flipped) != len(words):
@@ -182,6 +202,7 @@ def label_item(
         blank_argmax=graded.argmax(axis=-1) == PHONEME_PAD_ID,
         agreed=agreed,
         frames=frames,
+        window_sets=window_sets,
     )
     sites = sukun_sites(reference, offsets, pauses)
     term_frames: dict[str, list[tuple[int, int]]] = {term: [] for term in TERMS}
@@ -335,6 +356,90 @@ def _sub_op(index: int, reference_char: str, heard_id: int) -> list:
     return ["other", index, reference_char, heard_char]
 
 
+@dataclass(frozen=True)
+class SubOpOutcome:
+    """One ``sub_*`` op's frames (after ownership), or why it lost them (``cause``)."""
+
+    kind: str
+    index: int
+    reference_class: int
+    frames: tuple[int, ...]
+    cause: str | None
+
+
+def sub_op_outcomes(
+    ops: Sequence[Sequence],
+    word_span: tuple[int, int],
+    label_spans: Sequence[tuple[int, int]],
+    ordinals: Mapping[int, int],
+    window_sets: Sequence[frozenset[int]],
+) -> list[SubOpOutcome]:
+    """Every ``sub_*`` op's kept frames and, if none, the counted cause of its loss.
+
+    Each op's anchor is its reference label's whole-clip Viterbi frames; the candidates are
+    the anchor frames and their immediate neighbours (inside the word's frame span). A
+    candidate frame is kept when at least one window covers it and every covering window's
+    grading-fold argmax is in the op's pair ``{heard, reference}``: a window hearing the
+    reference already agrees with the CE target, and a window hearing the heard class is the
+    override the term intends. Blank, a third class and an uncovered frame stay refused, so
+    the CE never lands where a training window's KL says something else. One frame cannot
+    carry two CE targets: it goes to the op whose anchor is nearest (the earlier op on a tie).
+    A lost op's ``cause`` is ``third_class`` (an anchor frame's windows hear a class outside
+    the pair; wins), else ``blank`` (they hear blank), else ``uncovered`` (no window covers an
+    anchor frame), else ``neighbour`` (a nearer op owns every candidate it matched).
+    """
+    start, end = word_span
+    claims: list[tuple[str, int, int, int, int, frozenset[int], list[int]]] = []
+    for kind, index, reference_char, heard_char in ops:
+        if kind not in SUB_OPS:
+            continue
+        first, last = label_spans[ordinals[index]]
+        reference_class = STUDENT_CHAR_TO_ID[reference_char]
+        pair = frozenset({
+            PHONEME_CHAR_TO_ID[GRADING_EQUIVALENTS.get(heard_char, heard_char)],
+            reference_class,
+        })
+        matched = [
+            frame
+            for frame in range(max(start, first - 1), min(end, last + 2))
+            if window_sets[frame] and window_sets[frame] <= pair
+        ]
+        claims.append((kind, index, reference_class, first, last, pair, matched))
+
+    owner: dict[int, int] = {}
+    for number, (_, _, _, first, last, _, matched) in enumerate(claims):
+        for frame in matched:
+            held = owner.get(frame)
+            if held is None or _anchor_distance(frame, first, last) < _anchor_distance(
+                frame, claims[held][3], claims[held][4]
+            ):
+                owner[frame] = number
+
+    outcomes = []
+    for number, (kind, index, reference_class, first, last, pair, matched) in enumerate(claims):
+        kept = tuple(frame for frame in matched if owner[frame] == number)
+        outcomes.append(SubOpOutcome(
+            kind=kind, index=index, reference_class=reference_class, frames=kept,
+            cause=None if kept else _lost_cause(first, last, pair, window_sets),
+        ))
+    return outcomes
+
+
+def _lost_cause(first: int, last: int, pair: set[int],
+                window_sets: Sequence[frozenset[int]]) -> str:
+    """Why a ``sub`` op with no frame lost it (the :func:`sub_op_outcomes` order)."""
+    heard: set[int] = set()
+    for frame in range(first, last + 1):
+        heard |= window_sets[frame]
+    if any(class_id not in pair and class_id != PHONEME_PAD_ID for class_id in heard):
+        return "third_class"
+    if PHONEME_PAD_ID in heard:
+        return "blank"
+    if not heard:
+        return "uncovered"
+    return "neighbour"
+
+
 def _sub_frames(
     ops: Sequence[list],
     alignment: _Alignment,
@@ -342,44 +447,13 @@ def _sub_frames(
     frames: list[tuple[int, int]],
     sites: list[list],
 ) -> None:
-    """The ``sub`` term snapped to where the windows hear the substituted class.
-
-    Each ``sub_*`` op's anchor is its reference label's whole-clip Viterbi frames; the
-    candidates are the anchor frames and their immediate neighbours (inside the word's frame
-    span), and the reference character is trained on the candidates whose agreed class is the
-    op's heard class. An op with none gets no frame and is reported ``sub_no_window_spike``.
-    """
-    start, end = word_span
-    claims: list[tuple[int, str, int, int, list[int]]] = []
-    for kind, index, reference_char, heard_char in ops:
-        if kind not in SUB_OPS:
-            continue
-        first, last = alignment.label_spans[alignment.ordinals[index]]
-        heard = PHONEME_CHAR_TO_ID[GRADING_EQUIVALENTS.get(heard_char, heard_char)]
-        matched = [
-            frame
-            for frame in range(max(start, first - 1), min(end, last + 2))
-            if alignment.agreed[frame] == heard
-        ]
-        claims.append((index, reference_char, first, last, matched))
-
-    # One frame cannot carry two CE targets. A claimed frame goes to the op whose whole-clip
-    # anchor is nearest, the earlier op on a tie, so neighbouring ops' snap windows can
-    # overlap without writing the frame twice.
-    owner: dict[int, int] = {}
-    for number, (_, _, first, last, matched) in enumerate(claims):
-        for frame in matched:
-            held = owner.get(frame)
-            if held is None or _anchor_distance(frame, first, last) < _anchor_distance(
-                frame, claims[held][2], claims[held][3]
-            ):
-                owner[frame] = number
-
-    for number, (index, reference_char, _, _, matched) in enumerate(claims):
-        class_id = STUDENT_CHAR_TO_ID[reference_char]
-        kept = [frame for frame in matched if owner[frame] == number]
-        frames.extend((frame, class_id) for frame in kept)
-        sites.append([index, "sub", "labelled" if kept else "sub_no_window_spike"])
+    """The ``sub`` term snapped to the windows' spike (:func:`sub_op_outcomes`)."""
+    for outcome in sub_op_outcomes(
+        ops, word_span, alignment.label_spans, alignment.ordinals, alignment.window_sets
+    ):
+        frames.extend((frame, outcome.reference_class) for frame in outcome.frames)
+        sites.append([outcome.index, "sub",
+                      "labelled" if outcome.frames else "sub_no_window_spike"])
 
 
 def _anchor_distance(frame: int, first: int, last: int) -> int:

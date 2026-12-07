@@ -60,25 +60,30 @@ SAMPLES_PER_TEACHER_FRAME = TARGET_SAMPLE_RATE * TEACHER_FRAME_MS // 1000  # 320
 # ±50 ms edge pad ``waqf_detect`` already leaves — and never drops recitation audio.
 SAMPLES_PER_STUDENT_FRAME = SAMPLES_PER_TEACHER_FRAME * TEACHER_FRAMES_PER_STUDENT  # 640
 
-# The constant offset in the feature extractor's frame count (see
-# :func:`feature_frames_for_samples`): a 25 ms Kaldi analysis window over a 10 ms shift,
-# stacked 2:1, loses half a 10 ms hop worth of samples relative to the naive
-# ``num_samples // 320``.
-FEATURE_FRAME_SAMPLE_OFFSET = 80
+# The Kaldi analysis window (25 ms) and shift (10 ms) the SeamlessM4T extractor's fbank
+# frames rest on: ``1 + (num_samples - KALDI_FRAME_SAMPLES) // KALDI_SHIFT_SAMPLES`` frames.
+KALDI_FRAME_SAMPLES = 400
+KALDI_SHIFT_SAMPLES = 160
 
 
 def feature_frames_for_samples(num_samples: int) -> int:
     """The 20 ms encoder frames the Muaalem feature extractor emits for ``num_samples``.
 
-    ``SeamlessM4TFeatureExtractor`` computes 10 ms Kaldi fbank frames and stacks them
-    ``stride=2``, dropping the odd remainder, which comes out **exactly**
-    ``(num_samples - 80) // 320`` — *not* the naive ``num_samples // 320``, which
-    over-counts by one for most window lengths (e.g. a 66 287-sample window: 207 vs the
-    real 206). This one expression is what makes the phoneme CTC lattice
-    (:mod:`training.windowed_labels`) match what the model actually emits. Verified
-    against the real extractor in ``test_windowing``.
+    ``SeamlessM4TFeatureExtractor`` computes ``1 + (num_samples - 400) // 160`` 10 ms Kaldi
+    fbank frames, then stacks them ``stride=2``, dropping an odd last frame. Its padding to
+    an even count keeps that dropped frame in ``input_features`` but the attention mask --
+    and so the model's own length mapping -- excludes it, making the real count
+    ``(1 + (num_samples - 400) // 160) // 2``, *not* the padded ``(num_samples - 80) // 320``
+    (nor the naive ``num_samples // 320``). The padded form over-counts by one whenever the
+    fbank count is odd; every 320-sample-multiple window has an even count, which is why the
+    training grid never saw it, but an arbitrary clip length does (a 65 040-sample clip: 203
+    padded vs the real 202). This one expression is what makes the phoneme CTC lattice
+    (:mod:`training.windowed_labels`) match what the model actually emits. Verified against
+    the real extractor's attention mask in ``test_windowing``.
     """
-    return max((num_samples - FEATURE_FRAME_SAMPLE_OFFSET) // SAMPLES_PER_TEACHER_FRAME, 0)
+    if num_samples < KALDI_FRAME_SAMPLES:
+        return 0
+    return ((num_samples - KALDI_FRAME_SAMPLES) // KALDI_SHIFT_SAMPLES + 1) // 2
 
 
 # The deployed fixed inference window: 250 feature frames ≈ 5 s at 20 ms

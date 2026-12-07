@@ -417,6 +417,10 @@ def test_a_window_with_nothing_labelled_gives_the_loss_a_finite_zero():
 
 def test_a_whole_item_clip_uses_the_extractors_lattice_length(tmp_path):
     assert tl.lattice_frames(66_287) == 103
+    # An odd fbank count drops its last frame before stacking: 65 040 samples is 202 real
+    # feature frames (203 in the padded ``input_features``), so the lattice is 101, not the
+    # 102 the padded count produces.
+    assert tl.lattice_frames(65_040) == 101
 
     body = {"status": "labelled", "skip_reason": None, "frames": 103, "words": [],
             "terms": _terms()}

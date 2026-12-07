@@ -542,10 +542,10 @@ def test_no_frames_at_all_skips_as_too_few_frames():
 
 
 def test_nonfinite_posteriors_skip_as_nonfinite_margin():
+    # the whole-clip guard skips before any window agreement is read, so the shape is all it needs
     posteriors = np.full((4, NUM_PHONEME_CLASSES), np.nan)
     body = tl.label_item(posteriors, "بَ", (0, 2), unsure_margin=TAU, flipped=[False],
-                         max_sukun_frames=CAP,
-                         agreed_classes=tf.agreed_classes(4, [(0, posteriors)]))
+                         max_sukun_frames=CAP, agreed_classes=np.zeros(4, dtype=np.int64))
 
     assert (body["status"], body["skip_reason"]) == ("skipped", "nonfinite_margin")
     assert (body["frames"], body["words"], body["terms"]) == (4, [], NO_TERMS)

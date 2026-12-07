@@ -62,17 +62,16 @@ def agreed_classes(frames: int, windows: Iterable[Window]) -> np.ndarray:
 
     ``UNAGREED`` where no window covers the frame, where the covering windows' argmax classes
     differ, or where a later window contradicts an earlier one. A window row landing past the
-    clip's ``frames`` is padding and is ignored; a numerically broken pass (NaN, +inf, or a
-    row with no finite class) is ignored entirely rather than read as blank agreement. Raises
-    ``ValueError`` for a start that is not a non-negative multiple of half a frame.
+    clip's ``frames`` is padding and is ignored. Raises ``ValueError`` for a start that is not
+    a non-negative multiple of half a frame, and for a numerically broken pass (NaN, +inf, or
+    a row with no finite class): discarding it would let another window's agreement hide the
+    failure, so the caller must refuse or count the whole item.
     """
     agreed = np.full(frames, UNAGREED, dtype=np.int64)
     covered = np.zeros(frames, dtype=bool)
     for start_sample, log_posteriors in windows:
         base = window_base_frame(start_sample)
-        classes = _pass_classes(log_posteriors)
-        if classes is None:
-            continue
+        classes = _pass_classes(log_posteriors, start_sample)
         first, last = base, min(base + len(classes), frames)
         if first >= last:
             continue
@@ -97,7 +96,9 @@ def flipped_words(
     window compares a word only when the window's rows fully contain that span. Both sides
     are decoded with the labeller's grading-fold greedy decode, so a word whose classes match
     but whose spike sits on a different frame is not a flip. Raises ``ValueError`` for a
-    reference the posteriors cannot align, or a start off the half-frame lattice.
+    reference the posteriors cannot align, a start off the half-frame lattice, or a
+    numerically broken pass (naming its start sample), which must cost the item rather than
+    read as an apparently valid no-flip result.
     """
     graded = fold_to_grading(log_posteriors)
     labels, label_spans = whole_item_alignment(graded, reference, offsets)
@@ -105,9 +106,7 @@ def flipped_words(
     whole = [collapse_ids(graded[start:end].argmax(axis=-1)) for start, end in spans]
     flipped = [False] * len(spans)
     for start_sample, pass_posteriors in windows:
-        classes = _pass_classes(pass_posteriors)
-        if classes is None:
-            continue
+        classes = _pass_classes(pass_posteriors, start_sample)
         base = window_base_frame(start_sample)
         rows = len(classes)
         for number, ((start, end), whole_ids) in enumerate(zip(spans, whole)):
@@ -118,12 +117,14 @@ def flipped_words(
     return flipped
 
 
-def _pass_classes(log_posteriors: np.ndarray) -> np.ndarray | None:
-    """One pass's grading-fold argmax per row, or ``None`` when the pass is numerically broken.
+def _pass_classes(log_posteriors: np.ndarray, start_sample: int) -> np.ndarray:
+    """One pass's grading-fold argmax per row, refused when the pass is numerically broken.
 
     The whole-clip guard's rule (:func:`training.tlog_labeller.label_item`): NaN, +inf and a
     row with no finite class are failures, while ``-inf`` is a legitimate log-probability. A
-    broken pass must not read as blank agreement, so the callers ignore it.
+    broken pass is never dropped: another window covering the same frames would then carry
+    agreement the teacher's own pass contradicts. The error names the start sample so the
+    driver can attribute the refused item.
     """
     graded = fold_to_grading(log_posteriors)
     if (
@@ -131,5 +132,5 @@ def _pass_classes(log_posteriors: np.ndarray) -> np.ndarray | None:
         or np.isposinf(graded).any()
         or not np.isfinite(graded).any(axis=-1).all()
     ):
-        return None
+        raise ValueError(f"the window at sample {start_sample} is numerically broken")
     return graded.argmax(axis=-1)

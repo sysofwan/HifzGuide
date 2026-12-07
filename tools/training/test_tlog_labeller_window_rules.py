@@ -1,4 +1,4 @@
-"""Regressions for the window-agreement edge cases (#342 self-check r1, S1.1 and S1.3).
+"""Regressions for the window-agreement edge cases (#342 self-check r1 S1.1/S1.3, review r1 R1.1).
 
 Two ``sub_*`` ops of one word can snap into overlapping candidate windows, and one frame
 cannot carry two CE targets. A frame both ops claim goes to the op whose whole-clip anchor is
@@ -7,19 +7,23 @@ nearest (the earlier op on a tie), and an op that is left with no frame is count
 :func:`training.tlog_labels.validate_record` accepts it.
 
 A window pass that is numerically broken (NaN, +inf, a row with no finite class) is not read
-as blank agreement or as a flip: the pass is ignored, exactly as the whole-clip path skips a
-non-finite item.
+as blank agreement or silently dropped: dropping it would let another window's (possibly
+contradictory) agreement stand in for evidence the teacher's own pass failed to produce, so
+both producers raise a ``ValueError`` naming the pass's start sample and the item is refused.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, PHONEME_CHAR_TO_ID
+from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, PHONEME_CHAR_TO_ID, SUKUN_ID
 from training import tlog_flip as tf
 from training import tlog_labeller as tl
 from training import tlog_labels
-from training.test_tlog_labeller import B, DAMMA, FATHA, _mix, _posteriors
+from training.test_tlog_labeller import (
+    B, DAMMA, FATHA, SUKUN_FRAMES, SUKUN_OFFSETS, SUKUN_REFERENCE, _mix, _posteriors,
+)
 
 KASRA = "\u0650"
 REFERENCE, OFFSETS = "بَبِ", (0, 4)  # one word: ب َ ب ِ
@@ -80,27 +84,72 @@ def test_a_frame_both_ops_claim_goes_to_the_nearest_anchor_and_earlier_on_a_tie(
     tlog_labels.validate_record(_record(body))
 
 
-def test_a_broken_window_pass_agrees_nothing_and_does_not_hide_a_good_one():
+def test_a_broken_pass_is_refused_even_when_a_good_window_covers_the_frame():
     broken = np.full((FRAMES, NUM_PHONEME_CLASSES), np.nan)
 
-    assert tf.agreed_classes(FRAMES, [(0, broken)]).tolist() == [tf.UNAGREED] * FRAMES
-
-    good = _posteriors(*WHOLE)
-    agreed = tf.agreed_classes(FRAMES, [(0, broken), (0, good)])
-
-    assert agreed.tolist() == good.argmax(axis=-1).tolist()
+    with pytest.raises(ValueError, match="sample 0"):
+        tf.agreed_classes(FRAMES, [(0, broken), (0, _posteriors(*WHOLE))])
 
 
 def test_a_row_with_no_finite_class_breaks_its_whole_pass():
     window = _posteriors(*WHOLE)
     window[3, :] = -np.inf
 
-    assert tf.agreed_classes(FRAMES, [(0, window)]).tolist() == [tf.UNAGREED] * FRAMES
+    with pytest.raises(ValueError, match="sample 0"):
+        tf.agreed_classes(FRAMES, [(0, window)])
 
 
-def test_a_broken_window_pass_does_not_flip_a_word():
+def test_a_broken_window_pass_does_not_read_as_a_no_flip():
     broken = np.full((FRAMES, NUM_PHONEME_CLASSES), np.nan)
 
-    flipped = tf.flipped_words(_posteriors(*WHOLE), [(0, broken)], REFERENCE, OFFSETS)
+    with pytest.raises(ValueError, match="sample 0"):
+        tf.flipped_words(_posteriors(*WHOLE), [(0, broken)], REFERENCE, OFFSETS)
 
-    assert flipped == [False]
+
+# --- the two-real-window fail-open case (#342 review r1, R1.1) --------------------------------------
+
+#: 64 lead-in blanks, then SUKUN_FRAMES, then trailing blanks: 150 clip frames, so the real
+#: training windows start at 0 and 40,960 (base frames 0 and 64) and overlap by 61 frames.
+SUKUN_WHOLE = ["_"] * 64 + list(SUKUN_FRAMES) + ["_"] * 75
+
+
+def _sukun_windows():
+    """The two real windows of the 150-frame clip; window 1 hears a consonant at frame 69."""
+    first = _posteriors(*SUKUN_WHOLE[:125])
+    second = list(SUKUN_WHOLE[64:])
+    second[5] = B  # clip frame 69, the first sukun candidate
+    return [(0, first), (40_960, _posteriors(*second))]
+
+
+def _sukun_body(agreed):
+    return tl.label_item(
+        _posteriors(*SUKUN_WHOLE), SUKUN_REFERENCE, SUKUN_OFFSETS, unsure_margin=1.0,
+        flipped=[False, False], max_sukun_frames=2, agreed_classes=agreed,
+    )
+
+
+def test_a_finite_contradicting_window_makes_the_candidate_unagreed():
+    windows = _sukun_windows()
+
+    agreed = tf.agreed_classes(len(SUKUN_WHOLE), windows)
+
+    assert agreed[69] == tf.UNAGREED
+    assert _sukun_body(agreed)["terms"]["sukun"] == [[70, 1, SUKUN_ID]]
+    assert tf.flipped_words(
+        _posteriors(*SUKUN_WHOLE), windows, SUKUN_REFERENCE, SUKUN_OFFSETS
+    ) == [False, False]
+
+
+def test_a_broken_overlapping_window_is_refused_not_dropped():
+    # with the NaN the old fail-open read used window 0 alone and labelled sukun on 69 and 70
+    first, second = _sukun_windows()
+    broken = second[1].copy()
+    broken[50, :] = np.nan  # clip frame 114, far from the frame-69 spike
+
+    with pytest.raises(ValueError, match="sample 40960"):
+        tf.agreed_classes(len(SUKUN_WHOLE), [first, (second[0], broken)])
+    with pytest.raises(ValueError, match="sample 40960"):
+        tf.flipped_words(
+            _posteriors(*SUKUN_WHOLE), [first, (second[0], broken)],
+            SUKUN_REFERENCE, SUKUN_OFFSETS,
+        )

@@ -734,8 +734,8 @@ def iter_training_rows(rows: Iterable[Mapping[str, Any]] | None = None, *,
         # finished is never opened and the ones open at the cut continue mid-shard.
         yield from repeat(None, start)
         if wanted := by_shard[shard][start:]:
-            yield from _training_shard_rows(f"data/{shard[1]}.parquet", wanted,
-                                            open_shard=open_shard, load=load)
+            yield from training_shard_rows(f"data/{shard[1]}.parquet", wanted,
+                                           open_shard=open_shard, load=load)
 
     # The shard generators are created up front but start nothing until their first ``next()``,
     # so the downloads happen in slot order and at most ``interleave_width`` are open.
@@ -778,10 +778,16 @@ def _windows_per_clip(row: Mapping[str, Any]) -> int:
     return len(window_starts(int(round(row["duration_s"] * SAMPLE_RATE))))
 
 
-def _training_shard_rows(shard: str, wanted: Sequence[Mapping[str, Any]], *, open_shard,
-                         load) -> Iterator[tuple[Mapping[str, Any], Any]]:
+def training_shard_rows(shard: str, wanted: Sequence[Mapping[str, Any]], *, open_shard,
+                        load) -> Iterator[tuple[Mapping[str, Any], Any]]:
     """One shard's wanted rows, in row order, each with its decoded audio; the shard source is
-    closed even on a raise."""
+    closed even on a raise.
+
+    The one shard-filter-and-verify loop: ``open_shard(resource)`` yields the shard's items in
+    row order, ``wanted`` are the rows to keep (each ``audio_sha256`` is checked before ``load``
+    decodes it), and a wanted row the shard lacks refuses after it. The tlog training stream and
+    the #342 label run both read shards through this.
+    """
     by_index = {row["row"]: row for row in wanted}
     found: set[int] = set()
     items = open_shard(shard)

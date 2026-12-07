@@ -503,7 +503,7 @@ def _checked_ident(ident_dir: Path, role: str,
     Both the identification run's own record and the committed fresh slice's label files must
     carry each tree's digest: the tree is scratch, and its word windows decide every reference
     a panel or a snip is aligned on."""
-    _, ident_digests = tlog_fresh._ident_producer(Path(ident_dir))
+    _, ident_digests = tlog_fresh.ident_producer(Path(ident_dir))
     ident_paths = sorted((Path(ident_dir) / role).glob("*.jsonl.gz"))
     if not ident_paths:
         raise ValueError(f"no {role} identification tree under {ident_dir}")

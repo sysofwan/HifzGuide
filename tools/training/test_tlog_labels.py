@@ -81,10 +81,11 @@ def test_the_arms_take_their_terms_from_one_constant_and_none_trains_an_omission
     assert all(set(terms) <= set(tl.TERMS) for terms in tl.ARM_TERMS.values())
 
 
-def test_the_skip_reasons_are_the_six_the_label_set_is_total_over():
+def test_the_skip_reasons_are_the_seven_the_label_set_is_total_over():
     assert set(tl.SKIP_REASONS) == {
         "phonetizer_fallback", "no_reference_label", "too_few_frames",
         "nonfinite_margin", "not_identified", "sukun_char_in_reference",
+        "broken_window_pass",
     }
 
 

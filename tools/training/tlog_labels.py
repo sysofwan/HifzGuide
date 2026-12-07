@@ -41,7 +41,7 @@ from tadabur.phoneme_vocab import (
     STUDENT_ID_TO_CHAR,
     SUKUN_ID,
 )
-from tadabur.tlog_index import sha256_file, write_json, write_shard
+from tadabur.tlog_index import sha256_file, write_bytes, write_json, write_shard
 from training import lineage
 from training.tashkeel_eval import SHORT_VOWELS
 from training.windowing import feature_frames_for_samples, muaalem_lattice_length
@@ -59,6 +59,7 @@ ARM_TERMS = {
 SKIP_REASONS = frozenset({
     "phonetizer_fallback", "no_reference_label", "too_few_frames",
     "nonfinite_margin", "not_identified", "sukun_char_in_reference",
+    "broken_window_pass",
 })
 
 RULES = ("agree", "ineligible", "omitted", "unsure", "confident")
@@ -456,16 +457,20 @@ def write_label_set(
     inputs: Mapping,
     code_commit: str,
     source: str = LABEL_SOURCE,
+    extra_files: Mapping[str, bytes] | None = None,
 ) -> Path:
     """Write a label set (shards, manifest, provenance); returns the manifest's path.
 
     ``shards`` maps each shard's path relative to ``out_dir`` to its records; each iterable is
-    consumed once, in sorted path order, so the set streams shard by shard. The run's parents
-    must be the base teacher alone, ``source`` must be ``tlog``, and the three run parameters
-    are required: a persisted label set must say how it was made. The declared inputs and
-    parameters are checked by :func:`training.lineage.require_clean` before anything is
-    written, and an output directory that already holds a published set is refused rather than
-    overwritten.
+    consumed once, in sorted path order, so the set streams shard by shard. ``extra_files``
+    are generation artifacts published with the set (the driver's identification rows), keyed
+    by path relative to ``out_dir``: they are written inside this call and removed with the
+    shards when it fails, so a failed generation leaves no published directory. The run's
+    parents must be the base teacher alone, ``source`` must be ``tlog``, and the three run
+    parameters are required: a persisted label set must say how it was made. The declared
+    inputs and parameters are checked by :func:`training.lineage.require_clean` before
+    anything is written, and an output directory that already holds a published set is
+    refused rather than overwritten.
     """
     if source != LABEL_SOURCE:
         raise ValueError(f"only {LABEL_SOURCE!r} audio may be labelled, got {source!r}")
@@ -523,6 +528,10 @@ def write_label_set(
             raise ValueError("a run that recorded flip_recipe 'none' cannot have flipped words")
         if flip_recipe != "none" and not any_flipped:
             raise ValueError("a flip recipe that flipped nothing in the whole set cannot have run")
+
+        for relative, data in sorted((extra_files or {}).items()):
+            write_bytes(root / relative, data)
+            written.append(root / relative)
 
         shard_paths = [root / entry["path"] for entry in shard_entries]
         lineage.write_provenance(

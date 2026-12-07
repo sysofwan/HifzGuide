@@ -34,6 +34,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
@@ -181,6 +182,22 @@ def test_the_committed_draw_is_what_the_seed_and_the_inputs_give(frame, heard, k
         ranks = sorted(row["rank"] for row in key_rows if row["stratum"] == stratum)
         assert ranks == list(range(len(words)))
     assert len(key_rows) == 150
+
+
+def test_the_draw_refuses_an_allocation_whose_populations_are_not_the_frames(tmp_path):
+    """The `draw` command binds the allocation by digest, so a frame regenerated after the
+    allocation (or a panel file changed between the two commands) must fail, not draw on the
+    old digest with the new populations."""
+    from tadabur.look_mistake_build import build_draw
+
+    shutil.copyfile(DIR / "frame.jsonl.gz", tmp_path / "frame.jsonl.gz")
+    allocation = load_json("allocation.json")
+    cell = "base_flagged:consonant"
+    doctored = {**allocation, "populations": {**allocation["populations"],
+                                              cell: allocation["populations"][cell] + 1}}
+    (tmp_path / "allocation.json").write_text(json.dumps(doctored), encoding="utf-8")
+    with pytest.raises(ValueError):
+        build_draw(out_dir=tmp_path)
 
 
 def test_a_key_row_carries_the_weight_pi_and_the_frames_grades(frame, key_rows, manifest):

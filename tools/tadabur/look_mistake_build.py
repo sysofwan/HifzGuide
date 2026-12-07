@@ -146,6 +146,10 @@ def build_draw(*, out_dir: Path = DIR) -> dict:
     frame = read_frame(out_dir / "frame.jsonl.gz")
     heard = panel_heard_words({entry["key"]: entry["start_word"]
                                for entry in read_manifest(BASE_MANIFEST)["items"]})
+    populations = populations_of(frame, heard)
+    if dict(populations) != allocation["populations"]:
+        raise ValueError(f"{allocation_path} was written over other populations: the frame "
+                         f"gives {dict(populations)}; re-run `allocation` first")
     draws = draw_cells(frame, salt=SALT, allocation=allocation["cells"], excluded=heard)
     text = mp.MurajaText(QURAN_DB)
     manifests, look = _manifest_items(), _look_rows()

@@ -193,6 +193,16 @@ def test_pi_and_the_ht_weight_are_n_over_population_and_its_inverse():
         assert cell.weight == pytest.approx(COUNTS[stratum] / ALLOCATION[stratum])
 
 
+def test_a_cell_the_allocation_gives_no_words_has_no_draw_and_no_weight():
+    """A populated stratum can thin to nothing or empty entirely; the allocation then gives it
+    zero and the draw leaves it out, so no manifest divides by a zero ``n``."""
+    frame = make_frame({**COUNTS, "base_flagged:shaddah": 0})
+    draws = draw_cells(frame, salt="s", allocation={**ALLOCATION, "base_flagged:shaddah": 0})
+    assert "base_flagged:shaddah" not in draws
+    assert sum(cell.population for cell in draws.values()) == (
+        sum(COUNTS.values()) - COUNTS["base_flagged:shaddah"])
+
+
 def test_the_drawn_weights_sum_to_the_frame_and_the_base_flagged_ones_to_its_flags():
     draws = draw_cells(make_frame(COUNTS, ungraded=9), salt="s", allocation=ALLOCATION)
     total = sum(cell.weight * len(cell.rows) for cell in draws.values())

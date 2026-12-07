@@ -139,8 +139,9 @@ def draw_cells(frame: Sequence[Mapping], *, salt: str, allocation: Mapping[str, 
 
     ``excluded`` are the ``(key, word)`` words the owner already heard in the #340 panel: they
     leave the population and are never drawn. Ungraded rows and rows outside the allocation's
-    strata are in no cell. A cell's rows are ordered by :func:`tadabur.tlog_pool.rank`, so a
-    larger ``n`` keeps every earlier row and the frame's own order never matters.
+    strata are in no cell, and a cell the allocation gives no words has no draw and no weight,
+    so it is left out. A cell's rows are ordered by :func:`tadabur.tlog_pool.rank`, so a larger
+    ``n`` keeps every earlier row and the frame's own order never matters.
     """
     unknown = sorted(set(allocation) - {NONE, *HEADLINE_STRATA})
     if unknown:
@@ -157,6 +158,8 @@ def draw_cells(frame: Sequence[Mapping], *, salt: str, allocation: Mapping[str, 
         rows = grouped.get(stratum, [])
         if n > len(rows):
             raise ValueError(f"{stratum}: the allocation draws {n} of {len(rows)} words")
+        if not n:
+            continue
         ordered = sorted(rows, key=lambda row: rank(salt, stratum, row["key"], row["word"]))
         draws[stratum] = CellDraw(stratum, n, len(rows), ordered[:n])
     return draws

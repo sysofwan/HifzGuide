@@ -93,6 +93,10 @@ def allocate_pilot(populations: Mapping[str, int], *, total: int = PILOT_TOTAL,
 
     A stratum never gets more than its population and every populated one gets at least one.
     A ``none`` population below ``none``, or a total the populations cannot fill, is refused.
+
+    This rule writes a **fresh** pilot; largest remainder is not house-monotone (the Alabama
+    paradox: a larger total can round a cell down). Growing a pilot goes through
+    :func:`extend_allocation`, which appends to the frozen allocation and never unseats one.
     """
     if total < 0 or none < 0 or none > total:
         raise ValueError(f"a pilot of {total} cannot hold {none} none words")
@@ -104,6 +108,45 @@ def allocate_pilot(populations: Mapping[str, int], *, total: int = PILOT_TOTAL,
     split = _apportion(populated, {cell: populated[cell] * PILOT_YIELD[cell] for cell in populated},
                        total - none)
     return {**{cell: 0 for cell in (*HEADLINE_STRATA, NONE)}, NONE: none, **split}
+
+
+def extend_allocation(previous: Mapping[str, int], populations: Mapping[str, int], *,
+                      total: int, none: int | None = None) -> dict[str, int]:
+    """A frozen allocation's cells plus the seats a larger pilot adds; no cell loses one.
+
+    Growing a pilot must not re-sample it: largest remainder can round a cell down at a larger
+    total, and the same salt then drops a word the smaller pilot drew. ``previous``'s seats are
+    kept and the new ones are appended by a fixed priority — ``population × yield`` over
+    ``seats + 1``, the D'Hondt divisor — each to a cell below its capacity, so every grown
+    allocation extends the frozen one and its draw is a nested prefix.
+
+    ``none`` defaults to ``previous``'s; a ``total`` or ``none`` that would unseat a word the
+    previous pilot draws is refused.
+    """
+    unknown = sorted(set(previous) - {NONE, *HEADLINE_STRATA})
+    if unknown:
+        raise ValueError(f"the previous allocation names strata the frame does not have: "
+                         f"{unknown}")
+    start = {cell: int(previous.get(cell, 0)) for cell in (*HEADLINE_STRATA, NONE)}
+    none = start[NONE] if none is None else none
+    if none < start[NONE]:
+        raise ValueError(f"{none} none words are under the frozen allocation's {start[NONE]}")
+    flagged = total - none
+    held = sum(start[cell] for cell in HEADLINE_STRATA)
+    if flagged < held:
+        raise ValueError(f"a total of {total} with {none} none words holds {flagged} flagged "
+                         f"words, under the frozen allocation's {held}")
+    seats = dict(start)
+    while sum(seats[cell] for cell in HEADLINE_STRATA) < flagged:
+        open_cells = [cell for cell in HEADLINE_STRATA
+                      if seats[cell] < populations.get(cell, 0)]
+        if not open_cells:
+            raise ValueError(f"a total of {total} is more than the cells' populations")
+        best = max(open_cells, key=lambda cell: (
+            populations.get(cell, 0) * PILOT_YIELD[cell] / (seats[cell] + 1), cell))
+        seats[best] += 1
+    seats[NONE] = none
+    return seats
 
 
 # --- the draw -----------------------------------------------------------------------------------

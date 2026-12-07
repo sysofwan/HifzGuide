@@ -7,7 +7,9 @@ Two commands, in this order, because the brief fixes it that way — the allocat
   python -m tadabur.look_mistake_build draw
 
 ``allocation`` counts the frame's graded words per stratum after the #340 panel's heard words go,
-then applies :func:`tadabur.look_mistake_draw.allocate_pilot`. ``draw`` re-reads the committed
+then applies :func:`tadabur.look_mistake_draw.allocate_pilot` — or, with ``--previous``, grows a
+frozen allocation by :func:`tadabur.look_mistake_draw.extend_allocation`, which keeps every seat
+the frozen pilot had. ``draw`` re-reads the committed
 frame and allocation, draws each cell's salted prefix, and writes ``draw.json`` (the manifest,
 binding the allocation by digest), ``key.jsonl`` (never served), ``worklist.jsonl`` (the blind
 page's file), ``order.jsonl`` and ``provenance.json``.
@@ -28,8 +30,8 @@ from pathlib import Path
 
 from tadabur import tlog_pool
 from tadabur.look_mistake_draw import (
-    HEADLINE_STRATA, PILOT_NONE, PILOT_TOTAL, allocate_pilot, draw_cells, item_id,
-    panel_heard_words,
+    HEADLINE_STRATA, PILOT_NONE, PILOT_TOTAL, allocate_pilot, draw_cells, extend_allocation,
+    item_id, panel_heard_words,
 )
 from tadabur.look_mistake_frame import DIR, NONE, read_frame, stratum_of
 from tadabur.tlog_index import (read_jsonl, repo_relative, sha256_file, write_json,
@@ -61,13 +63,27 @@ def populations_of(frame: Sequence[Mapping], heard: set[tuple[str, int]]) -> Cou
                    and (row["key"], row["word"]) not in heard)
 
 
-def _write_allocation(frame: Sequence[Mapping], *, out_dir: Path) -> dict:
+def _write_allocation(frame: Sequence[Mapping], *, out_dir: Path,
+                      total: int = PILOT_TOTAL, none: int = PILOT_NONE,
+                      previous: Path | None = None) -> dict:
+    """Write the allocation: a fresh pilot, or a frozen one grown by :func:`extend_allocation`.
+
+    ``previous`` is an ``allocation.json`` to extend; its populations must still be the
+    frame's, so a regenerated frame cannot be extended from the old one's seats unseen.
+    """
     heard = panel_heard_words({entry["key"]: entry["start_word"]
                                for entry in read_manifest(BASE_MANIFEST)["items"]})
     populations = populations_of(frame, heard)
-    record = {"total": PILOT_TOTAL, "none": PILOT_NONE,
-              "populations": dict(sorted(populations.items())),
-              "cells": allocate_pilot(dict(populations))}
+    if previous is None:
+        cells = allocate_pilot(dict(populations), total=total, none=none)
+    else:
+        frozen = json.loads(Path(previous).read_text(encoding="utf-8"))
+        if frozen["populations"] != dict(populations):
+            raise ValueError(f"{previous} was written over other populations: the frame gives "
+                             f"{dict(populations)}")
+        cells = extend_allocation(frozen["cells"], dict(populations), total=total, none=none)
+    record = {"total": total, "none": none,
+              "populations": dict(sorted(populations.items())), "cells": cells}
     write_json(record, Path(out_dir) / "allocation.json")
     return record
 
@@ -203,6 +219,10 @@ def build_parser() -> argparse.ArgumentParser:
     allocation = commands.add_parser("allocation",
                                      help="count the populations and write allocation.json first")
     allocation.add_argument("--out-dir", type=Path, default=DIR)
+    allocation.add_argument("--total", type=int, default=PILOT_TOTAL)
+    allocation.add_argument("--none", type=int, default=PILOT_NONE)
+    allocation.add_argument("--previous", type=Path, default=None,
+                            help="grow this frozen allocation instead of re-sampling it")
     draw = commands.add_parser("draw", help="draw the allocation's prefix and write the manifest")
     draw.add_argument("--out-dir", type=Path, default=DIR)
     return parser
@@ -212,7 +232,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     out_dir = Path(args.out_dir)
     if args.command == "allocation":
-        record = _write_allocation(read_frame(out_dir / "frame.jsonl.gz"), out_dir=out_dir)
+        record = _write_allocation(read_frame(out_dir / "frame.jsonl.gz"), out_dir=out_dir,
+                                   total=args.total, none=args.none, previous=args.previous)
         print(f"populations {record['populations']}; cells {record['cells']}", flush=True)
     else:
         manifest = build_draw(out_dir=out_dir)

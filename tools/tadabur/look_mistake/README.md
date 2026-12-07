@@ -56,6 +56,16 @@ python -m tadabur.look_mistake_build draw         # binds allocation.json's dige
 The draw is a salted prefix per cell (`tlog_pool.rank` on the recorded salt), so a larger
 allocation extends every cell and the frame's own order never matters.
 
+Growing the pilot must extend the frozen allocation, never re-sample it at a larger size:
+
+```bash
+python -m tadabur.look_mistake_build allocation --total 285 --previous <frozen allocation.json>
+```
+
+Largest remainder is not house-monotone (the Alabama paradox: a larger total can round a cell
+down and drop a word the smaller pilot drew), so `extend_allocation` keeps the frozen seats and
+appends the new ones.
+
 ## Run the sitting (cuda-dev)
 
 `scripts/issue-380-look-mistake.sh prepare launch` first fetches the drawn clips from their

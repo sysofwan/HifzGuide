@@ -129,6 +129,19 @@ def test_the_allocation_is_150_with_20_none_words_and_is_the_rule_over_the_popul
     assert allocation["cells"][NONE] == 20
 
 
+def test_growing_the_allocation_extends_the_frozen_cells(tmp_path):
+    """`allocation --previous` keeps every seat the committed pilot drew and adds only new
+    ones; a bare larger total would re-sample and could drop a word (Alabama paradox)."""
+    from tadabur.look_mistake_build import _write_allocation
+
+    frozen = load_json("allocation.json")
+    record = _write_allocation(read_frame(), out_dir=tmp_path, total=155,
+                               previous=DIR / "allocation.json")
+    assert sum(record["cells"].values()) == 155
+    assert all(record["cells"][cell] >= seat for cell, seat in frozen["cells"].items())
+    assert record["populations"] == frozen["populations"]
+
+
 def test_the_manifest_binds_the_allocation_written_before_the_draw():
     draw = load_json("draw.json")
     assert draw["allocation_sha256"] == hashlib.sha256(

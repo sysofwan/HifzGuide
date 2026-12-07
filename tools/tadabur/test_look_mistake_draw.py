@@ -52,6 +52,7 @@ from tadabur.look_mistake_draw import (
     allocate_pilot,
     catch_retention,
     draw_cells,
+    extend_allocation,
     heard_words,
     panel_heard_words,
 )
@@ -129,6 +130,35 @@ def test_the_allocation_leans_on_the_consonant_and_skipped_cells():
 def test_the_total_and_the_none_size_are_parameters():
     allocation = allocate_pilot(REAL, total=60, none=10)
     assert allocation[NONE] == 10 and sum(allocation.values()) == 60
+
+
+#: The committed draw's allocation: the frozen pilot every extension starts from.
+COMMITTED = Path(__file__).resolve().parent / "look_mistake" / "allocation.json"
+
+
+def test_growing_the_pilot_through_the_allocator_and_the_drawer_keeps_every_word():
+    frozen = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    populations = frozen["populations"]
+    frame = make_frame(populations)
+    small = extend_allocation(frozen["cells"], populations, total=285)
+    large = extend_allocation(frozen["cells"], populations, total=286)
+    assert sum(small.values()) == 285 and sum(large.values()) == 286
+    assert small[NONE] == frozen["none"] == large[NONE]
+    assert all(small[cell] <= large[cell] <= populations[cell] for cell in small)
+    drawn = ids(draw_cells(frame, salt="s", allocation=small))
+    bigger = ids(draw_cells(frame, salt="s", allocation=large))
+    for stratum, words in drawn.items():
+        assert bigger[stratum][:len(words)] == words, stratum
+
+
+def test_extension_keeps_the_frozen_pilot_and_refuses_to_shrink_it():
+    frozen = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    populations = frozen["populations"]
+    assert extend_allocation(frozen["cells"], populations, total=150) == frozen["cells"]
+    with pytest.raises(ValueError):
+        extend_allocation(frozen["cells"], populations, total=100)
+    with pytest.raises(ValueError):
+        extend_allocation(frozen["cells"], populations, total=150, none=10)
 
 
 def test_a_population_that_cannot_fill_the_pilot_is_refused():

@@ -266,7 +266,8 @@ def _excerpt(
     return excerpt_span(segment, boundaries, 0, word_index, clip_samples)
 
 
-def _report(placements: Sequence[SnipPlacement]) -> dict:
+def report(placements: Sequence[SnipPlacement]) -> dict:
+    """The build's summary: how many rows play an excerpt, how many whole, and why."""
     reasons = Counter(p.reason for p in placements if p.reason is not None)
     rows = len(placements)
     whole = sum(reasons.values())
@@ -286,15 +287,15 @@ def _build(args: argparse.Namespace) -> None:
     records = [record for path in args.word_times for record in _read_jsonl(path)]
     placed = placements(rows, records, args.min_ll_per_frame)
     write_snips([placement.snip for placement in placed], args.out)
-    report = _report(placed)
-    print(f"{report['rows']} rows: {report['alignment']} play an alignment excerpt, "
-          f"{report['whole_clip']} play whole "
-          f"({report['fallback_rate']:.1%} fallback)", flush=True)
-    for reason, count in sorted(report["reasons"].items()):
+    summary = report(placed)
+    print(f"{summary['rows']} rows: {summary['alignment']} play an alignment excerpt, "
+          f"{summary['whole_clip']} play whole "
+          f"({summary['fallback_rate']:.1%} fallback)", flush=True)
+    for reason, count in sorted(summary["reasons"].items()):
         print(f"  {count:5d}  {reason}", flush=True)
     if args.report is not None:
         write_text_atomically(args.report,
-                              json.dumps(report, ensure_ascii=False, indent=1, sort_keys=True)
+                              json.dumps(summary, ensure_ascii=False, indent=1, sort_keys=True)
                               + "\n")
 
 

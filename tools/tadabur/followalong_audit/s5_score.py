@@ -103,8 +103,9 @@ class Vocabulary:
         if row["sub_reason"] is not None and (
                 self.sub_reason_verdict is None or row["sub_reason"] not in self.sub_reasons
                 or verdict != self.sub_reason_verdict):
-            raise ValueError(f"{row['id']}: a sub-reason is {self.sub_reasons} on "
-                             f"{self.sub_reason_verdict} only")
+            where = ("on no verdict" if self.sub_reason_verdict is None
+                     else f"on {self.sub_reason_verdict} only")
+            raise ValueError(f"{row['id']}: a sub-reason {self.sub_reasons} is {where}")
         if not isinstance(row["whole_played"], bool):
             raise ValueError(f"{row['id']}: whole_played is a bool")
         if not isinstance(row["note"], str):

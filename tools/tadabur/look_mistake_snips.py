@@ -41,7 +41,7 @@ from pathlib import Path
 import numpy as np
 
 from tadabur.tlog_mining.word_times import build_record
-from tadabur.word_snips import placements, write_snips
+from tadabur.word_snips import placements, report as snips_report, write_snips
 
 #: The ident tree's role for the fresh.look slice.
 ROLE = "fresh.look"
@@ -193,24 +193,13 @@ def build(*, worklist: Path, key: Path, word_times: Sequence[Path], out: Path,
     kwargs = {} if min_ll_per_frame is None else {"min_ll_per_frame": min_ll_per_frame}
     placed = placements(rows, records, **kwargs)
     write_snips([placement.snip for placement in placed], Path(out))
-    summary = word_snips_report(placed)
+    summary = snips_report(placed)
     Path(report).parent.mkdir(parents=True, exist_ok=True)
     Path(report).write_text(json.dumps(summary, ensure_ascii=False, indent=1, sort_keys=True)
                             + "\n", encoding="utf-8")
     print(f"{summary['rows']} rows: {summary['alignment']} alignment, "
           f"{summary['whole_clip']} whole ({summary['fallback_rate']:.1%} fallback)", flush=True)
     return summary
-
-
-def word_snips_report(placements_: Sequence) -> dict:
-    """``word_snips``' fallback report: rows, sources and one cause per whole-clip row."""
-    from collections import Counter
-
-    reasons = Counter(p.reason for p in placements_ if p.reason is not None)
-    rows = len(placements_)
-    whole = sum(reasons.values())
-    return {"rows": rows, "alignment": rows - whole, "whole_clip": whole,
-            "fallback_rate": whole / rows if rows else 0.0, "reasons": dict(reasons)}
 
 
 # --- the page's WAVs ----------------------------------------------------------------------------

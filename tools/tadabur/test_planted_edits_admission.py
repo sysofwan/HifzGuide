@@ -213,8 +213,13 @@ def test_a_verdict_for_an_unnamed_site_or_one_that_does_not_answer_both_question
         admission(items, sites, {sites[0].site_id: _verdict(sites[0], "held")})
 
 
-def test_a_site_whose_mark_is_not_its_reference_or_prescription_is_refused():
+def test_a_site_whose_reference_or_mark_is_not_its_manifest_is_refused():
     items, sites = _pair(1)
+    with pytest.raises(ValueError, match="disagree"):
+        admission(items, [dataclasses.replace(sites[0], reference="س" + REFERENCE[1:]),
+                           sites[1]], {})
+    with pytest.raises(ValueError, match="disagree"):
+        admission(items, [dataclasses.replace(sites[0], reference_index=4), sites[1]], {})
     with pytest.raises(ValueError, match="not the reference's"):
         admission(items, [dataclasses.replace(sites[0], mark="kasra", prescribed="kasra"),
                            sites[1]], {})
@@ -233,7 +238,7 @@ def test_the_committed_verdicts_answer_every_committed_blind_check_site():
     assert all(verdict.heard != PENDING for verdict in verdicts.values())
 
 
-def test_the_committed_admission_is_reproduced_and_implies_train_path_b():
+def test_the_committed_admission_is_reproduced_and_the_plant_rate_is_below_the_bar():
     record = read_admission()
     assert ADMISSION_PATH.read_text(encoding="utf-8") == json.dumps(
         record, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
@@ -242,7 +247,7 @@ def test_the_committed_admission_is_reproduced_and_implies_train_path_b():
                                "admission_rate": 0.0}
     assert record["plants"]["admitted"] == 3
     assert record["decoys"]["admitted"] == 111
-    assert record["plants"]["admission_rate"] < 0.9  # ruling 6: path (B)
+    assert record["plants"]["admission_rate"] < 0.9  # v1 is not training material
 
 
 def test_main_rewrites_the_committed_record_byte_for_byte(tmp_path, monkeypatch):

@@ -14,8 +14,9 @@ otherwise byte-equal left of the join and differ only in how much vowel follows 
 artefact can tell a model "edited means sukun".
 
 **v1 failed its admission (0/116 pairs, 2026-12-06).** The crop is the teacher's emission
-step — one 40 ms CTC frame — not the acoustic vowel: most of the vowel is still audible after
-it, so these plants are not training material. ``planted_edits/EVAL_SITTING.md`` records the
+step — one or two 40 ms CTC frames (7 of the 116 eval plants crop two) — not the acoustic
+vowel: most of the vowel is still audible after it, so these plants are not training
+material. ``planted_edits/EVAL_SITTING.md`` records the
 result and why.
 
 **The split.** ``planted_edit.train`` items come from #88's frame (``synthetic_edits

@@ -7,8 +7,8 @@ the consonant before it is heard sakin, and pair every plant with a **decoy** ma
 same vowel at the same sample so no splice artefact can stand in for the mistake.
 
 > **v1 failed admission: 0 of 116 eval pairs (2026-12-06).** The crop is the teacher's
-> emission step — one 40 ms CTC frame — not the acoustic vowel, so most of the vowel remains
-> audible; the plants are not training material. `EVAL_SITTING.md` records the result and why.
+> emission step — one or two 40 ms CTC frames (7 of the 116 eval plants crop two) — not the
+> acoustic vowel, so most of the vowel remains audible; the plants are not training material. `EVAL_SITTING.md` records the result and why.
 
 Code: [`tools/tadabur/plant_sites.py`](../plant_sites.py) (where a vowel may be planted, from
 the reference and the teacher's timing), [`planted_edits.py`](../planted_edits.py) (render,
@@ -26,7 +26,7 @@ manifest, split, worklist, the run's commands). The crop is
 | `provenance.json` | the run's parents (Tadabur index, base teacher, phonetizer) and output checksums | written from `run-note.md` |
 | `verdicts.jsonl` | the owner's eval sitting: one row per judged item, answers only | the sitting (copied from scratch) |
 | `admission.json` | the eval half's admission under ruling 5, per role and per haraka | `planted_edits_admission` |
-| `EVAL_SITTING.md` | the sitting's readout: rates, the train-half path, the owner's caveat | hand |
+| `EVAL_SITTING.md` | the sitting's readout: rates, why the plants failed, the owner's caveat | hand |
 | `SHA256SUMS` | SHA-256 of every judged WAV backed up to the NAS | `sha256sum` on cuda-dev |
 | `run-note.md` | the run's environment, counts, determinism evidence and the page | hand |
 
@@ -36,8 +36,8 @@ pair-bearing clips of #88's frame (600 timed clips) and 184 pairs, its audio re-
 121 shards those clips sit on. `plants.jsonl` is the union (600 items, 300 pairs).
 `blind_check.jsonl` and `words.json` stay the **eval sitting's** worklist, exactly as
 generated for its page: a run renders one worklist for the halves it generates, and the train
-half's is drawn when its own admission runs (#346, the prerequisite that follows). The
-owner's eval verdicts are committed after the sitting.
+half's worklist is not drawn, since v1 plants are not training material (below). The owner's
+eval verdicts are committed after the sitting.
 
 ## The site: CV.CV inside one word, where the drop makes CVC.CV
 
@@ -120,8 +120,8 @@ re-derives `exposure/planted_edit.train.jsonl` and `exposure/planted_edit.eval.j
 
 `blind_check.jsonl` is the owner's listen, one truth-site skeleton per item, and `words.json`
 is the reference and word offsets of each ayah it names. They feed the existing page. The
-committed pair is the **eval sitting's** 232 items; `--half train` renders a train-only
-worklist, and the train half's listen is drawn when #346 runs, over the manifest's train rows.
+committed pair is the **eval sitting's** 232 items; `--half train` can render a train-only
+worklist, but the train half's listen is suspended: v1 plants are not training material.
 
 ```bash
 touch <scratch>/worklist.jsonl            # empty: no session rows are fetched or queued
@@ -168,8 +168,9 @@ page, the #340 panel and S5's fallback.
 After the sitting, `python -m tadabur.planted_edits_admission` reads the verdicts with the
 manifest's eval rows and the worklist and writes `admission.json`: the pair, plant and decoy
 rates of ruling 5, the rejection reasons, and each haraka's split. `EVAL_SITTING.md` reports
-those numbers and the train-half path ruling 6 implies; the judged audio is backed up to the
-NAS and `SHA256SUMS` (committed) pins it, but the audio itself is not committed.
+those numbers and why the plants failed (the train half is suspended); the judged audio is
+backed up to the NAS and `SHA256SUMS` (committed) pins it, but the audio itself is not
+committed.
 
 Each row names the item's opaque audio file and the **source's** reference, carrier, mark and
 prescription — a plant and its decoy read identically — and never the pair, the role or the

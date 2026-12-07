@@ -20,7 +20,7 @@ reproduces `admission.json` from the committed manifest, worklist and verdicts.
 | plants | 116 | 3 | 2.6% |
 | decoys | 116 | 111 | 95.7% |
 
-Rejections, by the first rule an answered item fails (wrong mark → unclear → unnatural):
+Rejections, by the first rule an answered item fails (unclear → wrong mark → unnatural):
 
 | | wrong mark heard | heard unclear | sounds unnatural |
 |---|---:|---:|---:|
@@ -37,11 +37,12 @@ Per haraka:
 
 ## Why the plants failed
 
-The plant crops one CTC step, not the vowel. `plan_plants` sets the crop to
-`syllable().haraka` — the teacher's 40 ms emission of V1, one step of the CTC grid — and the
-vowel's nucleus and tail lie in the blank frames after it. On the 184 train pairs the C1→C2
-span is a median 200 ms (p10 160 ms, p90 320 ms), so the plant removes about a fifth of the
-audio in which the vowel is heard; the decoy removes about half that.
+The plant crops one or two CTC steps, not the vowel. `plan_plants` sets the crop to
+`syllable().haraka` — the teacher's 40 ms emission of V1, one or two steps of the CTC grid
+(7 of the 116 eval plants crop two) — and the vowel's nucleus and tail lie in the blank frames
+after it. On the 184 train pairs the C1→C2 span is a median 200 ms (p10 160 ms, p90 320 ms),
+so the plant removes a median fifth of the audio in which the vowel is heard; the decoy
+removes about half that.
 
 The ear agrees. The owner heard the prescribed haraka in 109 of the 116 plants, sukun in 4
 and `unclear` in 3; the decoys were heard as prescribed in 113. The four sukun plants are

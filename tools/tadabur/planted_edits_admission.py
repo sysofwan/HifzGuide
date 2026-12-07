@@ -11,8 +11,8 @@ it sounds natural. The admission rule (architect r8 ruling 5, owner-confirmed 20
 
 A rejected item or pair is counted, never relabelled, and a verdict that does not exist yet
 (or is still ``pending``) leaves the denominators. The admission rate (admitted pairs / heard
-pairs) measures how valid the generator is; the train half's admission is decided later from
-the plants' rate (ruling 6, :mod:`tadabur.planted_edits`'s #346 prerequisite).
+pairs) measures how valid the generator is. v1 failed it (0/116 pairs, 2026-12-06), and the
+train half is suspended: v1 plants are not training material (architect plant-edits r1).
 
 This reads the eval half of the manifest (:func:`tadabur.planted_edits.read_items`) joined to
 the blind worklist (``blind_check.jsonl``) by output file and checksum, and the verdicts
@@ -116,6 +116,10 @@ def judged_items(
         item = by_output.get(site.audio_filename)
         if item is None or item["output"]["audio_sha256"] != site.audio_sha256:
             raise ValueError(f"{site.site_id}: no eval item renders {site.audio_filename}")
+        if (site.reference, site.reference_index) != (item["reference"],
+                                                      item["reference_index"]):
+            raise ValueError(f"{site.site_id}: the blind check and the manifest disagree on "
+                             "its reference")
         if site.prescribed != site.mark:
             raise ValueError(f"{site.site_id}: prescribes {site.prescribed!r}, marked "
                              f"{site.mark!r}")

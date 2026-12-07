@@ -1,17 +1,17 @@
 {
- "allocation_sha256": "520453e615c44ca40ba9f7ce90985c34e19f4a05cb8d769c764189053e8f9e6f",
+ "allocation_sha256": "1437f7f1031f29441ecf6177b3c3da9280572e115aac02bb5b9be8463fbfc16f",
  "cells": {
   "base_flagged:consonant": {
    "drawn": 99,
-   "pi": 0.03601309567115315,
-   "population": 2749,
-   "weight": 27.767676767676768
+   "pi": 0.036105032822757115,
+   "population": 2742,
+   "weight": 27.696969696969695
   },
   "base_flagged:shaddah": {
    "drawn": 9,
-   "pi": 0.03383458646616541,
-   "population": 266,
-   "weight": 29.555555555555557
+   "pi": 0.03296703296703297,
+   "population": 273,
+   "weight": 30.333333333333332
   },
   "base_flagged:skipped": {
    "drawn": 10,

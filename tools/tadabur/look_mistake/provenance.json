@@ -20,7 +20,7 @@
  "label_files": [
   {
    "path": "tools/tadabur/look_mistake/frame.jsonl.gz",
-   "sha256": "dace28d221c25395a88236c80eb519f646fb36a0a6566a912f5bfa172c4a6107"
+   "sha256": "23782c198c5a965d4ecf33c918c6ce595a5dccd9a6ed2f03b5df9a00480e4e73"
   },
   {
    "path": "tools/tadabur/confidence_dial/base/manifest.json.gz",

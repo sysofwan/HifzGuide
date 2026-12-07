@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -201,6 +202,21 @@ def test_there_is_one_row_per_margin_word_in_ascending_order():
     result = {"final": [final(5, mp.CORRECT), final(3, mp.CORRECT), final(10, mp.CORRECT)]}
     rows = graded_words(item(margins=("5", "3")), result, PHONEMES)
     assert [row["word"] for row in rows] == [3, 5]
+
+
+def test_a_rows_deletion_reads_the_words_phoneme_row_not_its_units():
+    """Muraja 028bc51 numbers an error's group by ``phoneme_groups`` row (e0b8b18), and 27:16's
+    ``ييُ`` is one such row: the deletion on it is a shaddah. Read against the word's own units,
+    the same group index lands on an ``ا`` and the run is unidentified, so the cause would be
+    ``other_consonant`` — the row must be passed."""
+    text = mp.MurajaText(ROOT / "data" / "quran.db")
+    phonemes = text.phonemes(27, 16).split(" ")
+    it = {"key": "clean:clean-00131-of-00411:573", "surah": 27, "ayah": 16, "start_word": 5,
+          "margins": {"5": 0.0}}
+    result = {"final": [final(5, mp.MINOR, [deletion("ي", 3)])]}
+    assert graded_words(it, result, phonemes)[0]["causes"] == ["other_consonant"]
+    assert graded_words(it, result, phonemes,
+                        rows_of=partial(text.word_rows, 27, 16))[0]["causes"] == ["shaddah"]
 
 
 # --- joining the two models -------------------------------------------------------------------

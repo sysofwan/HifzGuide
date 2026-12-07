@@ -27,7 +27,8 @@ import argparse
 import gzip
 import io
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from training import muraja_policy as mp
@@ -52,13 +53,6 @@ _CELL_CAUSES = {
 #: The directory the committed frame and its draw live in.
 DIR = Path(__file__).resolve().parent / "look_mistake"
 FRAME_PATH = DIR / "frame.jsonl.gz"
-
-
-def _cell_cause(cause: str) -> str:
-    for cell, causes in _CELL_CAUSES.items():
-        if cause in causes:
-            return cell
-    raise ValueError(f"{cause!r} is not a word_flags cause: {word_flags.CAUSES}")
 
 
 #: Every cause, mapped to the one cell it names.
@@ -95,14 +89,18 @@ def stratum_of(row: Mapping) -> str | None:
     return f"base_flagged:{cell_of(base['causes'])}"
 
 
-def graded_words(item: Mapping, result: Mapping, phonemes: Sequence[str]) -> list[dict]:
+def graded_words(item: Mapping, result: Mapping, phonemes: Sequence[str],
+                 rows_of: Callable[[int], Sequence[str]] | None = None) -> list[dict]:
     """One row per word of a manifest item's margins, ascending: its strict grade and causes.
 
     ``result`` is the harness result of ``item`` under :data:`training.muraja_policy.STRICT`;
     ``phonemes`` are Muraja's phoneme words of the ayah, so word ``w`` is ``phonemes[w - 1]``.
-    A word the result lacks, or whose quality is ``pending``, is not graded. A graded word is
-    flagged when the app shows it as not correct; its causes are
-    :func:`training.word_flags.flag`'s from the shown grade.
+    ``rows_of(w)`` is the word's ``phoneme_groups`` rows, which the errors' ``group_index``
+    names at :data:`training.muraja_policy.CURRENT_COMMIT` (Muraja 028bc51); without it a
+    deletion is read against the word's units and can name the wrong cause. A word the result
+    lacks, or whose quality is ``pending``, is not graded. A graded word is flagged when the app
+    shows it as not correct; its causes are :func:`training.word_flags.flag`'s from the shown
+    grade.
     """
     kept = {grade["word"]: grade for grade in result["final"]}
     rows = []
@@ -115,7 +113,8 @@ def graded_words(item: Mapping, result: Mapping, phonemes: Sequence[str]) -> lis
         if flagged:
             shown = mp.displayed(grade["quality"], mp.STRICT)
             flag = word_flags.flag(mp.SiteGrade(mp.FLAGGED, shown, tuple(grade["errors"])),
-                                   phonemes[word - 1])
+                                   phonemes[word - 1],
+                                   rows=None if rows_of is None else rows_of(word))
             causes = list(flag.causes)
         rows.append({"key": item["key"], "word": word, "graded": graded,
                      "flagged": flagged, "causes": causes})
@@ -194,7 +193,8 @@ def replay(manifest: Mapping, *, harness: mp.Harness,
         if where not in phoneme_cache:
             phoneme_cache[where] = text.phonemes(*where)
         result = by_item[str(entry["key"])]
-        rows.extend(graded_words(entry, result, phoneme_cache[where].split(" ")))
+        rows.extend(graded_words(entry, result, phoneme_cache[where].split(" "),
+                                 rows_of=partial(text.word_rows, *where)))
     return rows
 
 

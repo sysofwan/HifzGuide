@@ -38,6 +38,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -215,6 +216,22 @@ def test_stage_decodes_the_unclean_mp4_aac_container(tmp_path):
     assert entry["audio_sha256"] == digest and entry["samples"] > 0
     wav, rate = sf.read(tmp_path / "wav" / f"{digest}.wav")
     assert rate == 16_000 and len(wav) == entry["samples"]
+
+
+def test_the_committed_snips_cover_the_blind_worklist_and_its_report():
+    directory = Path(__file__).resolve().parent / "look_mistake"
+    worklist = [json.loads(line) for line in
+                (directory / "worklist.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()]
+    snips = word_snips.read_snips(directory / "snips.jsonl")
+    assert set(snips) == {row["id"] for row in worklist}
+    digest = {row["id"]: row["audio_sha256"] for row in worklist}
+    assert all(snip.audio_sha256 == digest[site] for site, snip in snips.items())
+    summary = json.loads((directory / "snips.report.json").read_text(encoding="utf-8"))
+    whole = sum(snip.snip_source == word_snips.WHOLE_CLIP for snip in snips.values())
+    assert (summary["rows"], summary["whole_clip"], summary["alignment"]) == (
+        len(worklist), whole, len(worklist) - whole)
+    assert summary["fallback_rate"] == pytest.approx(whole / len(worklist))
 
 
 def test_the_fallback_rate_of_a_window_draw_is_reported(tmp_path):

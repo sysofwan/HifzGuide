@@ -6,9 +6,11 @@ their haraka). This pilot tests the best case for a fixed crop: **the whole voic
 C1's emission end to the voicing offset before C2, 20 pairs, one owner sitting, a fixed gate.
 It blocks nothing.
 
-**Status: the code and this recipe only.** The artifacts below, the page, the sitting and the
-gate outcome are produced on `cuda-dev` from staged frame audio and are not in this branch;
-until they are committed, #379 is not complete.
+**Status: the run is made; the sitting and the gate are pending.** The artifacts below (the
+20-pair manifests, the words, the summary, the checksums) are committed from the 2026-12-07
+`cuda-dev` run — see [`run-note.md`](run-note.md) for the commands, the determinism check, the
+instruments and the page. Audio stays in scratch and in the two backups. The owner's sitting
+and the gate outcome are recorded after it; until then #379 is not complete.
 
 Code: [`tools/tadabur/plant_v2.py`](../plant_v2.py) (filter, finder, walk, guards, readout,
 run), [`plant_sites.py`](../plant_sites.py) (the sites),

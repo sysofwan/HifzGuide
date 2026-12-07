@@ -30,9 +30,10 @@ backups below.
 
 ## The sites
 
-A site is #343's (`plant_sites.plant_sites`: the #335 sukun oracle decides) whose C2 is
-**acoustically voiceless** and whose C1 is neither qalqala (`قطبجد`) nor a sonorant
-(`لمنروي`):
+A site is one of #343's train-half pairs (`plant_sites.plan_plants`: the #335 sukun oracle
+plus the adjacent anchored vowel emission and its join clearance) whose C2's emission is
+anchored and is **acoustically voiceless**, and whose C1 is neither qalqala (`قطبجد`) nor a
+sonorant (`لمنروي`):
 
 - tier 1, `VOICELESS_C2 = تثخسشصفكطق` — today's recited voiceless obstruents, ط and ق included;
 - tier 2, `BREATHY_C2 = حه` — often breathy-voiced between vowels, so the offset is weak.
@@ -76,9 +77,10 @@ Candidates are salted-ranked by pair id (`issue-379-plant-v2-v1`), tier 1 then t
 walk takes the first 20 that survive the finder and render with at most **one pair per
 recording** and **two per reciter**, and counts a skipped candidate by reason: `no_voicing_run`,
 `not_periodic`, `too_few_periods`, `does_not_fit`, `cap`. Taking a prefix never reorders the
-earlier pairs, so staging a little past the cut is safe. `summary.json` records `walked_clips`.
-v2 pair ids carry the prefix `vowel_run:` and its own salt, so no item id or opaque file name
-collides with v1's.
+earlier pairs, so staging a little past the cut is safe. `summary.json` records `walked_clips`
+(every candidate reached, refused ones included, in walk order) and `staged_clips` (the
+distinct recordings whose audio was read). v2 pair ids carry the prefix `vowel_run:` and its
+own salt, so no item id or opaque file name collides with v1's.
 
 ## The instruments (reported, never gates)
 
@@ -94,7 +96,12 @@ collides with v1's.
 ## The run
 
 From `tools/` on `cuda-dev` or NAS scratch, with the shard index and staged clips under one
-scratch root (the v1 recipe's staging applies; only the train frame is used here):
+scratch root (the v1 recipe's staging applies; only the train frame is used here).
+
+No `--words` is passed: #343's `planted_edits/words.json` is the eval sitting's, not the
+train frame's, so the reader phonetizes the frame's 497 ayat with the installed
+`quran-transcript` revision (about 16 s; a reference that disagrees raises rather than being
+skipped). Passing a words file is only for a frame whose ayat it covers.
 
 ```bash
 SCRATCH=/root/scratch/issue-379
@@ -102,14 +109,12 @@ python -m tadabur.plant_v2 generate \
     --timed tadabur/synthetic_edits/base_frames.json \
     --audio-dir "$SCRATCH/stage/clips" \
     --out-dir "$SCRATCH/stage/plants1" \
-    --words tadabur/planted_edits/words.json \
     --verdicts tadabur/listening_session/verdicts.jsonl \
     --count 20
 python -m tadabur.plant_v2 generate \
     --timed tadabur/synthetic_edits/base_frames.json \
     --audio-dir "$SCRATCH/stage/clips" \
     --out-dir "$SCRATCH/stage/plants2" \
-    --words tadabur/planted_edits/words.json \
     --verdicts tadabur/listening_session/verdicts.jsonl \
     --count 20
 cd "$SCRATCH/stage/plants1" && find . -type f -print0 | sort -z \
@@ -158,9 +163,12 @@ The sitting takes about 15 minutes. After it, copy the scratch verdicts over the
 
 Pass when **plant admission ≥ 14/20, pair admission ≥ 12/20 and ≤ 2 items are heard as
 unnatural**. `plant_v2.gate_passes` is that rule; `plant_v2.readout(verdicts, worklist,
-plants)` counts through `tadabur.planted_edits_admission.read_admission` under the train
-split and this work's salt, and refuses a population that is not the pilot's 20 pairs — 14 of
-19 cannot pass. Do not write a second admission reader. The CLI reaches the same reader:
+plants)` counts through `tadabur.planted_edits_admission.read_admission_and_judged` under the
+train split and this work's salt, and refuses a population that is not the pilot's 20 pairs —
+14 of 19 cannot pass. Its `unnatural` is `unnatural_count` over the validated items, so an
+unnatural answer still counts when the mark heard was wrong or unclear (the admission's
+first-rejection buckets stop at those). Do not write a second admission reader. The CLI
+reaches the same admission:
 
 ```bash
 python -m tadabur.planted_edits_admission \

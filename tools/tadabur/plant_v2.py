@@ -6,14 +6,15 @@ pilot crops the **whole voiced run** from C1's emission end to the voicing offse
 found on a 5 ms hop from periodicity and energy, and keeps v1's decoy, crossfade, join and
 pair invariants unchanged. It is a pilot: 20 pairs, one owner sitting, a fixed gate.
 
-**Sites.** A site is one of :func:`tadabur.plant_sites.plant_sites`' windows on #88's
-train frame whose *acoustic* C2 is voiceless (:data:`VOICELESS_C2`, tier 1) or breathy
-(:data:`BREATHY_C2`, tier 2), and whose C1 is neither qalqala nor a sonorant. The acoustic
-sets are the architect's, not the tajweed ``hams`` flag: between vowels ح and ه are often
-breathy-voiced, and today's recitation devoices ط and ق, so only an acoustic edge ends the
-voicing reliably. Tier-2 sites rank after every tier-1 site and are used only when tier 1
-cannot fill the cut. Reciters with a ``not_hafs`` verdict anywhere are excluded whole, as are
-:data:`PLANT_SITTING_NOT_HAFS` (the reciters #343's eval sittings named).
+**Sites.** The population is #343's train-half pairs: :func:`tadabur.plant_sites.plan_plants`
+on #88's train frame (its sukun oracle and its adjacent anchored vowel emission with join
+clearance), kept when the *acoustic* C2 is voiceless (:data:`VOICELESS_C2`, tier 1) or breathy
+(:data:`BREATHY_C2`, tier 2) and C2's emission is anchored, and C1 is neither qalqala nor a
+sonorant. The acoustic sets are the architect's, not the tajweed ``hams`` flag: between vowels
+ح and ه are often breathy-voiced, and today's recitation devoices ط and ق, so only an acoustic
+edge ends the voicing reliably. Tier-2 sites rank after every tier-1 site and are used only
+when tier 1 cannot fill the cut. Reciters with a ``not_hafs`` verdict anywhere are excluded
+whole, as are :data:`PLANT_SITTING_NOT_HAFS` (the reciters #343's eval sittings named).
 
 **The finder.** :func:`find_voicing_run` slides a 456-sample (28.5 ms, two periods at 70 Hz)
 frame — the shortest window :func:`tadabur.waveform_edits.period` accepts — on the
@@ -67,8 +68,7 @@ import numpy as np
 from training.tashkeel_eval import write_text_atomically
 
 from . import exclusions
-from .listening_session import UNNATURAL
-from .plant_sites import PlantPair, plant_sites
+from .plant_sites import PlantPair, plan_plants
 from .planted_edits import (
     TRAIN,
     PlantRender,
@@ -83,7 +83,7 @@ from .planted_edits import (
     read_timed_clips,
     render_plant_pair,
 )
-from .planted_edits_admission import read_admission
+from .planted_edits_admission import read_admission_and_judged, unnatural_count
 from .staged_audio import StagedClip, load_staged_clips, verify_staged
 from .synthetic_edit_plan import DECOY, EDIT, TimedClip, rank, unique_recordings
 from .synthetic_edits import Unusable, check_disjoint, write_item
@@ -246,12 +246,15 @@ def excluded_reciters(
 @dataclass
 class Walk:
     """One cut of the rank-ordered candidates: the accepted pairs, their rendered roles,
-    the refusals by reason, the walked clip names and whether tier 2 was needed."""
+    the refusals by reason, the clip visits and reads, and whether tier 2 was needed."""
 
     pairs: list[PlantPair] = field(default_factory=list)
     renders: dict[str, dict[str, PlantRender]] = field(default_factory=dict)
     refused: Counter = field(default_factory=Counter)
+    #: Every candidate recording the walk reached, in walk order (a clip may repeat).
     walked_clips: list[str] = field(default_factory=list)
+    #: The recordings the walk read, in first-read order (a ``cap`` refusal reads nothing).
+    staged_clips: list[str] = field(default_factory=list)
     tier2_used: bool = False
 
 
@@ -265,21 +268,23 @@ def walk_pairs(
 ) -> Walk:
     """The first ``count`` pairs the rank-ordered, capped walk accepts (module docstring).
 
-    Candidates come from :func:`tadabur.plant_sites.plant_sites`, filtered by
-    :func:`site_tier`, and need C1's and C2's emissions anchored. They are walked tier 1
-    then tier 2, each in salted rank order, with at most one pair per recording and
+    Candidates are #343's :func:`tadabur.plant_sites.plan_plants` pairs, kept by
+    :func:`site_tier` and by C2's emission being anchored. They are walked tier 1 then tier 2,
+    each in salted rank order, with at most one pair per recording and
     :data:`MAX_PAIRS_PER_RECITER` per reciter; a skipped candidate is counted ``cap``. A
     candidate the finder or the render refuses is counted by its reason and the walk goes on.
+    ``walked_clips`` records every candidate reached (refused ones included); ``staged_clips``
+    the distinct recordings read.
     """
     excluded = frozenset(excluded)
     candidates: dict[int, list[tuple[TimedClip, int]]] = {1: [], 2: []}
     for clip in unique_recordings(clips):
         if clip.reciter_id in excluded:
             continue
-        for site in plant_sites(clip.reference, offsets[clip.audio_filename]):
-            c1 = site.consonant
+        for pair in plan_plants(clip, offsets[clip.audio_filename]):
+            c1 = pair.reference_index
             tier = site_tier(clip.reference, c1)
-            if tier is None or c1 not in clip.anchors or c1 + 2 not in clip.anchors:
+            if tier is None or c1 + 2 not in clip.anchors:
                 continue
             candidates[tier].append((clip, c1))
 
@@ -291,10 +296,13 @@ def walk_pairs(
         for clip, c1 in ordered:
             if len(walk.pairs) >= count:
                 break
+            walk.walked_clips.append(clip.audio_filename)
             if (clip.audio_sha256 in recordings
                     or per_reciter[clip.reciter_id] >= MAX_PAIRS_PER_RECITER):
                 walk.refused["cap"] += 1
                 continue
+            if clip.audio_filename not in walk.staged_clips:
+                walk.staged_clips.append(clip.audio_filename)
             run = find_voicing_run(audio(clip.audio_filename), clip.token(c1).end,
                                    clip.token(c1 + 2).end)
             if run is None:
@@ -310,7 +318,6 @@ def walk_pairs(
                 continue
             walk.pairs.append(pair)
             walk.renders[pair.pair_id] = rendered
-            walk.walked_clips.append(pair.audio_filename)
             recordings.add(clip.audio_sha256)
             per_reciter[clip.reciter_id] += 1
     walk.tier2_used = any(site_tier(pair.reference, pair.reference_index) == 2
@@ -334,18 +341,19 @@ def readout(
 
     The pilot fixes its population at ``count`` pairs, so a run of any other size has no
     defined gate (14 of 19 would otherwise "pass") and is refused. Never a second admission
-    reader: :func:`tadabur.planted_edits_admission.read_admission` counts the train split
-    under this work's salt.
+    reader: :func:`tadabur.planted_edits_admission.read_admission_and_judged` counts the train
+    split under this work's salt, and :func:`unnatural_count` counts naturalness over the same
+    validated items — independently of the mark heard, which the admission buckets stop at.
     """
-    record = read_admission(verdicts_path, worklist_path, plants_path, TRAIN, SALT)
+    record, judged = read_admission_and_judged(verdicts_path, worklist_path, plants_path,
+                                               TRAIN, SALT)
     made = record["pairs"]["pairs"]
     if made != count:
         raise ValueError(f"{plants_path}: {made} pairs, not the pilot's {count}")
     counts = {
         "plants": record["plants"]["admitted"],
         "pairs": record["pairs"]["admitted"],
-        "unnatural": (record["plants"]["rejected"][UNNATURAL]
-                      + record["decoys"]["rejected"][UNNATURAL]),
+        "unnatural": unnatural_count(judged),
     }
     return {"admission": record,
             "gate": {**counts,
@@ -442,6 +450,7 @@ def _generate(args) -> None:
         "reciters": len({pair.reciter_id for pair in walk.pairs}),
         "tier2_used": walk.tier2_used,
         "walked_clips": walk.walked_clips,
+        "staged_clips": walk.staged_clips,
         "refused": dict(sorted(walk.refused.items())),
         "excluded_reciters": sorted(excluded),
         "unresolved_not_hafs_ids": unresolved,

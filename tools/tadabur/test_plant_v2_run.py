@@ -9,34 +9,42 @@ manifest through the one shared admission reader (with the pilot's 20-pair denom
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 
 import pytest
 
 from tadabur import plant_v2
-from tadabur.listening_session import NATURAL, Verdict, write_verdicts
+from tadabur.listening_session import NATURAL, UNNATURAL, Verdict, write_verdicts
+from tadabur.plant_sites import plan_plants
 from tadabur.planted_edits import TRAIN
 from tadabur.planted_edits_admission import read_admission
 from tadabur.planted_fixtures import UNSEEN_SHARD
-from tadabur.plant_v2_fixtures import vowel_recitation
-from tadabur.synthetic_edit_plan import EDIT
+from tadabur.plant_v2_fixtures import ONE_SITE, vowel_recitation
+from tadabur.synthetic_edit_plan import EDIT, Token
 from tadabur.synthetic_edits import evaluation_reciters
 from tadabur.test_plant_v2 import (
     _empty_verdicts,
     _free_reciter,
     _generate,
     _read,
+    _recitations,
     _stage,
+    _walk,
 )
 from tadabur.truth_sites import SUKUN, load_truth_sites
 
 VOWEL = 3
 
 
+def _roles(out: Path) -> dict[str, str]:
+    return {item["output"]["audio_filename"]: item["role"]
+            for item in _read(out, "plants.jsonl")}
+
+
 def _answered(out: Path) -> dict[str, Verdict]:
     """The verdicts a perfect sitting gives: sukun for a plant, its mark for a decoy."""
-    roles = {item["output"]["audio_filename"]: item["role"]
-             for item in _read(out, "plants.jsonl")}
+    roles = _roles(out)
     return {site.site_id: Verdict(
         site.site_id, SUKUN if roles[site.audio_filename] == EDIT else site.mark,
         "", NATURAL)
@@ -93,6 +101,31 @@ def test_the_readout_counts_a_v2_manifest_through_the_shared_admission(tmp_path,
     readout = plant_v2.readout(verdicts, out / "blind_check.jsonl", out / "plants.jsonl",
                                count=3)
     assert readout["gate"] == {"plants": 3, "pairs": 3, "unnatural": 0, "passes": False}
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    sources = {item["source"]["audio_filename"] for item in _read(out, "plants.jsonl")}
+    assert set(summary["staged_clips"]) == set(summary["walked_clips"]) == sources
+
+
+def test_an_unnatural_answer_counts_even_when_the_mark_was_wrong(tmp_path, monkeypatch):
+    base = _free_reciter()
+    _, timed, words, audio = _stage(tmp_path, monkeypatch, [base + i for i in range(3)])
+    out = _generate(tmp_path, monkeypatch, "out", timed, words, audio,
+                    _empty_verdicts(tmp_path), count=3)
+    roles = _roles(out)
+    verdicts = {}
+    for site in load_truth_sites(out / "blind_check.jsonl"):
+        plant = roles[site.audio_filename] == EDIT
+        # A plant heard with its own haraka is a wrong mark; the naturalness still counts.
+        verdicts[site.site_id] = Verdict(
+            site.site_id, site.mark, "", UNNATURAL if plant else NATURAL)
+    verdicts_path = tmp_path / "wrong-mark.jsonl"
+    write_verdicts(verdicts, verdicts_path)
+
+    readout = plant_v2.readout(verdicts_path, out / "blind_check.jsonl",
+                               out / "plants.jsonl", count=3)
+    assert readout["gate"]["plants"] == 0
+    assert readout["gate"]["unnatural"] == 3
+    assert readout["gate"]["passes"] is False
 
 
 def test_the_readout_refuses_a_population_that_is_not_the_pilots_20(tmp_path, monkeypatch):
@@ -104,6 +137,33 @@ def test_the_readout_refuses_a_population_that_is_not_the_pilots_20(tmp_path, mo
     write_verdicts(_answered(out), verdicts)
     with pytest.raises(ValueError, match="not the pilot's 20"):
         plant_v2.readout(verdicts, out / "blind_check.jsonl", out / "plants.jsonl")
+
+
+# --- the walk's population and audit trail ---------------------------------------------
+
+
+def test_a_site_without_v1s_join_clearance_is_no_pair():
+    """The population is #343's planned pairs, not every structural window: a vowel emission
+    abutting C1's fails ``plan_plants``' join clearance and must not reach the walk."""
+    v = vowel_recitation("fixture.wav")
+    carrier = v.clip.token(2)
+    tokens = list(v.clip.tokens)
+    index = v.clip.anchors[VOWEL]
+    tokens[index] = Token(tokens[index].char, carrier.end, carrier.end + 640)
+    tight = dataclasses.replace(v.clip, tokens=tuple(tokens))
+    assert plan_plants(tight, (0, len(ONE_SITE))) == []
+    walk = plant_v2.walk_pairs([tight], {"fixture.wav": (0, len(ONE_SITE))},
+                               lambda name: v.samples, frozenset(), 20)
+    assert walk.pairs == []
+
+
+def test_a_refused_candidate_stays_in_the_walked_and_staged_lists():
+    recitations = _recitations(3) + [
+        vowel_recitation("noise.wav", reciter=40, voiced=False, seed=9)]
+    walk = _walk(recitations)
+    assert walk.refused["no_voicing_run"] == 1
+    assert "noise.wav" in walk.walked_clips
+    assert "noise.wav" in walk.staged_clips
 
 
 # --- the instrument's floor ------------------------------------------------------------

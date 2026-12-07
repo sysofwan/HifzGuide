@@ -36,7 +36,14 @@ from pathlib import Path
 from training.tashkeel_eval import write_text_atomically
 
 from .listening_session import NATURALNESS, UNNATURAL, Verdict, hearable, read_verdicts
-from .planted_edits import EVAL, PLANTS_PATH, PLANTED_EDITS_DIR, WORKLIST_PATH, read_items
+from .planted_edits import (
+    EVAL,
+    PLANTS_PATH,
+    PLANTED_EDITS_DIR,
+    SALT,
+    WORKLIST_PATH,
+    read_items,
+)
 from .synthetic_edit_plan import DECOY, EDIT
 from .truth_sites import HARAKA_CHARS, PENDING, SUKUN, UNCLEAR, TruthSite, load_truth_sites
 
@@ -90,11 +97,12 @@ class Judged:
 
 
 def judged_items(
-    items: Iterable[dict], sites: Iterable[TruthSite], verdicts: Mapping[str, Verdict]
+    items: Iterable[dict], sites: Iterable[TruthSite], verdicts: Mapping[str, Verdict],
+    split: str = EVAL,
 ) -> list[Judged]:
-    """The eval half's items joined to their sites and verdicts, or ``ValueError``.
+    """The ``split`` half's items joined to their sites and verdicts, or ``ValueError``.
 
-    Each site must be served by exactly one eval item that renders the same file and
+    Each site must be served by exactly one item of that split that renders the same file and
     checksum, and the site's mark must be the haraka its source reference prescribes at the
     carrier. A verdict must answer both questions for the site's mark; one for a site the
     blind check does not name is refused. A site with no verdict (or one still ``pending``)
@@ -102,7 +110,7 @@ def judged_items(
     """
     by_output: dict[str, dict] = {}
     for item in items:
-        if item["split"] != EVAL:
+        if item["split"] != split:
             continue
         name = item["output"]["audio_filename"]
         if name in by_output:
@@ -165,11 +173,12 @@ def _pair_cell(pairs: Iterable[Mapping[str, Judged]]) -> dict:
 
 
 def admission(
-    items: Iterable[dict], sites: Iterable[TruthSite], verdicts: Mapping[str, Verdict]
+    items: Iterable[dict], sites: Iterable[TruthSite], verdicts: Mapping[str, Verdict],
+    split: str = EVAL,
 ) -> dict:
-    """The eval half's admission: pair, plant and decoy counts and rates, each rejection
+    """The ``split`` half's admission: pair, plant and decoy counts and rates, each rejection
     reason, and the same per haraka (fatha/kasra/damma)."""
-    judged = judged_items(items, sites, verdicts)
+    judged = judged_items(items, sites, verdicts, split)
     pairs: dict[str, dict[str, Judged]] = {}
     for item in judged:
         roles = pairs.setdefault(item.item["pair_id"], {})
@@ -205,14 +214,16 @@ def admission(
 
 def read_admission(
     verdicts_path: Path = VERDICTS_PATH, worklist_path: Path = WORKLIST_PATH,
-    plants_path: Path = PLANTS_PATH,
+    plants_path: Path = PLANTS_PATH, split: str = EVAL, salt: str = SALT,
 ) -> dict:
     """The committed record for the verdicts at ``verdicts_path``: the admission plus the
-    verdicts file's checksum."""
+    verdicts file's checksum. ``split`` and ``salt`` select the manifest half and the work
+    whose item ids and opaque file names it uses (v1's by default; #379's pilot passes
+    ``TRAIN`` and its own salt)."""
     return {
         "verdicts_sha256": hashlib.sha256(verdicts_path.read_bytes()).hexdigest(),
-        **admission(read_items(plants_path), load_truth_sites(worklist_path),
-                    read_verdicts(verdicts_path)),
+        **admission(read_items(plants_path, salt), load_truth_sites(worklist_path),
+                    read_verdicts(verdicts_path), split),
     }
 
 
@@ -223,10 +234,14 @@ def main() -> None:
     parser.add_argument("--verdicts", type=Path, default=VERDICTS_PATH)
     parser.add_argument("--worklist", type=Path, default=WORKLIST_PATH)
     parser.add_argument("--plants", type=Path, default=PLANTS_PATH)
+    parser.add_argument("--split", default=EVAL,
+                        help="the manifest half to count (v1's eval; the #379 pilot's train)")
+    parser.add_argument("--salt", default=SALT,
+                        help="the work whose item ids and opaque file names the manifest uses")
     parser.add_argument("--out", type=Path, default=ADMISSION_PATH,
                         help="the admission record (default: the committed admission.json)")
     args = parser.parse_args()
-    record = read_admission(args.verdicts, args.worklist, args.plants)
+    record = read_admission(args.verdicts, args.worklist, args.plants, args.split, args.salt)
     write_text_atomically(args.out, json.dumps(
         record, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     pairs = record["pairs"]

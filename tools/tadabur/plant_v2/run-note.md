@@ -1,8 +1,8 @@
 # The plant-pilot real run (#379)
 
 Generated 2026-12-07 on `cuda-dev` (LAN 10.0.1.195) from #88's train frame and #343's staged
-clips. The owner's blind sitting on the served page is the last step; the gate outcome is
-added after it.
+clips. The owner's sitting was answered the same day (40/40) and the pre-registered gate
+failed: plants 14/20, pairs 7/20, unnatural 11 — see "The gate" below.
 
 ## Commands
 
@@ -136,7 +136,28 @@ is scratch, not a backup:
 ## The gate (owner-approved 2026-12-06, #343 ruling 5)
 
 Pass when **plant admission ≥ 14/20, pair admission ≥ 12/20 and ≤ 2 items are heard as
-unnatural**. Pending the owner's ~15-minute sitting. After it, from `tools/`:
+unnatural**. **The owner's sitting (2026-12-07, 40/40 answers) failed the gate:**
+
+| criterion | measured | threshold | result |
+|---|---|---|---|
+| plants admitted (heard sakin and natural) | **14/20** | ≥ 14 | **pass** |
+| pairs admitted (both items admitted) | **7/20** | ≥ 12 | **fail** |
+| items heard unnatural | **11/40** | ≤ 2 | **fail** |
+
+What the sitting heard: 18 of 20 plants lost their haraka (14 natural, 4 unnatural), 2 still
+had it; of the 20 decoys, 12 were admitted (right haraka, natural), 2 were heard with another
+mark and 7 were unnatural. So the plant edit itself worked in 18/20, but the pair rule — both
+items admitted — left 7, and the naturalness rule failed on its own: the base material was
+heard unnatural 11 times (4 plants, 7 decoys), far over 2.
+
+The pre-listen instrument compared with the sitting: the base teacher's re-decode had cleared
+the vowel in 12/20 plants and left 8 unanchored. The owner heard all 12 cleared plants as
+sakin (11 natural, 1 unnatural) — no cleared plant was contradicted — and 6 of the 8
+unanchored ones as sakin too (3 natural, 3 unnatural); the other 2 still had the haraka.
+
+The committed `readout.json` (and `verdicts.jsonl`, sha256
+`afaa8c82984b7be356aeb0a044508afa90e9316a261d4ea100f15eb310a6a067`) is the record; the
+reproduction is, from `tools/`:
 
 ```bash
 python -m tadabur.plant_v2 readout \
@@ -146,9 +167,8 @@ python -m tadabur.plant_v2 readout \
     --out tadabur/plant_v2/readout.json
 ```
 
-That writes the admission and gate record (`readout.json`) and prints it. The shared
-admission-only CLI reads the same inputs — the gate's components, not the gate — and needs
-the v2 paths and salt explicitly:
+The shared admission-only CLI reads the same inputs — the gate's components, not the gate —
+and needs the v2 paths and salt explicitly:
 
 ```bash
 python -m tadabur.planted_edits_admission \
@@ -159,6 +179,6 @@ python -m tadabur.planted_edits_admission \
     --out tadabur/plant_v2/admission.json
 ```
 
-Record the outcome here (pass: `planted_v2` becomes a secondary catch source and candidate
-training negatives, each a new dated decision; fail: the synthetic dropped-vowel route closes
-and this result is the second negative).
+Per ruling 5, a failed gate closes the synthetic dropped-vowel route and commits this result
+as the second negative: `planted_v2` does not become a catch source or a training-negative
+set, and a further attempt is a new dated decision.

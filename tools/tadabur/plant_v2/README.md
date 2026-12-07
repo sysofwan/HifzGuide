@@ -6,11 +6,13 @@ their haraka). This pilot tests the best case for a fixed crop: **the whole voic
 C1's emission end to the voicing offset before C2, 20 pairs, one owner sitting, a fixed gate.
 It blocks nothing.
 
-**Status: the run is made; the sitting and the gate are pending.** The artifacts below (the
-20-pair manifests, the words, the summary, the checksums) are committed from the 2026-12-07
-`cuda-dev` run — see [`run-note.md`](run-note.md) for the commands, the determinism check, the
-instruments and the page. Audio stays in scratch and in the two backups. The owner's sitting
-and the gate outcome are recorded after it; until then #379 is not complete.
+**Status: complete; the pre-registered gate failed.** The 2026-12-07 sitting (40/40
+answers) gave plants **14/20** (pass), pairs **7/20** (fail, threshold 12) and **11**
+unnatural items (fail, threshold 2); see [`run-note.md`](run-note.md) and the committed
+`readout.json`. Per ruling 5 the synthetic dropped-vowel route closes and this is the second
+negative. The artifacts below (the 20-pair manifests, the words, the verdicts, the summary,
+the checksums, the provenance) are committed from the `cuda-dev` run; audio stays in scratch
+and in the two backups.
 
 Code: [`tools/tadabur/plant_v2.py`](../plant_v2.py) (filter, finder, walk, guards, readout,
 run), [`plant_sites.py`](../plant_sites.py) (the sites),
@@ -195,8 +197,17 @@ python -m tadabur.planted_edits_admission \
     --out tadabur/plant_v2/admission.json
 ```
 
-The readout and the verdicts are committed after the sitting; the outcome is recorded in
-`run-note.md`.
+The 2026-12-07 sitting failed the gate:
+
+| criterion | measured | threshold | result |
+|---|---|---|---|
+| plants admitted | 14/20 | ≥ 14 | pass |
+| pairs admitted | 7/20 | ≥ 12 | fail |
+| items heard unnatural | 11/40 | ≤ 2 | fail |
+
+`readout.json` and `verdicts.jsonl` are the committed record; the counts and the comparison
+with the pre-listen instrument are in `run-note.md`. Per ruling 5 the synthetic dropped-vowel
+route closes and this result is the second negative.
 
 - **Pass:** plants become a secondary catch source (`planted_v2`: a multi-reciter population
   with a voiceless C2, stated as such) and candidate training negatives. Each use is a new

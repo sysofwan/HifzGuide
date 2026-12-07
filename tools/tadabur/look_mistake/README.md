@@ -34,8 +34,10 @@ and the blind page. The second half puts the owner's rows in
 - `provenance.json` — base as the only parent and selector, h448 as a context grade only, the
   frame and both manifests bound by digest, and the `fresh.look` slice.
 
-`snips.jsonl` and `snips.report.json` are written by `prepare` on cuda-dev (the alignment needs
-the base teacher and the clip cache) and fetched back; the report carries the fallback rate.
+- `snips.jsonl` and `snips.report.json` — the page's word snips, written by `prepare` on
+  cuda-dev (the alignment needs the base teacher and the clip cache) and fetched back. Of the
+  150 drawn words, 146 play their aligned word and 4 play the whole clip with the word
+  highlighted: **2.7% fallback** (3 below the confidence gate, 1 whose excerpt covers the clip).
 
 ## The headline
 
@@ -56,8 +58,9 @@ allocation extends every cell and the frame's own order never matters.
 
 ## Run the sitting (cuda-dev)
 
-`scripts/issue-380-look-mistake.sh prepare launch` aligns each drawn clip's **window** (not its
-whole ayah) under `flock /root/scratch/gpu.lock`, builds the snips with `word_snips` and stages
-verified WAVs. `ui launch` serves the page on `0.0.0.0:8000`; `ui lan` repeats the check through
-the box's LAN address. The owner's answers are fetched with `ui fetch DIR` and committed here as
-`verdicts.jsonl`.
+`scripts/issue-380-look-mistake.sh prepare launch` first fetches the drawn clips from their
+tlog shards into the box's clip cache (each verified against the worklist digest), then aligns
+each clip's **window** (not its whole ayah) under `flock /root/scratch/gpu.lock`, builds the
+snips with `word_snips` and stages verified WAVs. `ui launch` serves the page on `0.0.0.0:8000`;
+`ui lan` repeats the check through the box's LAN address. The owner's answers are fetched with
+`ui fetch DIR` and committed here as `verdicts.jsonl`.

@@ -26,8 +26,9 @@
 #
 # The operational half — bundle/clone staging, the detached runner, the page probe, the port's
 # owner check, the reservation — is scripts/lib/audit-launcher.sh, shared with the S5 launcher.
-# The cuda-dev half of this script has not been run in the task's worktree: the alignment needs
-# the box's GPU and clip cache, and the page check needs the WAVs only that run makes.
+# `prepare` ran on cuda-dev against this branch on 2026-12-06 and produced the committed
+# snips.jsonl and snips.report.json (150 words, 2.7% whole-clip fallback); the page's WAVs and
+# the sitting itself stay on the box.
 set -euo pipefail
 
 SCRIPT=issue-380-look-mistake.sh

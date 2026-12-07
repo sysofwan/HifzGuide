@@ -14,16 +14,19 @@ records and identification facts are kept in ``groups_dir`` before the next shar
 rerun reuses a finished group only when its recorded inputs -- the config, the row digests,
 the audio digests, the phonetizer version and the teacher's decode fingerprint -- are this
 run's. The label set is one all-or-nothing :func:`training.tlog_labels.write_label_set` at the
-end, from the group files; the identification facts it hashes are written beside the set as
-``ident.jsonl.gz`` (prefix order), so the manifest's ``identification_sha256`` recomputes.
+end, from the group files, with the identification facts it hashes written inside the same
+transaction as ``ident.jsonl.gz`` (prefix order), so the manifest's ``identification_sha256``
+recomputes and a failed publication leaves nothing behind.
 
 ``label_clip`` turns one clip into a ``tlog-labels/1`` record, labelled or skipped, never
-raising for a bad clip. The window passes are the trainer's own: the same
+raising for a bad clip. The window passes are the trainer's own in both directions: the same
 :func:`training.tlog_flip.window_starts` at the config hop, each cut with
-:func:`training.distill_stream.cut_window`, so the labeller's agreement is read on exactly the
-frames the KL teacher trains on. A numerically broken pass -- whole or window -- is refused as
+:func:`training.distill_stream.cut_window`, and the teacher read through the trainer's own
+feature padding and mask-free forward (:class:`_TrainerTeacher`), not the decoder's
+variable-length span pass. A numerically broken pass -- whole or window -- is refused as
 ``broken_window_pass``; a reference the posteriors cannot align is the labeller's own
-``too_few_frames``.
+``too_few_frames``. A fresh-look row carries no ``duration_s``; the identifier is handed the
+duration the loaded audio gives.
 
 ``gate`` labels a salted sample of ``fresh.look`` twice -- the real window agreement and an
 all-agree one (``agreed_classes(T, [(0, whole)])``, the same real ``flipped``) -- and reports
@@ -31,16 +34,21 @@ what the agreement rule cost, then exits non-zero when a rail trips, so the laun
 sees the refusal. No label set is written. The report records the run's parameters, the sample
 and its look-file digest, and the producer's identity, so a committed report ties to the run
 that made it. Measure (i) folds the trainer's logits before the argmax, the labeller's own
-class space. Measure (g) (identification parity) is reported, not a rail -- it is
-informational. ``cost`` times only the per-clip analysis: the sample streams most of the clean
-shards for a few hundred rows, while the full run streams each shard once, so the run's I/O per
-clip is far smaller.
+class space. Measure (d) joins the #339 panel's clips to their owner verdicts and reports the
+measured word margins split teacher-right / teacher-wrong / unclear / unanswered, with the
+panel's digests; the sample's own words-with-ops distribution stays beside it. Measure (g)
+(identification parity) compares against #337's look ident tree, word span included, and is
+reported, not a rail -- it is informational. ``cost`` times only the per-clip analysis: the
+sample streams most of the clean shards for a few hundred rows, while the full run streams each
+shard once, so the run's I/O per clip is far smaller.
 """
 
 from __future__ import annotations
 
 import argparse
+import bisect
 import dataclasses
+import gzip
 import hashlib
 import json
 import subprocess
@@ -54,9 +62,9 @@ from pathlib import Path
 
 import numpy as np
 
-from tadabur import tlog_fresh, tlog_ident, tlog_pool, tlog_schedule
+from tadabur import panel_rules, tlog_fresh, tlog_ident, tlog_pool, tlog_schedule
 from tadabur.phoneme_vocab import fold_to_grading
-from tadabur.tlog_index import sha256_file, write_json, write_jsonl, write_shard
+from tadabur.tlog_index import read_jsonl, sha256_file, write_json, write_jsonl
 from training import distill_data, lineage, tlog_flip, tlog_labels
 from training.decoding import SPANS
 from training.distill_stream import cut_window
@@ -159,10 +167,18 @@ def label_clip(
     identify: Callable[[Mapping, str], Mapping],
     reference_of: Callable[[Mapping], tuple],
     config: RunConfig,
+    window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
 ) -> dict:
-    """One clip's ``tlog-labels/1`` record; a bad clip is a counted skip, never a raise."""
+    """One clip's ``tlog-labels/1`` record; a bad clip is a counted skip, never a raise.
+
+    ``window_posteriors`` is the producer of the training windows' log-posteriors. The real
+    run and gate pass the trainer's own teacher path (:class:`_TrainerTeacher`); without it,
+    the decoder's masked span pass is used, which is the synthetic test seam and not the
+    trainer's input path.
+    """
     return _analyse(row, samples, decoder=decoder, identify=identify,
-                    reference_of=reference_of, config=config).record
+                    reference_of=reference_of, config=config,
+                    window_posteriors=window_posteriors).record
 
 
 def _analyse(
@@ -173,12 +189,17 @@ def _analyse(
     identify: Callable[[Mapping, str], Mapping],
     reference_of: Callable[[Mapping], tuple],
     config: RunConfig,
+    window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
 ) -> _Analysis:
     key = {name: row[name] for name in ("split", "shard_file", "row")}
     audio_sha256 = row["audio_sha256"]
     total = int(np.asarray(samples).size)
     frames = tlog_labels.lattice_frames(total)
-    duration = float(row.get("duration_s", total / distill_data.SAMPLE_RATE))
+    duration = float(row["duration_s"]) if row.get("duration_s") is not None \
+        else total / distill_data.SAMPLE_RATE
+    # The identifier's record is keyed to the row's audio facts; a fresh-look manifest row
+    # carries no duration, so it is supplied from the audio the driver just read.
+    audio_row = {**dict(row), "duration_s": duration}
 
     def skipped(reason: str, facts: Mapping | None = None) -> _Analysis:
         record = tlog_labels.skipped_record(
@@ -189,7 +210,7 @@ def _analyse(
         return skipped("not_identified")
     text = decoder.decode_spans([samples])[0]
     try:
-        facts = identify(row, text)
+        facts = identify(audio_row, text)
     except ValueError:
         return skipped("not_identified")
     if not _placeable(facts):
@@ -202,8 +223,8 @@ def _analyse(
     whole = np.asarray(decoder.span_log_posteriors([samples])[0])
     starts = tuple(tlog_flip.window_starts(total, config.hop_samples))
     windows = tuple(cut_window(samples, start) for start in starts)
-    passes = (tuple(zip(starts, decoder.span_log_posteriors(list(windows))))
-              if windows else ())
+    window_pass = window_posteriors or decoder.span_log_posteriors
+    passes = tuple(zip(starts, window_pass(list(windows)))) if windows else ()
     window_classes = tuple(fold_to_grading(posteriors).argmax(axis=-1)
                            for _, posteriors in passes)
     words = len(offsets) - 1
@@ -281,8 +302,14 @@ def run_labels(
     out_dir: Path,
     phonetizer_version: str,
     code_commit: str,
+    window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
 ) -> Path:
-    """Label the walk prefix shard by shard and write the label set; returns its manifest path."""
+    """Label the walk prefix shard by shard and write the label set; returns its manifest path.
+
+    ``window_posteriors`` is the trainer's teacher path for the clips' training windows (the
+    real CLI passes :meth:`_TrainerTeacher.log_posteriors`). Without it the decoder's masked
+    span pass is used, which is the synthetic test seam and not the trainer's input path.
+    """
     prefix = walk_prefix(v2_rows, schedule, n)
     require_label_rows(prefix, v2_rows=v2_rows, sealed_keys=sealed_keys)
 
@@ -327,7 +354,7 @@ def run_labels(
             group = _produce_shard(
                 shard, rows, stamp=stamp, config=config, decoder=decoder, identify=identify,
                 reference_of=reference_of, stream=stream, load_audio=load_audio,
-                cache_dir=Path(cache_dir),
+                cache_dir=Path(cache_dir), window_posteriors=window_posteriors,
             )
             _write_group(group, path)
         else:
@@ -341,7 +368,9 @@ def run_labels(
         if (key := tlog_pool.row_key(row)) in idents
     )
     inputs["identification_sha256"] = hashlib.sha256(lines.encode("utf-8")).hexdigest()
+    ident_bytes = _ident_bytes(prefix, idents)
     inputs["identification_path"] = IDENT_NAME
+    inputs["identification_file_sha256"] = hashlib.sha256(ident_bytes).hexdigest()
     parameters = {
         "unsure_margin": config.unsure_margin,
         "max_sukun_frames": config.max_sukun_frames,
@@ -349,23 +378,28 @@ def run_labels(
                        "edge-words-excluded",
         "window_agreement": {"seconds": WINDOW_SECONDS, "hop_samples": config.hop_samples},
     }
-    manifest = tlog_labels.write_label_set(
+    return tlog_labels.write_label_set(
         Path(out_dir),
         {relative: _group_records(path) for relative, path in groups.items()},
         parents=[lineage.base_parent(tlog_ident.BASE_REVISION)],
         parameters=parameters,
         inputs=inputs,
         code_commit=code_commit,
+        # The facts ``identification_sha256`` hashes, published inside the set's own
+        # transaction, so a failed write cannot leave a manifest without its evidence.
+        extra_files={IDENT_NAME: ident_bytes},
     )
-    # The facts ``identification_sha256`` hashes, beside the set (prefix order), so the
-    # commitment is verifiable from the published artifact and not only from scratch groups.
-    write_shard(
-        [{"key": list(key), "facts": idents[key]}
-         for row in prefix
-         if (key := tlog_pool.row_key(row)) in idents],
-        manifest.parent / IDENT_NAME,
+
+
+def _ident_bytes(prefix: Sequence[Mapping],
+                 idents: Mapping[tuple[str, str, int], Mapping]) -> bytes:
+    """The prefix's identification rows (key and facts, prefix order) as deterministic gzip."""
+    text = "".join(
+        json.dumps({"key": list(key), "facts": idents[key]}, ensure_ascii=False) + "\n"
+        for row in prefix
+        if (key := tlog_pool.row_key(row)) in idents
     )
-    return manifest
+    return gzip.compress(text.encode("utf-8"), mtime=0)
 
 
 def _produce_shard(
@@ -380,6 +414,7 @@ def _produce_shard(
     stream: Callable[[str, Path], Iterator[dict]],
     load_audio: Callable[[bytes], np.ndarray],
     cache_dir: Path,
+    window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
 ) -> dict:
     """One shard's prefix rows labelled, with the identification facts the manifest hashes."""
     _, shard_file = shard
@@ -391,7 +426,8 @@ def _produce_shard(
     ):
         key = tlog_pool.row_key(row)
         analysis = _analyse(row, samples, decoder=decoder, identify=identify,
-                            reference_of=reference_of, config=config)
+                            reference_of=reference_of, config=config,
+                            window_posteriors=window_posteriors)
         records.append(analysis.record)
         if analysis.facts is not None:
             idents.append({"key": list(key), "facts": dict(analysis.facts)})
@@ -448,6 +484,147 @@ def _schedule_sha256(schedule: tlog_schedule.Schedule) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+# --- the #339 panel: owner verdicts against the measured word margins ---------------------------
+
+
+PANEL_DIR = ROOT / "tools" / "tadabur" / "truth_panel"
+PANEL_DRAW = PANEL_DIR / "draw.json"
+PANEL_WORKLIST = PANEL_DIR / "worklist.jsonl"
+PANEL_VERDICTS = PANEL_DIR / "verdicts.jsonl"
+#: The verdict-conditioned groups measure (d) reports; a place the owner could not judge and
+#: one never answered are separated from the teacher-right/wrong comparison.
+PANEL_GROUPS = ("teacher_right", "teacher_wrong", "unclear", "unanswered")
+
+
+@dataclass(frozen=True)
+class PanelItem:
+    """One drawn panel item joined to its verdict and to the label word it questions."""
+
+    key: tuple[str, str, int]
+    target_word: int
+    reference: str
+    verdict_group: str
+
+
+@dataclass(frozen=True)
+class Panel:
+    """The look slice's owner-verdict panel: its items and the digests measure (d) cites."""
+
+    items: tuple[PanelItem, ...]
+    inputs: Mapping
+
+
+def read_panel(
+    look_sha256: str,
+    *,
+    draw: Path = PANEL_DRAW,
+    worklist: Path = PANEL_WORKLIST,
+    verdicts: Path = PANEL_VERDICTS,
+) -> Panel:
+    """The #339 panel read for the gate: refused unless it was drawn from this look manifest.
+
+    The draw is never served (it is the key); the blind worklist supplies the reference and
+    the word offsets, and the committed verdicts (keyed by the item's id) the owner's answer.
+    Each item's group is the teacher's reading at the questioned place against the owner's
+    answer (``panel_rules.teacher_reading``): an ``unclear`` answer or a missing verdict is
+    kept apart from teacher-right and teacher-wrong.
+    """
+    draw_record = json.loads(Path(draw).read_text(encoding="utf-8"))
+    if draw_record.get("synthetic"):
+        raise ValueError(f"{draw} is a synthetic draw: the gate compares the real panel only")
+    if draw_record.get("look_manifest_sha256") != look_sha256:
+        raise ValueError(f"{draw} was drawn from another look manifest, not this gate's slice")
+    worklist_rows = {row["id"]: row for row in read_jsonl(Path(worklist))}
+    verdicts_by_id = {row["site_id"]: row["heard"] for row in read_jsonl(Path(verdicts))}
+
+    items = []
+    for item in draw_record["items"]:
+        item_id = item["item_id"]
+        row = worklist_rows.get(item_id)
+        if row is None:
+            raise ValueError(f"{worklist} has no row for drawn item {item_id}")
+        index_field = "reference_index" if item["kind"] == "site" else "word_index"
+        if row["kind"] != item["kind"] or row.get(index_field) != item[index_field]:
+            raise ValueError(f"{worklist} row {item_id} does not ask the drawn place")
+        frame = {**item, "reference": row["reference"], "word_offsets": row["word_offsets"]}
+        offsets = row["word_offsets"]
+        target = (item["word_index"] if item["kind"] == "word"
+                  else bisect.bisect_right(offsets, item["reference_index"]) - 1)
+        if not 0 <= target < len(offsets) - 1:
+            raise ValueError(f"{item_id}'s questioned place is outside the reference's words")
+        items.append(PanelItem(
+            key=(item["split"], item["shard_file"], item["row"]),
+            target_word=target,
+            reference=row["reference"],
+            verdict_group=_verdict_group(frame, verdicts_by_id.get(item_id)),
+        ))
+    return Panel(
+        items=tuple(items),
+        inputs={
+            "draw_sha256": sha256_file(Path(draw)),
+            "worklist_sha256": sha256_file(Path(worklist)),
+            "verdicts_sha256": sha256_file(Path(verdicts)),
+            "items": len(items),
+        },
+    )
+
+
+def _verdict_group(frame: Mapping, heard: str | None) -> str:
+    """Where the teacher's reading of the item stands against the owner's answer."""
+    if heard is None:
+        return "unanswered"
+    if heard == "unclear":
+        return "unclear"
+    return "teacher_right" if panel_rules.teacher_reading(frame) == heard else "teacher_wrong"
+
+
+def panel_margins(
+    measured: Iterable[tuple[PanelItem, "_Analysis | None"]], *, inputs: Mapping
+) -> dict:
+    """Measure (d): the measured word margins grouped by the panel's verdict comparison.
+
+    An item whose clip was not decoded, not labelled or whose realized reference differs from
+    the panel's is counted, never measured: the target word would be numbered on another
+    reference. Otherwise its margin is the label word's whole-item margin.
+    """
+    groups: dict[str, list[float]] = {name: [] for name in PANEL_GROUPS}
+    counts: Counter[str] = Counter()
+    for item, analysis in measured:
+        if analysis is None:
+            counts["missing"] += 1
+            continue
+        if analysis.record["status"] != "labelled":
+            counts["not_labelled"] += 1
+            continue
+        if analysis.reference != item.reference:
+            counts["reference_mismatch"] += 1
+            continue
+        words = analysis.record["words"]
+        if not 0 <= item.target_word < len(words):
+            counts["word_out_of_range"] += 1
+            continue
+        margin = float(words[item.target_word]["margin"])
+        if not np.isfinite(margin):
+            counts["nonfinite_margin"] += 1
+            continue
+        groups[item.verdict_group].append(margin)
+        counts["measured"] += 1
+    return {
+        "inputs": dict(inputs),
+        "clips": dict(counts),
+        "margins": {name: {"words": len(values), "quantiles": _quantiles(values)}
+                    for name, values in groups.items()},
+    }
+
+
+def _analysis_of(analyses: Sequence[_Analysis], item: PanelItem) -> _Analysis | None:
+    for analysis in analyses:
+        key = analysis.record["key"]
+        if (key["split"], key["shard_file"], key["row"]) == item.key:
+            return analysis
+    return None
+
+
 # --- the gate ------------------------------------------------------------------------------------
 
 
@@ -472,8 +649,16 @@ def gate_report(
     reference_of: Callable[[Mapping], tuple],
     config: RunConfig,
     trainer_pass: Callable[[np.ndarray], np.ndarray],
+    window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
+    panel: "Panel | None" = None,
 ) -> dict:
-    """The gate measures as a JSON-serialisable report (module docstring; architect r9 R3)."""
+    """The gate measures as a JSON-serialisable report (module docstring; architect r9 R3).
+
+    ``window_posteriors`` is the trainer's own teacher path for the clips' training windows
+    (measure (i) is then a like-for-like check of that path); without it the decoder's masked
+    span pass is the synthetic seam. ``panel`` adds the #339 owner-verdict comparison of the
+    measured word margins (measure (d)).
+    """
     _reset_peak_vram()
     began = time.monotonic()
     analyses: list[_Analysis] = []
@@ -481,7 +666,8 @@ def gate_report(
     for row, samples in clips:  # the iterable's own pull (download, load) is outside the clock
         before = time.monotonic()
         analyses.append(_analyse(row, samples, decoder=decoder, identify=identify,
-                                 reference_of=reference_of, config=config))
+                                 reference_of=reference_of, config=config,
+                                 window_posteriors=window_posteriors))
         analyse_seconds += time.monotonic() - before
     wall_seconds = time.monotonic() - began
     records = [analysis.record for analysis in analyses]
@@ -504,7 +690,7 @@ def gate_report(
     flipped = sum(sum(bool(word["flipped"]) for word in a.record["words"])
                   for a in with_windows)
     sub_ops = sub_lost = 0
-    for analysis in analyses:
+    for analysis in with_windows:
         for word in analysis.record["words"]:
             for _, case, outcome in word["sites"]:
                 if case != "sub":
@@ -560,6 +746,9 @@ def gate_report(
                                      for r in records),
             "peak_vram_bytes": _peak_vram_bytes(),
         },
+        **({"panel_margins": panel_margins(
+            ((item, _analysis_of(analyses, item)) for item in panel.items),
+            inputs=panel.inputs)} if panel is not None else {}),
         "stop_reasons": stop_reasons,
     }
 
@@ -660,18 +849,20 @@ def _margins(records: Sequence[Mapping]) -> dict:
     """Measure (d): the margin distribution of words the teacher heard differently."""
     values = [float(word["margin"]) for record in records for word in record["words"]
               if word["ops"] and np.isfinite(word["margin"])]
+    return {"words": len(values), "quantiles": _quantiles(values)}
+
+
+def _quantiles(values: Sequence[float]) -> dict | None:
+    """``min``/``p10``/``median``/``p90``/``max`` of the margins, or ``None`` when empty."""
     if not values:
-        return {"words": 0, "quantiles": None}
+        return None
     array = np.asarray(values)
     return {
-        "words": len(values),
-        "quantiles": {
-            name: float(value)
-            for name, value in zip(
-                ("min", "p10", "median", "p90", "max"),
-                (array.min(), *np.percentile(array, [10, 50, 90]), array.max()),
-            )
-        },
+        name: float(value)
+        for name, value in zip(
+            ("min", "p10", "median", "p90", "max"),
+            (array.min(), *np.percentile(array, [10, 50, 90]), array.max()),
+        )
     }
 
 
@@ -714,6 +905,8 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--max-sukun-frames", type=int, default=2)
     gate.add_argument("--hop-samples", type=int, default=DEFAULT_HOP)
     gate.add_argument("--d-max-seconds", type=float, default=None)
+    gate.add_argument("--ident-dir", type=Path, default=None,
+                      help="#337's fresh.look ident tree (default: the committed record's path)")
 
     run = commands.add_parser("run", help="label the walk prefix and write the label set")
     run.add_argument("--rows", type=int, required=True,
@@ -745,10 +938,13 @@ def _run_gate(args: argparse.Namespace) -> int:
     from training import confidence_dial_fresh
 
     rows = confidence_dial_fresh.read_look_rows(args.look)
+    look_sha256 = sha256_file(Path(args.look))
     sample = gate_sample(rows, size=args.size)
+    panel = read_panel(look_sha256)
     config = RunConfig(args.unsure_margin, args.max_sukun_frames, args.hop_samples,
                        _d_max(args.d_max_seconds))
     decoder, _, _ = tlog_pool.decoder()
+    teacher = _trainer_teacher()
     identify = _identifier()
     answers: dict[tuple[str, str, int], Mapping] = {}
 
@@ -757,7 +953,8 @@ def _run_gate(args: argparse.Namespace) -> int:
         answers[tlog_pool.row_key(row)] = facts
         return facts
 
-    clips = _iter_streamed_clips(sample, cache_dir=Path(args.cache_dir), stream=shard_rows,
+    clips = _iter_streamed_clips(_gate_rows(rows, sample, panel),
+                                 cache_dir=Path(args.cache_dir), stream=shard_rows,
                                  load_audio=tlog_pool.default_audio)
     report = {
         # What produced the numbers, so the committed report ties to its run: the parameters
@@ -768,23 +965,47 @@ def _run_gate(args: argparse.Namespace) -> int:
             "clips": len(sample),
             "salt": GATE_SALT,
             "look": str(Path(args.look)),
-            "look_sha256": sha256_file(Path(args.look)),
+            "look_sha256": look_sha256,
         },
         "inputs": {
             "phonetizer_version": _phonetizer_version(),
             "posteriors": decoder.fingerprint(SPANS).as_dict(),
+            "trainer": {"teacher": lineage.base_parent()["path"],
+                        "features": "StreamingWindowDataset.extract (250 padded rows, no mask)",
+                        "autocast": "bf16"},
         },
         **gate_report(clips, decoder=decoder, identify=recording_identify,
                       reference_of=reference_from_ident, config=config,
-                      trainer_pass=_trainer_pass()),
+                      trainer_pass=teacher.argmax,
+                      window_posteriors=teacher.log_posteriors, panel=panel),
     }
     # Measure (g) is reported, not a rail: a mismatch is visible beside the rails, but the
     # brief keeps its gate reported rather than locking it.
-    report["identify_parity"] = {**_identify_parity(answers, rows), "informational": True}
+    report["identify_parity"] = {**_identify_parity(answers, _look_ident_facts(args.ident_dir)),
+                                 "informational": True}
     write_json(report, Path(args.out))
     stop_reasons = report["stop_reasons"]
     print(f"[gate] {json.dumps(stop_reasons)} -> {args.out}", flush=True)
     return 2 if stop_reasons else 0
+
+
+def _gate_rows(rows: Sequence[Mapping], sample: Sequence[Mapping],
+               panel: Panel) -> list[dict]:
+    """The sample's rows plus the panel's, each once: measure (d) decodes every panel clip.
+
+    A panel clip outside the sample is streamed with it, so the verdict comparison reads the
+    same label record the sample's measures do, not a second decode.
+    """
+    wanted = {item.key for item in panel.items}
+    by_key = {tlog_pool.row_key(row): row for row in rows}
+    picked = [dict(row) for row in sample]
+    seen = {tlog_pool.row_key(row) for row in sample}
+    for key in sorted(wanted - seen):
+        row = by_key.get(key)
+        if row is None:
+            raise ValueError(f"panel item {key} is not in this look manifest")
+        picked.append(dict(row))
+    return picked
 
 
 def _run_labels_cli(args: argparse.Namespace) -> None:
@@ -795,6 +1016,7 @@ def _run_labels_cli(args: argparse.Namespace) -> None:
     config = RunConfig(args.unsure_margin, args.max_sukun_frames, args.hop_samples,
                        _d_max(args.d_max_seconds))
     decoder, _, _ = tlog_pool.decoder()
+    teacher = _trainer_teacher()
     manifest = run_labels(
         v2_rows=rows,
         sealed_keys=tlog_fresh.sealed_row_keys(),
@@ -811,6 +1033,7 @@ def _run_labels_cli(args: argparse.Namespace) -> None:
         out_dir=Path(args.out_dir),
         phonetizer_version=args.phonetizer_version or _phonetizer_version(),
         code_commit=args.code_commit or _head_commit(),
+        window_posteriors=teacher.log_posteriors,
     )
     print(f"[labels] manifest {manifest}", flush=True)
 
@@ -851,32 +1074,53 @@ def _iter_streamed_clips(
         )
 
 
-def _trainer_pass() -> Callable[[np.ndarray], np.ndarray]:
-    """The trainer's own teacher forward per window (gate measure (i)).
+class _TrainerTeacher:
+    """The trainer's own teacher path over the training windows (architect r9, principal r4.3).
 
-    Reuses the stream dataset's feature extraction -- its own extractor load, as the trainer
-    performs it -- and the pinned base teacher's weights, not the decoder path, so a mismatch
-    is a real disagreement between what the trainer reads and what the labeller's agreement
-    was built from.
+    A window's features are the trainer's -- :meth:`StreamingWindowDataset.extract` pads them to
+    the static ANE shape -- and the forward passes no attention mask, exactly the trainer's
+    training step. The labeller's window agreement is therefore read on the same input the KL
+    teacher sees, not on the decoder's variable-length masked span pass, and gate measure (i)
+    compares this same forward against the classes the labeller drew from it.
     """
+
+    def __init__(self, teacher, extractor, device) -> None:
+        self.teacher = teacher
+        self.extractor = extractor
+        self.device = device
+
+    def log_posteriors(self, windows: Sequence[np.ndarray]) -> list[np.ndarray]:
+        """Each window's per-row log-posteriors, from the trainer's features and forward."""
+        import torch
+
+        rows = []
+        for window in windows:
+            # The trainer hands the teacher float32 features under bf16 autocast; casting here
+            # or passing a mask would be a different input path, which this path must not be.
+            features = self.extractor.extract(np.asarray(window)).unsqueeze(0).to(self.device)
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+                logits = self.teacher(features, return_dict=True)["logits"]["phonemes"]
+            rows.append(logits[0].float().log_softmax(dim=-1).cpu().numpy())
+        return rows
+
+    def argmax(self, window: np.ndarray) -> np.ndarray:
+        """One window's per-row class in the labeller's space (gate measure (i))."""
+        return _folded_argmax(self.log_posteriors([window])[0])
+
+
+def _trainer_teacher() -> _TrainerTeacher:
+    """The pinned base teacher and the trainer's window extractor, on the run's device."""
     import torch
     from tadabur.tlog_ident_decode import BASE_REVISION, DEVICE_TYPE
     from training.distill_stream import StreamingWindowDataset
     from training.distill_train import load_teacher
 
     device = torch.device(DEVICE_TYPE)
-    teacher = load_teacher(device, revision=BASE_REVISION)
-    extractor = StreamingWindowDataset([], hop_seconds=WINDOW_SECONDS)
-
-    def trainer_pass(window: np.ndarray) -> np.ndarray:
-        # The trainer hands the teacher float32 features under bf16 autocast; casting here
-        # would be a different input path, which is what this measure must rule out.
-        features = extractor.extract(np.asarray(window)).unsqueeze(0).to(device)
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-            logits = teacher(features, return_dict=True)["logits"]["phonemes"]
-        return _folded_argmax(logits[0].float().cpu().numpy())
-
-    return trainer_pass
+    return _TrainerTeacher(
+        teacher=load_teacher(device, revision=BASE_REVISION),
+        extractor=StreamingWindowDataset([], hop_seconds=WINDOW_SECONDS),
+        device=device,
+    )
 
 
 def _folded_argmax(logits: np.ndarray) -> np.ndarray:
@@ -888,21 +1132,57 @@ def _folded_argmax(logits: np.ndarray) -> np.ndarray:
     return fold_to_grading(np.asarray(logits)).argmax(axis=-1)
 
 
+FRESH_IDENT_PROVENANCE = tlog_fresh.FRESH_DIR / "ident" / "provenance.json"
+
+
+def _look_ident_facts(ident_dir: Path | None = None) -> list[dict]:
+    """#337's fresh.look identification facts, verified against the identification run.
+
+    The tree's producer record must be the pinned base teacher's alone and every tree file's
+    digest must be the one that record committed; only then are its rows (with the placement
+    ``word_from``/``word_to`` the look manifest drops) returned. ``ident_dir`` defaults to the
+    directory the committed provenance record's ``fresh.look`` label files name.
+    """
+    ident_dir = Path(ident_dir) if ident_dir is not None else _fresh_ident_dir()
+    _, digests = tlog_fresh.ident_producer(ident_dir)
+    for path in sorted((ident_dir / "fresh.look").glob("*.jsonl.gz")):
+        if digests.get(str(path.resolve())) != sha256_file(path):
+            raise ValueError(f"{path} is not the digest the identification run committed")
+    return tlog_pool.read_ident_tree("fresh.look", ident_dir=ident_dir)
+
+
+def _fresh_ident_dir() -> Path:
+    """The directory the committed identification provenance places its trees in."""
+    record = json.loads(FRESH_IDENT_PROVENANCE.read_text(encoding="utf-8"))
+    dirs = {Path(entry["path"]).parent.parent for entry in record["label_files"]
+            if "fresh.look" in Path(entry["path"]).parts}
+    if len(dirs) != 1:
+        raise ValueError(f"{FRESH_IDENT_PROVENANCE} names no single fresh.look ident directory")
+    return dirs.pop()
+
+
 def _identify_parity(
-    answers: Mapping[tuple[str, str, int], Mapping], look_rows: Sequence[Mapping]
+    answers: Mapping[tuple[str, str, int], Mapping], ident_rows: Sequence[Mapping]
 ) -> dict:
-    """Gate measure (g): this run's identification against the committed look facts."""
-    committed = {tlog_pool.row_key(row): row for row in look_rows}
+    """Gate measure (g): this run's identification against #337's committed ident facts.
+
+    Every answered row must be in the tree, and every compared field present in it; the word
+    span is compared, because a moved placement changes the reference the labels are drawn
+    from. A mismatch is reported (informational), never silently skipped.
+    """
+    committed = {tlog_pool.row_key(row): row for row in ident_rows}
     fields = ("assigned_label", "word_from", "word_to", "straddles", "id_floor_ok",
               "label_source")
     compared = mismatched = 0
     for key, facts in answers.items():
         source = committed.get(key)
         if source is None:
-            continue
+            raise ValueError(f"{key} is identified here but absent from #337's look tree")
+        missing = [field for field in fields if field not in source]
+        if missing:
+            raise ValueError(f"#337's look row {key} lacks {missing}: identity parity cannot "
+                             "compare the placement")
         for field in fields:
-            if field not in source:
-                continue
             compared += 1
             mismatched += facts.get(field) != source[field]
     return {"fields": compared, "mismatched_fields": mismatched}

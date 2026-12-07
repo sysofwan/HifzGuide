@@ -17,8 +17,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tadabur import tlog_fresh, tlog_pool, tlog_schedule
+from tadabur import tlog_fresh, tlog_ident, tlog_pool, tlog_schedule
 from tadabur.tlog_index import sha256_file
+from training import lineage
 from training import tlog_label_run as run
 from training import tlog_label_run_fixtures as fx
 from training import tlog_labels
@@ -123,16 +124,28 @@ def _look_row():
             "id_floor_ok": True, "label_source": "both"}
 
 
+class TrainerStub:
+    """The two trainer-path calls the gate and the run take."""
+
+    def log_posteriors(self, windows):
+        return []
+
+    def argmax(self, window):
+        return np.zeros(0, dtype=int)
+
+
 def _patch_gate(monkeypatch, tmp_path, report=None):
-    """Stub the gate's model, shards and trainer; the lazy imports themselves still execute."""
+    """Stub the gate's model, shards, trainer and panel; the lazy imports still execute."""
     from training import confidence_dial_fresh
 
     rows = [_look_row()]
     monkeypatch.setattr(confidence_dial_fresh, "read_look_rows", lambda path: rows)
     monkeypatch.setattr(tlog_pool, "decoder", lambda: (Fingerprinted(), None, None))
+    monkeypatch.setattr(run, "_trainer_teacher", lambda: TrainerStub())
+    monkeypatch.setattr(run, "read_panel", lambda sha: run.Panel((), {}))
+    monkeypatch.setattr(run, "_look_ident_facts", lambda ident_dir=None: [])
     monkeypatch.setattr(run, "_identifier", lambda: (lambda row, text: {**fx.GOOD_IDENT}))
     monkeypatch.setattr(run, "_iter_streamed_clips", lambda *args, **kwargs: iter(()))
-    monkeypatch.setattr(run, "_trainer_pass", lambda: (lambda window: np.zeros(0, dtype=int)))
     monkeypatch.setattr(run, "_phonetizer_version", lambda: "pinned-1.0")
     if report is not None:
         monkeypatch.setattr(run, "gate_report", lambda *args, **kwargs: dict(report))
@@ -155,6 +168,7 @@ def test_the_gate_command_runs_its_import_graph_and_records_its_inputs(tmp_path,
                                 "look": str(look), "look_sha256": sha256_file(look)}
     assert report["inputs"]["phonetizer_version"] == "pinned-1.0"
     assert report["inputs"]["posteriors"] == Fingerprinted().fingerprint("whole-spans").as_dict()
+    assert report["inputs"]["trainer"]["teacher"] == "obadx/muaalem-model-v3_2"
     assert report["identify_parity"] == {"fields": 0, "mismatched_fields": 0,
                                          "informational": True}
 
@@ -177,6 +191,7 @@ def test_the_run_command_dispatches_the_prefix_the_config_and_the_pins(tmp_path,
     monkeypatch.setattr(tlog_fresh, "sealed_row_keys", lambda: set())
     monkeypatch.setattr(tlog_schedule, "read_schedule", lambda: "the schedule")
     monkeypatch.setattr(tlog_pool, "decoder", lambda: (Fingerprinted(), None, None))
+    monkeypatch.setattr(run, "_trainer_teacher", lambda: TrainerStub())
     monkeypatch.setattr(run, "_identifier", lambda: "identify")
     monkeypatch.setattr(run, "_phonetizer_version", lambda: "pinned-1.0")
     monkeypatch.setattr(run, "_head_commit", lambda: "c" * 40)
@@ -199,6 +214,7 @@ def test_the_run_command_dispatches_the_prefix_the_config_and_the_pins(tmp_path,
     assert captured["schedule"] == "the schedule"
     assert captured["v2_rows"] == [{"split": "clean"}]
     assert captured["sealed_keys"] == set()
+    assert captured["window_posteriors"].__name__ == "log_posteriors"
     assert (captured["phonetizer_version"], captured["code_commit"]) == ("pinned-1.0", "c" * 40)
 
 
@@ -207,3 +223,252 @@ def test_the_launcher_needs_its_numbers_only_to_launch():
         "scripts", "issue-342-labels.sh").read_text(encoding="utf-8")
 
     assert "launch)\n    check_numbers" in text
+
+
+# --- the identifier's input contract (a look row has no duration) --------------------------------
+
+
+def test_the_real_identifier_adapter_is_handed_a_complete_audio_row(monkeypatch):
+    from tadabur import tlog_ident
+
+    clip = fx.good()
+    row = {"split": "clean", "shard_file": "clean-00000-of-00411", "row": 0,
+           "audio_path": "clip.flac", "audio_sha256": "ab" * 32, "decode_mode": "whole_clip",
+           "filename_label": "112:1"}
+    identification = tlog_ident.Identification(
+        length=10, match=tlog_ident.Match(112, 1, 1, 1, 2, 11201, 0.9), decoy=0.0,
+        exhaustive_decoy=None, filename_class=None, filename_score=None, delta=None,
+        margin=0.5, margin_class=None, floor_ok=True, overlaps_filename=False,
+        label_source="both", assigned_label="112:1",
+    )
+    monkeypatch.setattr(tlog_ident, "load_identifier", lambda: (None, None, 0))
+    monkeypatch.setattr(tlog_pool, "identify", lambda spans, **kwargs: identification)
+    identify = run._identifier()
+    seen = []
+
+    def spy(row, text):
+        seen.append(dict(row))
+        return identify(row, text)
+
+    record = run.label_clip(row, clip.audio(), decoder=fx.FakeTeacher({0: clip}),
+                            identify=spy, reference_of=fx.reference_of, config=CONFIG)
+
+    assert record["status"] == "labelled"
+    assert seen == [{"split": "clean", "shard_file": "clean-00000-of-00411", "row": 0,
+                     "audio_path": "clip.flac", "audio_sha256": "ab" * 32,
+                     "decode_mode": "whole_clip", "filename_label": "112:1",
+                     "duration_s": clip.samples / 16_000}]
+
+
+# --- the window pass is the trainer's own teacher input ------------------------------------------
+
+
+def test_the_window_posteriors_are_the_trainers_padded_maskless_forward():
+    import torch
+
+    features = torch.arange(250 * 160, dtype=torch.float32).reshape(250, 160)
+    seen = {}
+
+    class Extractor:
+        def extract(self, waveform):
+            seen["waveform"] = waveform
+            return features
+
+    class Teacher:
+        def __call__(self, inputs, **kwargs):
+            seen["inputs"], seen["kwargs"] = inputs, kwargs
+            return {"logits": {"phonemes": torch.zeros(1, 125, 43)}}
+
+    teacher = run._TrainerTeacher(Teacher(), Extractor(), torch.device("cpu"))
+    rows = teacher.log_posteriors([np.zeros(fx.WINDOW_SAMPLES, dtype=np.float32)])
+
+    assert seen["inputs"].shape == (1, 250, 160)
+    assert torch.equal(seen["inputs"][0], features)
+    assert "attention_mask" not in seen["kwargs"]
+    assert rows[0].shape == (125, 43)
+
+
+def test_the_analysis_reads_windows_through_the_producer_it_is_given():
+    clip = fx.good()
+    row = {"split": "clean", "shard_file": "clean-00000-of-00411", "row": 0,
+           "audio_sha256": "ab" * 32, "duration_s": clip.samples / 16_000}
+    teacher = fx.FakeTeacher({0: clip})
+    asked = []
+
+    def windows(spans):
+        asked.append(list(spans))
+        return [np.zeros((fx.WINDOW_ROWS, 43)) for _ in spans]
+
+    record = run.label_clip(row, clip.audio(), decoder=teacher,
+                            identify=fx.FakeIdentify({tlog_pool.row_key(row): clip}),
+                            reference_of=fx.reference_of, config=CONFIG,
+                            window_posteriors=windows)
+
+    assert record["status"] == "labelled"
+    assert len(asked) == 1 and len(asked[0]) == 2
+    assert teacher.window_calls == []
+
+
+# --- publication is atomic with the identification artifact --------------------------------------
+
+
+def test_a_failed_identification_write_leaves_no_published_set_and_a_rerun_finishes(
+        tmp_path, monkeypatch):
+    import training.tlog_labels as labels_module
+
+    world = fx.World()
+    original = labels_module.write_bytes
+
+    def flaky(path, data):
+        if Path(path).name == run.IDENT_NAME:
+            raise OSError("the disk filled")
+        return original(path, data)
+
+    monkeypatch.setattr(labels_module, "write_bytes", flaky)
+    with pytest.raises(OSError, match="disk filled"):
+        run.run_labels(**world.kwargs(tmp_path, CONFIG))
+
+    published = tmp_path / "labels"
+    assert not (published / tlog_labels.MANIFEST_NAME).exists()
+    assert not (published / lineage.FILENAME).exists()
+    assert not (published / run.IDENT_NAME).exists()
+
+    monkeypatch.setattr(labels_module, "write_bytes", original)
+    manifest = run.run_labels(**world.kwargs(tmp_path, CONFIG))
+
+    assert (manifest.parent / run.IDENT_NAME).is_file()
+
+
+# --- identification parity joins #337's tree, placement included --------------------------------
+
+
+def _ident_row(key, **overrides):
+    return {"split": key[0], "shard_file": key[1], "row": key[2],
+            "assigned_label": "112:1", "word_from": 1, "word_to": 2, "straddles": False,
+            "id_floor_ok": True, "label_source": "both", **overrides}
+
+
+def test_identification_parity_counts_a_moved_word_span_against_the_ident_tree():
+    key = ("clean", "clean-00000-of-00411", 0)
+    committed = [_ident_row(key)]
+    answers = {key: _ident_row(key, word_from=1000, word_to=2000)}
+
+    assert run._identify_parity(answers, committed) == {"fields": 6, "mismatched_fields": 2}
+
+
+def test_identification_parity_refuses_a_row_absent_from_the_ident_tree():
+    committed = [_ident_row(("clean", "clean-00000-of-00411", 0))]
+
+    with pytest.raises(ValueError, match="absent from #337"):
+        run._identify_parity({("clean", "clean-00000-of-00411", 9): {}}, committed)
+
+
+def test_the_look_ident_tree_is_read_only_under_its_committed_digest(tmp_path):
+    ident = tmp_path / "ident"
+    tree = ident / "fresh.look"
+    tree.mkdir(parents=True)
+    path = tree / "clean.jsonl.gz"
+    row = _ident_row(("clean", "clean-00000-of-00411", 0))
+    path.write_bytes(gzip.compress((json.dumps(row) + "\n").encode("utf-8"), mtime=0))
+    record = {
+        "kind": "label",
+        "source": "tlog",
+        "parents": [{"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2",
+                     "hub_revision": tlog_ident.BASE_REVISION}],
+        "label_files": [{"path": str(path), "sha256": sha256_file(path)}],
+    }
+    (ident / "provenance.json").write_text(json.dumps(record), encoding="utf-8")
+
+    assert [tlog_pool.row_key(fact) for fact in run._look_ident_facts(ident)] == [
+        ("clean", "clean-00000-of-00411", 0)]
+
+    path.write_bytes(gzip.compress(b'{"split":"clean"}\n', mtime=0))
+    with pytest.raises(ValueError, match="not the digest"):
+        run._look_ident_facts(ident)
+
+
+# --- measure (d): the owner verdicts split the measured margins ----------------------------------
+
+
+def _panel_analysis(margin: float, reference: str) -> run._Analysis:
+    record = {"status": "labelled", "key": {"split": "clean", "shard_file": "s", "row": 0},
+              "words": [{"margin": margin}]}
+    return run._Analysis(
+        record=record, comparison=None, facts=None, windows=(), window_classes=(),
+        starts=(), whole=None, reference=reference, offsets=(0, len(reference)),
+        flipped=(), all_agree=None, frame_count=2,
+    )
+
+
+def test_opposite_verdicts_place_the_same_measured_word_in_different_groups():
+    from tadabur.truth_sites import HARAKA_CHARS
+
+    fatha, damma = HARAKA_CHARS["fatha"], HARAKA_CHARS["damma"]
+    frame = {"kind": "site", "teacher": "ب" + fatha, "reference": "ب" + fatha,
+             "word_offsets": [0, 2], "reference_index": 0, "prescribed": "fatha"}
+
+    right = run._verdict_group(frame, "fatha")
+    wrong = run._verdict_group(frame, "damma")
+    assert (right, wrong) == ("teacher_right", "teacher_wrong")
+
+    analysis = _panel_analysis(0.5, frame["reference"])
+    items = [run.PanelItem(key=("clean", "s", 0), target_word=0,
+                           reference=frame["reference"], verdict_group=group)
+             for group in (right, wrong)]
+    report = run.panel_margins([(item, analysis) for item in items], inputs={"items": 2})
+
+    assert report["clips"]["measured"] == 2
+    assert report["margins"]["teacher_right"]["words"] == 1
+    assert report["margins"]["teacher_wrong"]["words"] == 1
+    assert (report["margins"]["teacher_right"]["quantiles"]
+            == report["margins"]["teacher_wrong"]["quantiles"] == {"min": 0.5, "p10": 0.5,
+                                                                   "median": 0.5, "p90": 0.5,
+                                                                   "max": 0.5})
+
+
+def test_a_panel_clip_whose_reference_moved_is_counted_not_measured():
+    item = run.PanelItem(key=("clean", "s", 0), target_word=0, reference="بَ",
+                         verdict_group="teacher_right")
+
+    report = run.panel_margins([(item, _panel_analysis(0.5, "بُ"))], inputs={})
+
+    assert report["clips"]["reference_mismatch"] == 1
+    assert report["margins"]["teacher_right"] == {"words": 0, "quantiles": None}
+
+
+# --- a short clip enters no window-agreement share ------------------------------------------------
+
+
+class Gate:
+    """``gate_report`` over synthetic clips with no trainer (measure (i) sees no frames)."""
+
+    def __init__(self, *clips):
+        self.clips, self.rows, by_key = {}, [], {}
+        for index, clip in enumerate(clips):
+            clip.clip_id = index
+            self.clips[index] = clip
+            row = {"split": "clean", "shard_file": "clean-00000-of-00411", "row": index,
+                   "audio_sha256": "ab" * 32, "duration_s": clip.samples / 16_000}
+            self.rows.append(row)
+            by_key[tlog_pool.row_key(row)] = clip
+        self.teacher = fx.FakeTeacher(self.clips)
+        self.identify = fx.FakeIdentify(by_key)
+
+    def report(self):
+        return run.gate_report(
+            [(row, self.clips[row["row"]].audio()) for row in self.rows],
+            decoder=self.teacher, identify=self.identify, reference_of=fx.reference_of,
+            config=CONFIG, trainer_pass=lambda window: np.zeros(0, dtype=int),
+        )
+
+
+def test_a_substitution_in_a_short_clip_enters_no_sub_share():
+    windowed = fx.substitution(window_hears_spike=True)
+    short = fx.substitution(window_hears_spike=True)
+    short.samples, short.at = fx.SHORT, 2
+
+    report = Gate(windowed, short).report()
+
+    assert report["short_clips"]["clips"] == 1
+    assert report["sub"] == {"ops": 1, "no_window_spike": 0, "share": 0.0}
+    assert "sub_lost_share" not in report["stop_reasons"]

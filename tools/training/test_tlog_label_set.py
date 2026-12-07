@@ -515,12 +515,15 @@ def test_labeller_to_window_to_loss_end_to_end(tmp_path):
     from tadabur.phoneme_vocab import NUM_STUDENT_CLASSES
 
     from training import distill_loss
+    from training import tlog_flip
     from training import tlog_labeller
 
     reference, offsets = "بَن قَ نُ", [0, 4, 7, 9]
+    posteriors = np.stack(_end_to_end_frames())
     body = tlog_labeller.label_item(
-        np.stack(_end_to_end_frames()), reference, offsets, unsure_margin=1.0,
-        flipped=[False, False, False], max_sukun_frames=2)
+        posteriors, reference, offsets, unsure_margin=1.0,
+        flipped=[False, False, False], max_sukun_frames=2,
+        agreed_classes=tlog_flip.agreed_classes(len(posteriors), [(0, posteriors)]))
     assert [word["rule"] for word in body["words"]] == ["agree", "unsure", "agree"]
     assert body["terms"]["sukun"] == [[63, 2, SUKUN_ID]]
     assert body["terms"]["sub"] == [[65, 1, PHONEME_CHAR_TO_ID["ق"]]]

@@ -1,0 +1,158 @@
+# The whole-vowel plant pilot (#379)
+
+#343's plants cropped the teacher's one 40 ms CTC step at the start of a vowel that sounds
+much longer, so the haraka was still heard (0/116 pairs admitted, 109/116 plants heard with
+their haraka). This pilot tests the best case for a fixed crop: **the whole voiced run** from
+C1's emission end to the voicing offset before C2, 20 pairs, one owner sitting, a fixed gate.
+It blocks nothing.
+
+Code: [`tools/tadabur/plant_v2.py`](../plant_v2.py) (filter, finder, walk, run),
+[`plant_sites.py`](../plant_sites.py) (the sites), [`planted_edits.py`](../planted_edits.py)
+(v1's render, manifest checks, worklist; v2 passes its own salt and prefix in).
+
+| file | what it is | written by |
+|---|---|---|
+| `plants.jsonl` | one row per plant or decoy: provenance, the crop, the label, the output's checksum | `generate` |
+| `blind_check.jsonl` | the owner's listen, as truth-site skeletons | `generate` |
+| `words.json` | the reference and word offsets of each worklist ayah | `generate` |
+| `summary.json` | the walk, refusals by reason, the excluded reciters, each render's residual voicing | `generate` |
+| `verdicts.jsonl` | the owner's answers to the sitting | copied from scratch after the sitting |
+| `run-note.md` | the run's environment, counts, determinism evidence, the page and the gate | hand |
+
+Audio stays in scratch. `SHA256SUMS` is written beside the audio and verified against both
+backups below.
+
+## The sites
+
+A site is #343's (`plant_sites.plant_sites`: the #335 sukun oracle decides) whose C2 is
+**acoustically voiceless** and whose C1 is neither qalqala (`قطبجد`) nor a sonorant
+(`لمنروي`):
+
+- tier 1, `VOICELESS_C2 = تثخسشصفكطق` — today's recited voiceless obstruents, ط and ق included;
+- tier 2, `BREATHY_C2 = حه` — often breathy-voiced between vowels, so the offset is weak.
+
+The tajweed `hams` flag is not used: it is a classical category and disagrees with today's
+recitation on ط and ق. Every tier-2 site ranks after every tier-1 site and is walked only
+when tier 1 cannot fill the cut; `summary.json` reports `tier2_used`.
+
+Reciters with a `not_hafs` verdict anywhere are excluded whole, as are
+`PLANT_SITTING_NOT_HAFS = {32, 51, 78, 586}` (#343's eval sittings' six notes). The verdict
+ids are mapped to reciters through the staging registry, then by a `spkNNNN` in the file name;
+an id that names neither is reported in `unresolved_not_hafs_ids` and never guessed. The full
+excluded set is recorded in `summary.json`, so the run reproduces after the verdicts file
+changes.
+
+## The finder
+
+`find_voicing_run(x, lo, hi)` slides a 40 ms frame (`WINDOW = 2 · 16000/70`, the shortest
+window `waveform_edits.period` accepts) on the 5 ms hop (`HOP = 80`) inside
+`[C1 emission end, C2 emission end]`. A frame is voiced when it is periodic **and** its first
+and last hop carry at least `ENERGY_FRACTION = 10%` of the window's loudest hop energy:
+
+- periodicity rejects a loud consonant (the fixture's noise is louder than its vowel);
+- the two energy checks reject a faint but still periodic vowel tail (about -43 dB in the
+  fixture), which would otherwise extend the run far past the voicing offset.
+
+The run is the longest contiguous stretch of voiced frames, from the first frame's start to
+the last frame's end. Boundaries therefore carry the frame's 40 ms resolution; the fixtures
+pin the onset and offset to two hops (10 ms) at 80-160 Hz.
+
+The finder becomes the pair's `[start_sample, end_sample)`; `render_plant_pair` is v1's,
+unchanged: the plant removes the whole run, the decoy the same start with `⌊n/2⌋` of its `n`
+periods plus the remainder (it keeps `⌈n/2⌉`), both through the 10 ms crossfade, the one
+join, the same period estimate, and v1's pair invariants.
+
+## The walk
+
+Candidates are salted-ranked by pair id (`issue-379-plant-v2-v1`), tier 1 then tier 2. The
+walk takes the first 20 that survive the finder and render with at most **one pair per
+recording** and **two per reciter**, and counts a skipped candidate by reason: `no_voicing_run`,
+`not_periodic`, `too_few_periods`, `does_not_fit`, `cap`. Taking a prefix never reorders the
+earlier pairs, so staging a little past the cut is safe. `summary.json` records `walked_clips`.
+v2 pair ids carry the prefix `vowel_run:` and its own salt, so no item id or opaque file name
+collides with v1's.
+
+## The instruments (reported, never gates)
+
+- **Residual voicing.** `summary.json`'s `residual_voiced` gives, per item, the voiced
+  duration of `[C1 emission end, C2 emission end + length change]` in the rendered waveform,
+  in `samples` and `periods`. The plant's target is at most one pitch period; the join's own
+  crossfade is allowed two. The decoy keeps about half the vowel. Neither is a gate.
+- **The base teacher's re-decode.** On `cuda-dev` the rendered `audio/` can be timed whole
+  with the base teacher (`synthetic_edits.timed_frames`, the run's own timing path); its
+  decoded steps are quoted in `run-note.md`. Reported, never a gate.
+
+## The run
+
+From `tools/` on `cuda-dev` or NAS scratch, with the shard index and staged clips under one
+scratch root (the v1 recipe's staging applies; only the train frame is used here):
+
+```bash
+SCRATCH=/root/scratch/issue-379
+python -m tadabur.plant_v2 generate \
+    --timed tadabur/synthetic_edits/base_frames.json \
+    --audio-dir "$SCRATCH/stage/clips" \
+    --out-dir "$SCRATCH/stage/plants1" \
+    --words tadabur/planted_edits/words.json \
+    --verdicts tadabur/listening_session/verdicts.jsonl \
+    --count 20
+python -m tadabur.plant_v2 generate \
+    --timed tadabur/synthetic_edits/base_frames.json \
+    --audio-dir "$SCRATCH/stage/clips" \
+    --out-dir "$SCRATCH/stage/plants2" \
+    --words tadabur/planted_edits/words.json \
+    --verdicts tadabur/listening_session/verdicts.jsonl \
+    --count 20
+cd "$SCRATCH/stage/plants1" && find . -type f -print0 | sort -z \
+    | xargs -0 sha256sum > ../SHA256SUMS
+```
+
+Compare the two runs file by file; the manifests, the worklist, the words, the summary and
+every rendered WAV must be byte-identical. Copy the committed artifacts into
+`tools/tadabur/plant_v2/` (`plants.jsonl`, `blind_check.jsonl`, `words.json`, `summary.json`;
+audio stays in scratch).
+
+**Backups.** Both are verified against the committed `SHA256SUMS`; the cuda-dev copy is
+scratch, not a backup:
+
+- primary: `/Volumes/NetBackup/HifzGuide/plant-v2-pilot-2026-12/` (pulled by the Mac);
+- second: `~/HifzGuide-backups/plant-v2-pilot-2026-12/` on the Mac.
+
+## The page
+
+The same blind edit-check page, port 8004, with `--keep-edit-order` (v1 holds 8003):
+
+```bash
+touch <scratch>/worklist.jsonl
+python -m tadabur.listening_session fetch --audio-dir <local dir> \
+    --worklist <scratch>/worklist.jsonl \
+    --edit-check tadabur/plant_v2/blind_check.jsonl \
+    --edit-words tadabur/plant_v2/words.json \
+    --edit-remote "$SCRATCH/stage/plants1/audio"
+python -m tadabur.tashkeel_audit_ui --audio-dir <the same local dir> \
+    --edit-check tadabur/plant_v2/blind_check.jsonl \
+    --edit-words tadabur/plant_v2/words.json \
+    --worklist <scratch>/worklist.jsonl \
+    --review <scratch>/review.jsonl \
+    --verdicts <scratch>/verdicts.jsonl \
+    --keep-edit-order --host 0.0.0.0 --port 8004
+```
+
+A plant and its decoy sit half a list apart; the page must keep the worklist's order, or its
+seeded shuffle would put them side by side (`edit_check.check_page_order` refuses otherwise).
+The sitting takes about 15 minutes. After it, copy the scratch verdicts over the tracked
+`plant_v2/verdicts.jsonl` and commit them.
+
+## The gate (owner-approved 2026-12-06, #343 ruling 5)
+
+Pass when **plant admission ≥ 14/20, pair admission ≥ 12/20 and ≤ 2 items are heard as
+unnatural**. `plant_v2.gate_passes` is that rule; the readout that counts admissions is
+`tadabur.planted_edits_admission` (once `agent/plant-verdicts` merges), with path parameters
+for v2's files. Do not write a second admission reader. The readout and the verdicts are
+committed after the sitting; the outcome is recorded in `run-note.md`.
+
+- **Pass:** plants become a secondary catch source (`planted_v2`: a multi-reciter population
+  with a voiceless C2, stated as such) and candidate training negatives. Each use is a new
+  dated decision.
+- **Fail:** close the synthetic dropped-vowel route and commit the result as a second
+  negative.

@@ -113,9 +113,9 @@
   </div>
 </main>
 
+<script src="/record.js"></script>
 <script>
 const TAKES = ["control", "counterfactual"];
-const SAMPLE_RATE = 16000;
 
 let state = { items: [], progress: {} };
 let index = 0;
@@ -124,97 +124,10 @@ let pending = null;        // { blob, url, seconds } awaiting keep/discard
 let recorder = null;       // live capture handle
 let status = { text: "", kind: "" };
 
-/* ---------- WAV encoding -------------------------------------------------
-   MediaRecorder is deliberately unused: Chrome emits WebM/Opus, which soundfile
-   (the scorer's loader) cannot read, and there is no ffmpeg to transcode. We
-   capture raw PCM and write 16 kHz mono 16-bit RIFF ourselves, which is exactly
-   TARGET_SAMPLE_RATE and needs no dependency at either end.                  */
-
-function resampleTo(samples, fromRate, toRate) {
-  if (fromRate === toRate) return samples;
-  const ratio = fromRate / toRate;
-  const out = new Float32Array(Math.floor(samples.length / ratio));
-  for (let i = 0; i < out.length; i++) {
-    const pos = i * ratio, left = Math.floor(pos), right = Math.min(left + 1, samples.length - 1);
-    const frac = pos - left;
-    out[i] = samples[left] * (1 - frac) + samples[right] * frac;
-  }
-  return out;
-}
-
-function encodeWav(samples, sampleRate) {
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buffer);
-  const ascii = (offset, text) => { for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i)); };
-  ascii(0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
-  ascii(8, "WAVE");
-  ascii(12, "fmt ");
-  view.setUint32(16, 16, true);            // PCM fmt chunk size
-  view.setUint16(20, 1, true);             // format: PCM
-  view.setUint16(22, 1, true);             // channels: mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);// byte rate
-  view.setUint16(32, 2, true);             // block align
-  view.setUint16(34, 16, true);            // bits per sample
-  ascii(36, "data");
-  view.setUint32(40, samples.length * 2, true);
-  let offset = 44;
-  for (let i = 0; i < samples.length; i++, offset += 2) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return new Blob([view], { type: "audio/wav" });
-}
-
-/* ---------- capture ------------------------------------------------------ */
-
-function micAvailable() {
-  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-}
-
-async function startRecording() {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-  });
-  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SAMPLE_RATE });
-  const source = ctx.createMediaStreamSource(stream);
-  const node = ctx.createScriptProcessor(4096, 1, 1);
-  const chunks = [];
-  node.onaudioprocess = (event) => {
-    const input = event.inputBuffer.getChannelData(0);
-    chunks.push(new Float32Array(input));
-    let peak = 0;
-    for (let i = 0; i < input.length; i++) peak = Math.max(peak, Math.abs(input[i]));
-    const meter = document.getElementById("meter");
-    if (meter) meter.style.width = Math.min(100, peak * 140) + "%";
-  };
-  source.connect(node);
-  // ScriptProcessor only fires while connected to the graph; a zero-gain sink keeps it
-  // running without playing the microphone back into the room.
-  const sink = ctx.createGain();
-  sink.gain.value = 0;
-  node.connect(sink);
-  sink.connect(ctx.destination);
-
-  recorder = {
-    async stop() {
-      node.disconnect(); source.disconnect(); sink.disconnect();
-      stream.getTracks().forEach((t) => t.stop());
-      const rate = ctx.sampleRate;
-      await ctx.close();
-      let total = 0;
-      chunks.forEach((c) => (total += c.length));
-      const merged = new Float32Array(total);
-      let at = 0;
-      chunks.forEach((c) => { merged.set(c, at); at += c.length; });
-      // The browser may ignore the requested context rate (Firefox/Safari sometimes do),
-      // so resample here rather than shipping a mislabelled 48 kHz file.
-      const samples = resampleTo(merged, rate, SAMPLE_RATE);
-      return { blob: encodeWav(samples, SAMPLE_RATE), seconds: samples.length / SAMPLE_RATE };
-    },
-  };
-}
+/* ---------- capture ------------------------------------------------------
+   The microphone capture and its 16 kHz mono RIFF encoder are shared with the
+   deliberate-takes page in record.js, so the browser-side format contract has
+   one definition.                                                           */
 
 async function toggleRecording() {
   if (recorder) {
@@ -227,9 +140,9 @@ async function toggleRecording() {
     render();
     return;
   }
-  if (!micAvailable()) { setStatus("no microphone: this page is not a secure context", "err"); return; }
+  if (!Recorder.micAvailable()) { setStatus("no microphone: this page is not a secure context", "err"); return; }
   try {
-    await startRecording();
+    recorder = await Recorder.start("meter");
     setStatus("recording…", "");
     render();
   } catch (err) {
@@ -394,7 +307,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 async function boot() {
-  if (!micAvailable()) {
+  if (!Recorder.micAvailable()) {
     document.getElementById("insecure").classList.remove("hide");
     document.getElementById("origin").textContent = location.origin;
   }

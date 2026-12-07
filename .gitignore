@@ -277,3 +277,10 @@ tools/tadabur/aug_readout/restricted/
 !tools/tadabur/followalong_audit/app_arm/*.jsonl
 !tools/tadabur/followalong_audit/app_arm/*.jsonl.gz
 !tools/tadabur/followalong_audit/app_arm/traces/*.jsonl.gz
+# Deliberate takes (#341): the owner's dropped-vowel recordings. The audio is the owner's
+# voice and this is a public repo, so it never enters git — it lives on the NAS with a second
+# copy on the Mac, verified by the committed SHA256SUMS. The site list drawn before recording
+# and the append-only take log are the tracked data; `*.jsonl` is ignored by default.
+tools/tadabur/deliberate_takes/**/*.wav
+!tools/tadabur/deliberate_takes/sites.jsonl
+!tools/tadabur/deliberate_takes/takes.jsonl

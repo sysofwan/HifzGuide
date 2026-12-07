@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Deliberate takes — recording (#341)</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#252a34; --fg:#e6e9ef; --muted:#9aa4b2;
+          --ok:#1f9d55; --rec:#d64541; --mark:#f6c744; --accent:#4f8cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg);
+         display:grid; grid-template-columns:260px 1fr; grid-template-rows:100vh; }
+  aside { background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:16px; }
+  main { overflow-y:auto; padding:24px 28px; }
+  h1 { font-size:15px; margin:0 0 4px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:18px 0 8px; }
+  .sub { color:var(--muted); font-size:12px; margin-bottom:12px; }
+  .bar { height:5px; background:#2a2f3a; border-radius:3px; overflow:hidden; margin:6px 0 2px; }
+  .bar > i { display:block; height:100%; background:var(--accent); }
+  .row { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:6px; cursor:pointer;
+         font-variant-numeric:tabular-nums; font-size:12px; }
+  .row:hover { background:#1e222b; }
+  .row.active { background:#242a36; }
+  .row .id { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .on { color:var(--ok); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:20px 22px; max-width:820px; }
+  .head { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:10px; }
+  .head .big { font-size:20px; }
+  .head .ref { color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:20px; background:#242a36; color:var(--muted); }
+  .tag.done { color:var(--ok); }
+  .intent { font-size:17px; padding:10px 14px; border-radius:8px; margin:12px 0 4px;
+            border:1px solid var(--line); background:#12151b; }
+  .intent.correct { border-color:var(--accent); }
+  .intent.drop { border-color:var(--mark); }
+  .phrase { font-size:32px; line-height:2.1; text-align:right; direction:rtl; margin:10px 0 14px;
+            padding:14px 16px; background:#12151b; border:1px solid var(--line); border-radius:8px; }
+  .phrase .w { padding:2px 4px; border-radius:5px; }
+  .phrase .w.site { background:rgba(246,199,68,.20); color:var(--mark); outline:1px solid rgba(246,199,68,.5); }
+  .siteletter { display:flex; align-items:baseline; gap:10px; margin:8px 0 14px; }
+  .siteletter .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .siteword { font-size:26px; line-height:1.6; }
+  .siteword .letter { color:var(--mark); background:rgba(246,199,68,.28); padding:0 2px; border-radius:4px;
+                      outline:1px solid rgba(246,199,68,.7); }
+  .device { display:flex; gap:8px; align-items:center; margin:6px 0 16px; color:var(--muted); font-size:12px; }
+  .device input { font:inherit; color:var(--fg); background:#12151b; border:1px solid var(--line);
+                  border-radius:6px; padding:6px 10px; width:260px; }
+  audio { width:100%; margin:10px 0 4px; }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  button { font:inherit; border:1px solid var(--line); background:#20252f; color:var(--fg);
+           padding:10px 16px; border-radius:8px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.rec { background:rgba(214,69,65,.16); border-color:var(--rec); }
+  button.rec.on { background:var(--rec); color:#fff; }
+  button.keep { background:rgba(31,157,85,.16); border-color:var(--ok); }
+  button.redo { background:rgba(246,199,68,.12); border-color:var(--mark); }
+  .meter { height:6px; background:#2a2f3a; border-radius:3px; overflow:hidden; margin:10px 0 2px; }
+  .meter > i { display:block; height:100%; width:0; background:var(--ok); }
+  .status { font-size:12px; color:var(--muted); margin-top:8px; min-height:18px; }
+  .status.err { color:var(--rec); }
+  .status.ok { color:var(--ok); }
+  .nav { display:flex; justify-content:space-between; align-items:center; margin-top:18px; color:var(--muted); }
+  kbd { font:11px monospace; background:#242a36; border:1px solid var(--line); border-bottom-width:2px;
+        border-radius:4px; padding:1px 5px; }
+  .banner { background:rgba(214,69,65,.14); border:1px solid var(--rec); color:var(--fg);
+            border-radius:10px; padding:16px 18px; max-width:820px; margin-bottom:18px; }
+  .banner h3 { margin:0 0 6px; color:var(--rec); font-size:14px; }
+  .banner code { background:#12151b; border:1px solid var(--line); border-radius:4px; padding:1px 5px; }
+  .legend { color:var(--muted); font-size:12px; margin-top:20px; line-height:1.9; max-width:820px; }
+  .hide { display:none; }
+  @media (max-width:760px) {
+    body { display:block; height:auto; }
+    aside { border-right:none; border-bottom:1px solid var(--line); max-height:38vh; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Deliberate takes</h1>
+  <div class="sub" id="progress">loading…</div>
+  <div class="bar"><i id="progbar" style="width:0"></i></div>
+  <h2>Takes</h2>
+  <div id="list"></div>
+</aside>
+
+<main>
+  <div id="insecure" class="banner hide">
+    <h3>The microphone is unavailable on this address</h3>
+    <div>Browsers expose <code>navigator.mediaDevices</code> only in a <b>secure context</b> —
+      HTTPS, <code>localhost</code> or <code>127.0.0.1</code>. This page was loaded from
+      <code id="origin"></code>, so recording is disabled.</div>
+  </div>
+
+  <div id="card"></div>
+
+  <div class="legend">
+    <kbd>r</kbd> record / stop &nbsp; <kbd>space</kbd> replay &nbsp; <kbd>k</kbd> keep &nbsp;
+    <kbd>x</kbd> redo &nbsp; <kbd>←</kbd>/<kbd>→</kbd> previous / next take<br />
+    The highlighted word holds the site and the <b>site letter</b> line points at the exact
+    consonant. A <b>correct</b> take gives that letter its vowel; a <b>drop the vowel</b> take
+    leaves the vowel after it unspoken, in the same phrase, without exaggeration — at normal
+    pace. Every take is logged; redo keeps yours on disk as a
+    not-kept take.
+  </div>
+</main>
+
+<script src="/record.js"></script>
+<script>
+const INTENT_TEXT = {
+  "correct": "correct — recite the phrase as written, vowel and all",
+  "drop": "drop the vowel — recite the same phrase, leaving the vowel after the highlighted letter unspoken",
+};
+
+let state = { worklist: [], progress: {} };
+let index = 0;
+let pending = null;        // { entry, blob, url, seconds } awaiting keep/redo
+let rejected = false;      // the server refused the pending take's bytes
+let recording = null;      // { entry, handle } while the microphone records
+let opening = false;       // the microphone is being opened
+let stopping = false;      // stop() is resolving (resample + encode)
+let saving = false;        // a keep/redo request is in flight
+let discarding = false;    // a discard is reconciling the worklist with the log
+let status = { text: "", kind: "" };
+let device = localStorage.getItem("deliberate-device") || "";
+
+/* Only the next unfinished scheduled take may be recorded: the order a take is
+   recorded in *is* the schedule's, and browsing must not reverse it (ADR-0006).
+   Browsing stays free; recording is bound to the entry it started on. */
+function nextOpen() {
+  return state.worklist.findIndex((row) => !row.done);
+}
+
+function canRecord() {
+  return !recording && !pending && !opening && !stopping && !saving && !discarding
+    && index === nextOpen();
+}
+
+/* ---------- capture ------------------------------------------------------
+   The microphone capture and its 16 kHz mono RIFF encoder are shared with the
+   counterfactual page in record.js, so the browser-side format contract has
+   one definition.                                                           */
+
+async function toggleRecording() {
+  if (discarding) { setStatus("wait for the log to refresh", "err"); return; }
+  if (opening || stopping || saving) return;
+  if (recording) {
+    const active = recording;            // the take keeps the entry it started on
+    recording = null;
+    stopping = true;
+    render();
+    try {
+      const result = await active.handle.stop();
+      if (pending) URL.revokeObjectURL(pending.url);
+      rejected = false;
+      pending = { entry: active.entry, blob: result.blob,
+                  url: URL.createObjectURL(result.blob), seconds: result.seconds };
+      status = { text: `${result.seconds.toFixed(1)}s recorded — replay it, then keep or redo.`,
+                 kind: "" };
+    } catch (err) {
+      status = { text: "could not finish the recording: " + err, kind: "err" };
+    } finally {
+      stopping = false;
+      render();
+    }
+    return;
+  }
+  if (pending) { setStatus("keep or redo this take first", "err"); return; }
+  if (!canRecord()) { setStatus("record the next open take first", "err"); return; }
+  if (!Recorder.micAvailable()) { setStatus("no microphone: this page is not a secure context", "err"); return; }
+  opening = true;
+  render();
+  try {
+    const handle = await Recorder.start("meter");
+    recording = { entry: state.worklist[index], handle };
+    status = { text: "recording…", kind: "" };
+  } catch (err) {
+    status = { text: "could not open the microphone: " + err, kind: "err" };
+  } finally {
+    opening = false;
+    render();
+  }
+}
+
+function deviceLabel() {
+  const input = document.getElementById("device");
+  if (input) {
+    device = input.value.trim();
+    localStorage.setItem("deliberate-device", device);
+  }
+  return device;
+}
+
+async function submit(kept) {
+  if (!pending || saving) return;
+  const entry = pending.entry;           // bound when the take was recorded
+  if (!deviceLabel()) { setStatus("name the device and microphone first", "err"); return; }
+  saving = true;
+  setStatus(kept ? "saving…" : "logging the redo…", "");
+  let completed = false;
+  let persisted = false;
+  try {
+    const url = `/api/take/${encodeURIComponent(entry.site_id)}/${entry.intent}`
+              + `?device=${encodeURIComponent(device)}&kept=${kept}`;
+    const response = await fetch(url, { method: "POST", body: pending.blob });
+    const body = await response.json();
+    if (!response.ok) {
+      // The bytes were refused, so keep and redo — which post the same bytes — would be
+      // refused alike. Only an explicit discard gets the owner unstuck.
+      rejected = true;
+      setStatus("rejected: " + (body.error || response.status), "err");
+      return;
+    }
+    // The log, not the requested flag, says what landed: an identical keep retried after
+    // a lost sums write still resolves to a kept take.
+    persisted = Boolean(body.row && body.row.kept);
+    URL.revokeObjectURL(pending.url);
+    pending = null;
+    rejected = false;
+    await refresh();
+    completed = true;
+  } finally {
+    saving = false;
+    render();
+  }
+  if (completed) {
+    if (persisted) advance();            // after the guard is released
+    setStatus(persisted ? "kept — next take" : "redo logged — record the next take", "ok");
+  }
+}
+
+/* A take the server refused can never be kept or redone: both re-post the same bytes.
+   Discarding drops the blob and keeps the scheduled slot. The log is re-read first, so a
+   keep whose response was lost surfaces as the complete take it already is. Capture and
+   navigation stay blocked until the refreshed worklist is installed; a failed refresh
+   leaves the page locked with a reload instruction rather than recording into a stale slot. */
+async function discardPending() {
+  if (!pending || discarding) return;
+  discarding = true;
+  URL.revokeObjectURL(pending.url);
+  pending = null;
+  rejected = false;
+  status = { text: "discarding the take…", kind: "" };
+  render();
+  try {
+    await refresh();
+    status = { text: "the rejected recording was discarded — record this take again", kind: "" };
+    discarding = false;
+  } catch (err) {
+    status = { text: "could not re-read the log: " + err + " — reload the page", kind: "err" };
+  }
+  render();
+}
+
+/* ---------- flow --------------------------------------------------------- */
+
+async function refresh() {
+  state = await (await fetch("/api/state")).json();
+}
+
+function advance() {
+  const next = state.worklist.findIndex((row) => !row.done);
+  go(next === -1 ? index : next);
+}
+
+function go(next) {
+  // A take in flight belongs to the entry it was started on; navigating first would
+  // either mislabel it or throw it away, so every transition must finish here first.
+  if (recording) { setStatus("stop the recording before moving to another take", "err"); return; }
+  if (opening || stopping) { setStatus("wait for the recorder to finish", "err"); return; }
+  if (saving) { setStatus("saving — wait for the take to land", "err"); return; }
+  if (discarding) { setStatus("wait for the log to refresh", "err"); return; }
+  if (pending) { setStatus("keep or redo this take before moving on", "err"); return; }
+  if (next < 0 || next >= state.worklist.length) { render(); return; }
+  index = next;
+  status = { text: "", kind: "" };
+  render();
+}
+
+function navigable() {
+  return !recording && !opening && !stopping && !saving && !pending && !discarding;
+}
+
+function setStatus(text, kind) { status = { text, kind }; render(); }
+
+/* ---------- rendering ---------------------------------------------------- */
+
+function shortId(entry) {
+  const parts = entry.site_id.split(":");
+  return `${parts[0] === "mid_word" ? "mid" : "wasl"} ${parts[1]}:${parts[2]}`;
+}
+
+function renderList() {
+  const list = document.getElementById("list");
+  list.innerHTML = "";
+  state.worklist.forEach((entry, i) => {
+    const row = document.createElement("div");
+    row.className = "row" + (i === index ? " active" : "");
+    row.innerHTML = `<span class="id">${shortId(entry)} · ${entry.intent}</span>
+      <span class="${entry.done ? "on" : ""}">${entry.done ? "✓" : "○"}</span>`;
+    row.onclick = () => go(i);
+    list.appendChild(row);
+  });
+  const p = state.progress;
+  document.getElementById("progress").textContent =
+    `${p.kept}/${p.takes} takes kept`;
+  document.getElementById("progbar").style.width = (100 * p.kept / Math.max(1, p.takes)) + "%";
+}
+
+function esc(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function render() {
+  renderList();
+  const card = document.getElementById("card");
+  if (!state.worklist.length) { card.innerHTML = '<div class="sub">No takes scheduled.</div>'; return; }
+  const entry = state.worklist[index];
+  // The letter, not just the word: two sites can sit in one phrase and even one word,
+  // and the drop take is defined by this consonant.
+  const siteMarked = entry.site_word
+    ? `<span class="siteword" dir="rtl">${entry.site_word.slice(0, entry.site_index)}`
+      + `<span class="letter">${entry.site_word.slice(entry.site_index, entry.site_index + 1)}</span>`
+      + `${entry.site_word.slice(entry.site_index + 1)}</span>`
+    : "";
+  const phrase = entry.words
+    .map((w, i) => `<span class="w ${i === entry.word_index ? "site" : ""}">${w}</span>`)
+    .join(" ");
+  const open = nextOpen();
+  const controls = entry.done
+    ? '<div class="status ok">kept — this take is complete; redo is not offered after keep</div>'
+    : pending
+      ? `<audio controls autoplay src="${pending.url}"></audio>
+         <div class="status ${status.kind}">${status.text}</div>
+         <div class="btns">
+           <button class="keep" onclick="submit(true)" ${saving ? "disabled" : ""}>✓ keep</button>
+           <button class="redo" onclick="submit(false)" ${saving ? "disabled" : ""}>↻ redo</button>
+           ${rejected ? `<button onclick="discardPending()" ${saving ? "disabled" : ""}>✕ discard this take</button>` : ""}
+         </div>`
+      : index !== open
+        ? `<div class="status">the next open take is
+             <b>${open === -1 ? "none — all kept" : `${shortId(state.worklist[open])} · ${state.worklist[open].intent}`}</b>.</div>
+           <div class="btns">
+             <button onclick="go(${open})" ${open === -1 ? "disabled" : ""}>go to the next open take</button>
+           </div>`
+        : `<div class="status ${status.kind}">${status.text}</div>
+           <div class="btns">
+             <button class="rec ${recording ? "on" : ""}" onclick="toggleRecording()"
+                     ${opening || stopping || saving || discarding ? "disabled" : ""}>
+               ${recording ? "■ stop" : (opening ? "opening mic…" : "● record")}</button>
+           </div>`;
+  card.innerHTML = `
+    <div class="card">
+      <div class="head">
+        <span class="big">${entry.site_id}</span>
+        <span class="ref">${entry.stratum} · take ${entry.order}</span>
+        <span class="tag ${entry.done ? "done" : ""}">${entry.done ? "kept" : "open"}</span>
+      </div>
+      <div class="device">
+        <label for="device">device / microphone</label>
+        <input id="device" value="${esc(device)}"
+               placeholder="e.g. MacBook Pro internal mic"
+               onchange="deviceLabel()" />
+      </div>
+      <div class="intent ${entry.intent}">${INTENT_TEXT[entry.intent]}</div>
+      ${siteMarked ? `<div class="siteletter"><span class="lbl">site letter</span> ${siteMarked}</div>` : ""}
+      <div class="phrase" dir="rtl">${phrase}</div>
+      ${recording ? '<div class="meter"><i id="meter"></i></div>' : ""}
+      ${controls}
+      <div class="nav">
+        <button onclick="go(index - 1)" ${index === 0 || !navigable() ? "disabled" : ""}>← previous</button>
+        <span>${index + 1} / ${state.worklist.length}</span>
+        <button onclick="go(index + 1)" ${index === state.worklist.length - 1 || !navigable() ? "disabled" : ""}>next →</button>
+      </div>
+    </div>`;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const tag = (event.target && event.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA") return;
+  const key = event.key.toLowerCase();
+  if (key === "r") { event.preventDefault(); toggleRecording(); }
+  else if (key === "k" && pending) { event.preventDefault(); submit(true); }
+  else if (key === "x" && pending) { event.preventDefault(); submit(false); }
+  else if (event.key === "ArrowRight") go(index + 1);
+  else if (event.key === "ArrowLeft") go(index - 1);
+  else if (key === " " && pending) {
+    event.preventDefault();
+    const audio = document.querySelector("audio");
+    if (audio) audio.paused ? audio.play() : audio.pause();
+  }
+});
+
+async function boot() {
+  if (!Recorder.micAvailable()) {
+    document.getElementById("insecure").classList.remove("hide");
+    document.getElementById("origin").textContent = location.origin;
+  }
+  await refresh();
+  const next = state.worklist.findIndex((entry) => !entry.done);
+  index = next === -1 ? 0 : next;
+  render();
+}
+
+boot();
+</script>
+</body>
+</html>

@@ -15,10 +15,11 @@ takes exist.
 
 Two properties matter more than the interface:
 
-* **Every accepted take is readable by the pipeline.** Uploads are decoded through
-  :func:`tadabur.audio.decode_to_mono_16k` — the exact loader the scorer will use — *before*
-  they are written to disk. A take the pipeline cannot read is rejected with a 400 the reciter
-  sees immediately, rather than discovered after all 94 clips are recorded. (The browser's
+* **Every accepted take is readable by the pipeline.** Uploads go through the shared gate in
+  :mod:`tadabur.recording`, which decodes with :func:`tadabur.audio.decode_to_mono_16k` — the
+  exact loader the scorer will use — *before* the bytes are written. A take the pipeline
+  cannot read is rejected with a 400 the reciter sees immediately, rather than discovered
+  after all 94 clips are recorded. (The browser's
   ``MediaRecorder`` emits WebM/Opus, which ``soundfile`` cannot read and there is no ffmpeg
   here to transcode; the page therefore encodes 16 kHz mono RIFF itself, and this check is
   what keeps that contract honest.)
@@ -52,9 +53,9 @@ import soundfile as sf
 
 from training.counterfactual_script import VOWEL_NAMES, CounterfactualItem
 
-from .audio import TARGET_SAMPLE_RATE, decode_to_mono_16k
 from .audit_http import AuditHandler, serve
 from .panel_seal import SealedPanelError
+from .recording import take_seconds
 
 _PAGE_PATH = Path(__file__).parent / "counterfactual_record_ui_page.html"
 
@@ -66,13 +67,6 @@ CONTROL = "control"
 COUNTERFACTUAL = "counterfactual"
 #: An item is done only when both takes exist — see the module docstring on the control take.
 TAKES = (CONTROL, COUNTERFACTUAL)
-
-# A take shorter than this is a mis-click, not a recitation: every phrase is a multi-word
-# segment. Rejecting it costs one re-record; accepting it costs a silently unscorable item.
-MIN_TAKE_SECONDS = 0.5
-# Generous ceiling: a 5 MB-ish 16 kHz mono take is ~2.5 minutes, far past any single phrase,
-# so anything longer is a recorder left running rather than a take.
-MAX_TAKE_SECONDS = 150.0
 
 
 def take_filename(item_id: str, take: str) -> str:
@@ -97,32 +91,6 @@ def load_items(path: Path) -> list[CounterfactualItem]:
                 continue
             items.append(CounterfactualItem(**json.loads(line)))
     return items
-
-
-def validate_take(data: bytes) -> float:
-    """Return the take's duration in seconds, or raise if the pipeline could not read it.
-
-    This is the gate that keeps the UI honest: the bytes are decoded with the *same*
-    :func:`~tadabur.audio.decode_to_mono_16k` the scorer will use, so a format ``soundfile``
-    cannot open (notably ``MediaRecorder``'s WebM/Opus default) fails here and now instead of
-    after 94 clips are in the can. Raises :class:`ValueError` with a reciter-readable reason.
-    """
-    if not data:
-        raise ValueError("empty upload")
-    try:
-        waveform = decode_to_mono_16k(data)
-    except SealedPanelError:  # a seal violation is never a corrupt input
-        raise
-    except Exception as exc:  # soundfile raises its own error types for every bad container
-        raise ValueError(
-            f"the pipeline cannot decode this audio ({exc}); it must be a WAV file"
-        ) from exc
-    seconds = len(waveform) / TARGET_SAMPLE_RATE
-    if seconds < MIN_TAKE_SECONDS:
-        raise ValueError(f"take is only {seconds:.2f}s long; recite the whole phrase")
-    if seconds > MAX_TAKE_SECONDS:
-        raise ValueError(f"take is {seconds:.0f}s long; the recorder was probably left running")
-    return seconds
 
 
 @dataclass
@@ -164,7 +132,7 @@ class TakeStore:
         Writing is atomic-by-rename so an interrupted upload cannot leave a truncated WAV that
         the next run would count as a finished take. Re-recording simply overwrites.
         """
-        seconds = validate_take(data)
+        seconds = take_seconds(data)
         target = self.path_of(item_id, take)
         staging = target.with_suffix(".wav.part")
         staging.write_bytes(data)
@@ -257,6 +225,8 @@ class _Handler(AuditHandler):
             self.send_json(self.state.state())
         elif path.startswith("/audio/"):
             self.serve_audio(self.state.store.out_dir, path[len("/audio/"):])
+        elif self.serve_static(path):
+            pass
         else:
             self.send_json({"error": "not found"}, status=404)
 

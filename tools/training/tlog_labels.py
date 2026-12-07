@@ -363,6 +363,20 @@ def read_label_shard(path: Path) -> Iterator[dict]:
                 yield record
 
 
+def window_base_frame(start_sample: int) -> int:
+    """The clip frame holding a window's first row's centre.
+
+    Window row ``k`` is centred at ``start_sample + 640k + 320`` and takes the clip frame that
+    holds the centre, so a start must be a non-negative multiple of half a frame. The one
+    definition both :func:`window_labels` and the #342 labeller's window passes use.
+    """
+    if start_sample < 0 or start_sample % _HALF_FRAME:
+        raise ValueError(
+            f"start_sample must be a non-negative multiple of {_HALF_FRAME}, got {start_sample}"
+        )
+    return (start_sample + _HALF_FRAME) // SAMPLES_PER_FRAME
+
+
 def window_labels(
     record: Mapping,
     start_sample: int,
@@ -375,17 +389,13 @@ def window_labels(
     that holds the centre. A frame of a term not in ``terms``, an unlabelled frame and the
     padding past the clip are ``IGNORE_INDEX`` under a False mask bit.
     """
-    if start_sample < 0 or start_sample % _HALF_FRAME:
-        raise ValueError(
-            f"start_sample must be a non-negative multiple of {_HALF_FRAME}, got {start_sample}"
-        )
     unknown = [term for term in terms if term not in TERMS]
     if unknown:
         raise ValueError(f"{unknown} are not label terms; the terms are {list(TERMS)}")
 
     # Window frame k covers clip frame base + k; slice each run (not each frame) into the
     # window so a record costs one vector assignment per run, not one Python step per frame.
-    base = (start_sample + _HALF_FRAME) // SAMPLES_PER_FRAME
+    base = window_base_frame(start_sample)
     labels = np.full(n_frames, IGNORE_INDEX, dtype=np.int64)
     mask = np.zeros(n_frames, dtype=bool)
     for term, runs in record["terms"].items():

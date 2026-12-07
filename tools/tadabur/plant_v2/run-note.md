@@ -147,8 +147,11 @@ unnatural**. **The owner's sitting (2026-12-07, 40/40 answers) failed the gate:*
 What the sitting heard: 18 of 20 plants lost their haraka (14 natural, 4 unnatural), 2 still
 had it; of the 20 decoys, 12 were admitted (right haraka, natural), 2 were heard with another
 mark and 7 were unnatural. So the plant edit itself worked in 18/20, but the pair rule — both
-items admitted — left 7, and the naturalness rule failed on its own: the base material was
-heard unnatural 11 times (4 plants, 7 decoys), far over 2.
+items admitted — left 7, and the naturalness rule failed on its own: 11 items were heard
+unnatural, far over 2. Seven of those 11 are decoys, whose half-vowel cut is the harsher
+edit; on the same clips the v1 19–40 ms cut was heard unnatural only 3/232 (1 plant, 2
+decoys), so the reciter material is fine and the larger cut is what sounds edited. Six of the
+13 rejected pairs failed only on the decoy.
 
 The pre-listen instrument compared with the sitting: the base teacher's re-decode had cleared
 the vowel in 12/20 plants and left 8 unanchored. The owner heard all 12 cleared plants as
@@ -181,4 +184,6 @@ python -m tadabur.planted_edits_admission \
 
 Per ruling 5, a failed gate closes the synthetic dropped-vowel route and commits this result
 as the second negative: `planted_v2` does not become a catch source or a training-negative
-set, and a further attempt is a new dated decision.
+set. The owner's 2026-12-07 decision keeps the 7 admitted pairs only as a reported-only probe
+line in the #338 phase-2 and #345 readouts — never a bar, never a τ input, never training
+([`decision-2026-12-07-probe-pairs.md`](decision-2026-12-07-probe-pairs.md)).

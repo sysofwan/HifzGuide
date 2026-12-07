@@ -209,8 +209,13 @@ The 2026-12-07 sitting failed the gate:
 with the pre-listen instrument are in `run-note.md`. Per ruling 5 the synthetic dropped-vowel
 route closes and this result is the second negative.
 
+One dated exception, decided 2026-12-07 after principal r2: the **7 admitted pairs** stay as a
+reported-only probe line in the #338 phase-2 and #345 readouts — per arm, never pooled, never
+a bar, never a τ input, never training. See
+[`decision-2026-12-07-probe-pairs.md`](decision-2026-12-07-probe-pairs.md).
+
 - **Pass:** plants become a secondary catch source (`planted_v2`: a multi-reciter population
   with a voiceless C2, stated as such) and candidate training negatives. Each use is a new
   dated decision.
 - **Fail:** close the synthetic dropped-vowel route and commit the result as a second
-  negative.
+  negative. The 7-pair probe above is the only surviving use, and it is report-only.

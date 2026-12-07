@@ -1,0 +1,63 @@
+# Look-mistake set (#380)
+
+The committed draw of real recitation mistakes on `fresh.look`, selected by **base's strict
+grade only** (owner, 2026-12-06: "We can pick with base only. h448 has a lot of false
+substitution that the newer models tried to fix."). h448's grade rides along in the key as a
+context column and never names a stratum. This is the first half of #380: the draw, its snips
+and the blind page. The second half puts the owner's rows in
+`tools/tadabur/truth_sites/tlog_mistakes.jsonl`.
+
+## The files
+
+- `frame.jsonl.gz` — every one of the #378 manifests' 40,139 words with base's and h448's
+  strict grades (`graded`, `flagged`, `causes`), built by replaying the two manifests. Both are
+  committed; a re-run on a machine with the Muraja harness at `028bc51` reproduces the bytes:
+
+  ```bash
+  python -m tadabur.look_mistake_frame build
+  ```
+
+- `allocation.json` — written **before** the draw: the populations per stratum after the #340
+  panel's heard words go, and the pilot's 150 words per cell (`allocate_pilot`: 20 `none` plus
+  130 split in proportion to `population × expected confirmed yield`, tashkeel's yield at about
+  3%). The `none` cell is a miss bound only and never enters the headline.
+- `draw.json` — the manifest and the key: the selector (base, strict, fold `none`, τ = −∞,
+  Muraja `028bc51`), the salt, the allocation's digest, the frame's counts, every cell's
+  population, drawn count, π and HT weight, and the headline estimand.
+- `key.jsonl` — never served: each drawn word's stratum, rank in its cell, frame key and Muraja
+  word, its place in the clip's window, its HT weight and π, its `group_key` and both models'
+  grades. Sorted by id.
+- `worklist.jsonl` — the blind page's file: an opaque id, the clip by its `look.jsonl` **file**
+  digest, the ayah and the printed word's 0-based place in the whole ayah. No stratum, weight or
+  grade reaches it.
+- `order.jsonl` — the served order, each id once, not grouped by stratum.
+- `provenance.json` — base as the only parent and selector, h448 as a context grade only, the
+  frame and both manifests bound by digest, and the `fresh.look` slice.
+
+`snips.jsonl` and `snips.report.json` are written by `prepare` on cuda-dev (the alignment needs
+the base teacher and the clip cache) and fetched back; the report carries the fallback rate.
+
+## The headline
+
+Catch retention within the base-flagged set: of the real mistakes base flagged, how many a model
+still flags. HT-weighted over the five base-flagged cause cells; `none` and h448 never enter it
+(`look_mistake_draw.catch_retention`).
+
+## Rebuild the draw
+
+```bash
+cd tools
+python -m tadabur.look_mistake_build allocation   # commit this first
+python -m tadabur.look_mistake_build draw         # binds allocation.json's digest
+```
+
+The draw is a salted prefix per cell (`tlog_pool.rank` on the recorded salt), so a larger
+allocation extends every cell and the frame's own order never matters.
+
+## Run the sitting (cuda-dev)
+
+`scripts/issue-380-look-mistake.sh prepare launch` aligns each drawn clip's **window** (not its
+whole ayah) under `flock /root/scratch/gpu.lock`, builds the snips with `word_snips` and stages
+verified WAVs. `ui launch` serves the page on `0.0.0.0:8000`; `ui lan` repeats the check through
+the box's LAN address. The owner's answers are fetched with `ui fetch DIR` and committed here as
+`verdicts.jsonl`.

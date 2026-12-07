@@ -335,7 +335,7 @@ function render() {
       <div class="intent ${entry.intent}">${INTENT_TEXT[entry.intent]}</div>
       <div class="phrase" dir="rtl">${phrase}</div>
       ${recorder ? '<div class="meter"><i id="meter"></i></div>' : ""}
-      ${replay}
+      ${entry.done ? '<div class="status ok">kept — this take is complete; redo is not offered after keep</div>' : replay}
       <div class="nav">
         <button onclick="go(index - 1)" ${index === 0 ? "disabled" : ""}>← previous</button>
         <span>${index + 1} / ${state.worklist.length}</span>

@@ -8,11 +8,12 @@
 # `gate` labels a seeded sample of fresh.look twice (real and all-agree window agreement) and
 # stops on a sanity rail; `run` labels the owner-approved walk prefix and writes the label
 # set. Both stage this branch as a bundle on cuda-dev, hold /root/scratch/gpu.lock and run
-# detached under setsid, so the job survives the ssh session. `run` takes the owner-approved
-# numbers from the environment: ROWS (the walk prefix N), MARGIN (the unsure threshold) and
-# CAP (max sukun frames). Every shard's finished group lives per commit outside the staged
-# clone, so a killed run resumes where it stopped. The gate report or the label set's
-# manifest, provenance and shards are fetched back into DIR.
+# detached under setsid, so the job survives the ssh session. `run launch` takes the
+# owner-approved numbers from the environment: ROWS (the walk prefix N), MARGIN (the unsure
+# threshold) and CAP (max sukun frames); `check` and `fetch` take none. Every shard's finished
+# group lives per commit outside the staged clone, so a killed run resumes where it stopped.
+# Fetch brings back the gate report or the label set's shards, manifest, provenance and the
+# identification facts (`ident.jsonl.gz`) the manifest's digest hashes.
 set -euo pipefail
 
 HOST=${HOST:-root@cuda-dev}
@@ -101,12 +102,13 @@ chmod +x '$ROOT/run-$job.sh'"
 }
 
 case "$job" in
-  gate|run) check_numbers ;;
+  gate|run) ;;
   *) usage ;;
 esac
 
 case "$action" in
   launch)
+    check_numbers
     stage_repo
     write_runner
     remote "rm -f '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$LOGS/$job.out'

@@ -12,20 +12,29 @@ Two commands, from ``tools/`` on the GPU box::
 prefix, never whole shards, and never a fresh-slice row), one shard at a time. Each shard's
 records and identification facts are kept in ``groups_dir`` before the next shard is read; a
 rerun reuses a finished group only when its recorded inputs -- the config, the row digests,
-the audio digests and the teacher's decode fingerprint -- are this run's. The label set is one
-all-or-nothing :func:`training.tlog_labels.write_label_set` at the end, from the group files.
+the audio digests, the phonetizer version and the teacher's decode fingerprint -- are this
+run's. The label set is one all-or-nothing :func:`training.tlog_labels.write_label_set` at the
+end, from the group files; the identification facts it hashes are written beside the set as
+``ident.jsonl.gz`` (prefix order), so the manifest's ``identification_sha256`` recomputes.
 
 ``label_clip`` turns one clip into a ``tlog-labels/1`` record, labelled or skipped, never
 raising for a bad clip. The window passes are the trainer's own: the same
 :func:`training.tlog_flip.window_starts` at the config hop, each cut with
 :func:`training.distill_stream.cut_window`, so the labeller's agreement is read on exactly the
-frames the KL teacher trains on. A numerically broken pass is refused as
+frames the KL teacher trains on. A numerically broken pass -- whole or window -- is refused as
 ``broken_window_pass``; a reference the posteriors cannot align is the labeller's own
 ``too_few_frames``.
 
 ``gate`` labels a salted sample of ``fresh.look`` twice -- the real window agreement and an
 all-agree one (``agreed_classes(T, [(0, whole)])``, the same real ``flipped``) -- and reports
-what the agreement rule cost, then stops when a rail trips. No label set is written.
+what the agreement rule cost, then exits non-zero when a rail trips, so the launcher's ``check``
+sees the refusal. No label set is written. The report records the run's parameters, the sample
+and its look-file digest, and the producer's identity, so a committed report ties to the run
+that made it. Measure (i) folds the trainer's logits before the argmax, the labeller's own
+class space. Measure (g) (identification parity) is reported, not a rail -- it is
+informational. ``cost`` times only the per-clip analysis: the sample streams most of the clean
+shards for a few hundred rows, while the full run streams each shard once, so the run's I/O per
+clip is far smaller.
 """
 
 from __future__ import annotations
@@ -47,7 +56,7 @@ import numpy as np
 
 from tadabur import tlog_fresh, tlog_ident, tlog_pool, tlog_schedule
 from tadabur.phoneme_vocab import fold_to_grading
-from tadabur.tlog_index import write_json
+from tadabur.tlog_index import sha256_file, write_json, write_jsonl, write_shard
 from training import distill_data, lineage, tlog_flip, tlog_labels
 from training.decoding import SPANS
 from training.distill_stream import cut_window
@@ -73,8 +82,10 @@ PARITY_CLIPS = 8
 #: The item-clustered bootstrap behind each lost-share interval: seeded, so a report repeats.
 BOOTSTRAP_DRAWS = 1000
 BOOTSTRAP_SEED = 20_261_206
-#: One finished shard's resume unit.
-GROUP_SUFFIX = ".group.json"
+#: One finished shard's resume unit: a head line (stamp, ident facts), then one record per line.
+GROUP_SUFFIX = ".group.jsonl"
+#: The identification facts the manifest's ``identification_sha256`` hashes, beside the set.
+IDENT_NAME = "ident.jsonl.gz"
 
 
 @dataclass(frozen=True)
@@ -195,7 +206,6 @@ def _analyse(
               if windows else ())
     window_classes = tuple(fold_to_grading(posteriors).argmax(axis=-1)
                            for _, posteriors in passes)
-    all_agree = tlog_flip.agreed_classes(frames, [(0, whole)])
     words = len(offsets) - 1
     span = {"assigned_label": facts["assigned_label"], "word_from": facts["word_from"],
             "word_to": facts["word_to"]}
@@ -208,6 +218,9 @@ def _analyse(
         )
 
     try:
+        # The whole pass is read through the window agreement first: a numerically broken
+        # whole pass is the same counted skip as a broken window, never a raise.
+        all_agree = tlog_flip.agreed_classes(frames, [(0, whole)])
         agreed = tlog_flip.agreed_classes(frames, passes)
         flipped = tuple(tlog_flip.flipped_words(whole, passes, reference, offsets))
     except tlog_flip.BrokenWindowPass:
@@ -293,6 +306,7 @@ def run_labels(
         "rows_sha256": inputs["rows_sha256"],
         "labelled_rows_sha256": inputs["labelled_rows_sha256"],
         "audio_rows_sha256": _audio_digest(prefix),
+        "phonetizer_version": phonetizer_version,
         "posteriors_fingerprint": fingerprint,
         "code_commit": code_commit,
     }
@@ -315,7 +329,7 @@ def run_labels(
                 reference_of=reference_of, stream=stream, load_audio=load_audio,
                 cache_dir=Path(cache_dir),
             )
-            write_json(group, path)
+            _write_group(group, path)
         else:
             group = _validated_group(path, stamp)
         _collect_idents(idents, group)
@@ -327,6 +341,7 @@ def run_labels(
         if (key := tlog_pool.row_key(row)) in idents
     )
     inputs["identification_sha256"] = hashlib.sha256(lines.encode("utf-8")).hexdigest()
+    inputs["identification_path"] = IDENT_NAME
     parameters = {
         "unsure_margin": config.unsure_margin,
         "max_sukun_frames": config.max_sukun_frames,
@@ -334,7 +349,7 @@ def run_labels(
                        "edge-words-excluded",
         "window_agreement": {"seconds": WINDOW_SECONDS, "hop_samples": config.hop_samples},
     }
-    return tlog_labels.write_label_set(
+    manifest = tlog_labels.write_label_set(
         Path(out_dir),
         {relative: _group_records(path) for relative, path in groups.items()},
         parents=[lineage.base_parent(tlog_ident.BASE_REVISION)],
@@ -342,6 +357,15 @@ def run_labels(
         inputs=inputs,
         code_commit=code_commit,
     )
+    # The facts ``identification_sha256`` hashes, beside the set (prefix order), so the
+    # commitment is verifiable from the published artifact and not only from scratch groups.
+    write_shard(
+        [{"key": list(key), "facts": idents[key]}
+         for row in prefix
+         if (key := tlog_pool.row_key(row)) in idents],
+        manifest.parent / IDENT_NAME,
+    )
+    return manifest
 
 
 def _produce_shard(
@@ -358,29 +382,19 @@ def _produce_shard(
     cache_dir: Path,
 ) -> dict:
     """One shard's prefix rows labelled, with the identification facts the manifest hashes."""
-    split, shard_file = shard
-    wanted = {row["row"]: row for row in rows}
+    _, shard_file = shard
     records: list[dict] = []
     idents: list[dict] = []
-    found: set[int] = set()
-    for index, item in enumerate(stream(f"data/{shard_file}.parquet", cache_dir)):
-        row = wanted.get(index)
-        if row is None:
-            continue
+    for row, samples in tlog_pool.training_shard_rows(
+        f"data/{shard_file}.parquet", rows,
+        open_shard=lambda resource: stream(resource, cache_dir), load=load_audio,
+    ):
         key = tlog_pool.row_key(row)
-        data = item["audio"]["bytes"]
-        checksum = hashlib.sha256(data).hexdigest()
-        if checksum != row["audio_sha256"]:
-            raise ValueError(f"{key} is {checksum}, not the recorded {row['audio_sha256']}")
-        analysis = _analyse(row, load_audio(data), decoder=decoder, identify=identify,
+        analysis = _analyse(row, samples, decoder=decoder, identify=identify,
                             reference_of=reference_of, config=config)
         records.append(analysis.record)
         if analysis.facts is not None:
             idents.append({"key": list(key), "facts": dict(analysis.facts)})
-        found.add(index)
-    missing = sorted(set(wanted) - found)
-    if missing:
-        raise ValueError(f"{split}/{shard_file} lacks its prefix row {missing[0]}")
     return {"stamp": dict(stamp), "records": records, "idents": idents}
 
 
@@ -388,16 +402,31 @@ def _group_path(groups_dir: Path, shard: tuple[str, str]) -> Path:
     return Path(groups_dir) / f"{shard[0]}.{shard[1]}{GROUP_SUFFIX}"
 
 
+def _write_group(group: Mapping, path: Path) -> None:
+    """Write one finished shard: a head line (stamp and ident facts), then one record per line.
+
+    Splitting the head off lets a resume validate a group by reading one line, while the
+    records are parsed once, streaming into the label set.
+    """
+    write_jsonl([{"stamp": group["stamp"], "idents": group["idents"]}, *group["records"]], path)
+
+
 def _validated_group(path: Path, stamp: Mapping) -> dict:
-    group = json.loads(Path(path).read_text(encoding="utf-8"))
-    if group.get("stamp") != dict(stamp):
-        raise ValueError(f"{path} was written for other inputs (config, rows, audio digests or "
-                         "teacher fingerprint): resume into a fresh groups directory")
-    return group
+    """The group's head, refused unless its stamp is this run's; the records are not read."""
+    with Path(path).open(encoding="utf-8") as handle:
+        head = json.loads(handle.readline())
+    if head.get("stamp") != dict(stamp):
+        raise ValueError(f"{path} was written for other inputs (config, rows, audio digests, "
+                         "phonetizer version or teacher fingerprint): resume into a fresh "
+                         "groups directory")
+    return head
 
 
 def _group_records(path: Path) -> Iterator[dict]:
-    return iter(json.loads(Path(path).read_text(encoding="utf-8"))["records"])
+    with Path(path).open(encoding="utf-8") as handle:
+        next(handle)  # the head line: stamped and validated before this read
+        for line in handle:
+            yield json.loads(line)
 
 
 def _collect_idents(idents: dict, group: Mapping) -> None:
@@ -445,11 +474,16 @@ def gate_report(
     trainer_pass: Callable[[np.ndarray], np.ndarray],
 ) -> dict:
     """The gate measures as a JSON-serialisable report (module docstring; architect r9 R3)."""
+    _reset_peak_vram()
     began = time.monotonic()
-    analyses = [_analyse(row, samples, decoder=decoder, identify=identify,
-                         reference_of=reference_of, config=config)
-                for row, samples in clips]
-    elapsed = time.monotonic() - began
+    analyses: list[_Analysis] = []
+    analyse_seconds = 0.0
+    for row, samples in clips:  # the iterable's own pull (download, load) is outside the clock
+        before = time.monotonic()
+        analyses.append(_analyse(row, samples, decoder=decoder, identify=identify,
+                                 reference_of=reference_of, config=config))
+        analyse_seconds += time.monotonic() - before
+    wall_seconds = time.monotonic() - began
     records = [analysis.record for analysis in analyses]
     with_windows = [analysis for analysis in analyses if analysis.windows]
     # A clip under one second reached the labeller with no window at all. One skipped before
@@ -485,7 +519,7 @@ def gate_report(
         sub_lost=sub_lost, sub_ops=sub_ops, flipped=flipped, words=words,
         mismatched=parity["mismatched_frames"],
     )
-    per_clip = round(elapsed / len(analyses), 3) if analyses else None
+    per_clip = round(analyse_seconds / len(analyses), 3) if analyses else None
     return {
         "clips": {"labelled": sum(record["status"] == "labelled" for record in records)},
         "rule_counts": tlog_labels.rule_counts(records),
@@ -515,12 +549,15 @@ def gate_report(
         "gap_lengths": _gap_lengths(analyses, config),
         "margins": _margins(records),
         "cost": {
-            "seconds": round(elapsed, 3),
-            "clips": len(analyses),
-            "seconds_per_clip": per_clip,
+            # Per-clip work only: the sample's shard downloads are reported apart, and the
+            # full run streams each shard once for many more rows.
+            "analyse_seconds": round(analyse_seconds, 3),
+            "analyse_seconds_per_clip": per_clip,
+            "wall_seconds": round(wall_seconds, 3),
+            "io_seconds": round(wall_seconds - analyse_seconds, 3),
             "window_passes": sum(len(a.windows) for a in analyses),
-            "record_bytes": sum(len(json.dumps(r, ensure_ascii=False).encode())
-                                for r in records),
+            "record_json_bytes": sum(len(json.dumps(r, ensure_ascii=False).encode())
+                                     for r in records),
             "peak_vram_bytes": _peak_vram_bytes(),
         },
         "stop_reasons": stop_reasons,
@@ -638,6 +675,16 @@ def _margins(records: Sequence[Mapping]) -> dict:
     }
 
 
+def _reset_peak_vram() -> None:
+    """Measure (f): start the high-water mark at the gate's per-clip work, not its model load."""
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
+
+
 def _peak_vram_bytes() -> int | None:
     """Measure (f): this process's CUDA high-water mark, when torch and a device exist."""
     try:
@@ -683,19 +730,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    """Run the gate or the label run on the GPU box."""
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the gate or the label run on the GPU box; the process exit code."""
     args = build_parser().parse_args(argv)
     if args.command == "gate":
-        _run_gate(args)
-    else:
-        _run_labels_cli(args)
+        return _run_gate(args)
+    _run_labels_cli(args)
+    return 0
 
 
-def _run_gate(args: argparse.Namespace) -> None:
-    from tadabur import confidence_dial_fresh
+def _run_gate(args: argparse.Namespace) -> int:
     from tadabur.tlog_pass1 import shard_rows
     from tadabur.truth_panel import reference_from_ident
+    from training import confidence_dial_fresh
 
     rows = confidence_dial_fresh.read_look_rows(args.look)
     sample = gate_sample(rows, size=args.size)
@@ -712,12 +759,32 @@ def _run_gate(args: argparse.Namespace) -> None:
 
     clips = _iter_streamed_clips(sample, cache_dir=Path(args.cache_dir), stream=shard_rows,
                                  load_audio=tlog_pool.default_audio)
-    report = gate_report(clips, decoder=decoder, identify=recording_identify,
-                         reference_of=reference_from_ident, config=config,
-                         trainer_pass=_trainer_pass())
-    report["identify_parity"] = _identify_parity(answers, rows)
+    report = {
+        # What produced the numbers, so the committed report ties to its run: the parameters
+        # the owner reads it to approve, the sample it measured, and the teacher identity.
+        "parameters": dataclasses.asdict(config),
+        "sample": {
+            "requested": args.size,
+            "clips": len(sample),
+            "salt": GATE_SALT,
+            "look": str(Path(args.look)),
+            "look_sha256": sha256_file(Path(args.look)),
+        },
+        "inputs": {
+            "phonetizer_version": _phonetizer_version(),
+            "posteriors": decoder.fingerprint(SPANS).as_dict(),
+        },
+        **gate_report(clips, decoder=decoder, identify=recording_identify,
+                      reference_of=reference_from_ident, config=config,
+                      trainer_pass=_trainer_pass()),
+    }
+    # Measure (g) is reported, not a rail: a mismatch is visible beside the rails, but the
+    # brief keeps its gate reported rather than locking it.
+    report["identify_parity"] = {**_identify_parity(answers, rows), "informational": True}
     write_json(report, Path(args.out))
-    print(f"[gate] {json.dumps(report['stop_reasons'])} -> {args.out}", flush=True)
+    stop_reasons = report["stop_reasons"]
+    print(f"[gate] {json.dumps(stop_reasons)} -> {args.out}", flush=True)
+    return 2 if stop_reasons else 0
 
 
 def _run_labels_cli(args: argparse.Namespace) -> None:
@@ -774,25 +841,14 @@ def _iter_streamed_clips(
     load_audio: Callable[[bytes], np.ndarray],
 ) -> Iterator[tuple[Mapping, np.ndarray]]:
     """``(row, samples)`` for ``rows``, one shard streamed at a time, digests checked."""
-    by_shard: dict[tuple[str, str], dict[int, Mapping]] = {}
+    by_shard: dict[tuple[str, str], list[Mapping]] = {}
     for row in rows:
-        by_shard.setdefault(tlog_schedule.shard_of(row), {})[row["row"]] = row
+        by_shard.setdefault(tlog_schedule.shard_of(row), []).append(row)
     for (_, shard_file), wanted in by_shard.items():
-        found: set[int] = set()
-        for index, item in enumerate(stream(f"data/{shard_file}.parquet", Path(cache_dir))):
-            row = wanted.get(index)
-            if row is None:
-                continue
-            data = item["audio"]["bytes"]
-            checksum = hashlib.sha256(data).hexdigest()
-            if checksum != row["audio_sha256"]:
-                raise ValueError(f"{tlog_pool.row_key(row)} is {checksum}, not the recorded "
-                                 f"{row['audio_sha256']}")
-            found.add(index)
-            yield row, load_audio(data)
-        missing = sorted(set(wanted) - found)
-        if missing:
-            raise ValueError(f"{shard_file} lacks its sampled row {missing[0]}")
+        yield from tlog_pool.training_shard_rows(
+            f"data/{shard_file}.parquet", wanted,
+            open_shard=lambda resource: stream(resource, Path(cache_dir)), load=load_audio,
+        )
 
 
 def _trainer_pass() -> Callable[[np.ndarray], np.ndarray]:
@@ -818,9 +874,18 @@ def _trainer_pass() -> Callable[[np.ndarray], np.ndarray]:
         features = extractor.extract(np.asarray(window)).unsqueeze(0).to(device)
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
             logits = teacher(features, return_dict=True)["logits"]["phonemes"]
-        return logits[0].float().cpu().numpy().argmax(axis=-1)
+        return _folded_argmax(logits[0].float().cpu().numpy())
 
     return trainer_pass
+
+
+def _folded_argmax(logits: np.ndarray) -> np.ndarray:
+    """One window's per-row class in the labeller's own space: the grading fold's argmax.
+
+    The labeller's ``window_classes`` fold the teacher's ghunna variants onto their base
+    letters before the argmax; comparing the raw ids would call valid output a disagreement.
+    """
+    return fold_to_grading(np.asarray(logits)).argmax(axis=-1)
 
 
 def _identify_parity(

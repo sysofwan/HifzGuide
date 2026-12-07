@@ -1,0 +1,131 @@
+{
+  "admission": {
+    "by_haraka": {
+      "damma": {
+        "decoys": {
+          "admission_rate": 1.0,
+          "admitted": 2,
+          "heard": 2,
+          "pending": 0,
+          "rejected": {
+            "unclear": 0,
+            "unnatural": 0,
+            "wrong_mark": 0
+          }
+        },
+        "pairs": {
+          "admission_rate": 0.5,
+          "admitted": 1,
+          "heard": 2,
+          "pairs": 2
+        },
+        "plants": {
+          "admission_rate": 0.5,
+          "admitted": 1,
+          "heard": 2,
+          "pending": 0,
+          "rejected": {
+            "unclear": 0,
+            "unnatural": 0,
+            "wrong_mark": 1
+          }
+        }
+      },
+      "fatha": {
+        "decoys": {
+          "admission_rate": 0.5714,
+          "admitted": 8,
+          "heard": 14,
+          "pending": 0,
+          "rejected": {
+            "unclear": 0,
+            "unnatural": 5,
+            "wrong_mark": 1
+          }
+        },
+        "pairs": {
+          "admission_rate": 0.2857,
+          "admitted": 4,
+          "heard": 14,
+          "pairs": 14
+        },
+        "plants": {
+          "admission_rate": 0.6429,
+          "admitted": 9,
+          "heard": 14,
+          "pending": 0,
+          "rejected": {
+            "unclear": 0,
+            "unnatural": 4,
+            "wrong_mark": 1
+          }
+        }
+      },
+      "kasra": {
+        "decoys": {
+          "admission_rate": 0.5,
+          "admitted": 2,
+          "heard": 4,
+          "pending": 0,
+          "rejected": {
+            "unclear": 0,
+            "unnatural": 1,
+            "wrong_mark": 1
+          }
+        },
+        "pairs": {
+          "admission_rate": 0.5,
+          "admitted": 2,
+          "heard": 4,
+          "pairs": 4
+        },
+        "plants": {
+          "admission_rate": 1.0,
+          "admitted": 4,
+          "heard": 4,
+          "pending": 0,
+          "rejected": {
+            "unclear": 0,
+            "unnatural": 0,
+            "wrong_mark": 0
+          }
+        }
+      }
+    },
+    "decoys": {
+      "admission_rate": 0.6,
+      "admitted": 12,
+      "heard": 20,
+      "pending": 0,
+      "rejected": {
+        "unclear": 0,
+        "unnatural": 6,
+        "wrong_mark": 2
+      }
+    },
+    "pairs": {
+      "admission_rate": 0.35,
+      "admitted": 7,
+      "heard": 20,
+      "pairs": 20
+    },
+    "plants": {
+      "admission_rate": 0.7,
+      "admitted": 14,
+      "heard": 20,
+      "pending": 0,
+      "rejected": {
+        "unclear": 0,
+        "unnatural": 4,
+        "wrong_mark": 2
+      }
+    },
+    "verdicts_sha256": "afaa8c82984b7be356aeb0a044508afa90e9316a261d4ea100f15eb310a6a067"
+  },
+  "gate": {
+    "pairs": 7,
+    "passes": false,
+    "plants": 14,
+    "unnatural": 11
+  }
+}

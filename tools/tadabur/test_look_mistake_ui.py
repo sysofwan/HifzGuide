@@ -37,6 +37,7 @@ import io
 import json
 import threading
 import wave
+from html.parser import HTMLParser
 from pathlib import Path
 
 import numpy as np
@@ -302,6 +303,42 @@ def test_the_routes_serve_the_page_the_sites_the_audio_and_an_answer(server):
                      {"key": key, "verdict": "not sure", "kinds": [], "sub_reason": None,
                       "note": "", "previous": json.loads(body)["answer"]})
     assert status == 400
+
+
+def parsed_tags(page: str) -> list[tuple[str, dict]]:
+    class Tags(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.tags: list[tuple[str, dict]] = []
+
+        def handle_starttag(self, tag, attrs):
+            self.tags.append((tag, dict(attrs)))
+
+    tags = Tags()
+    tags.feed(page)
+    return tags.tags
+
+
+def attribute(tags: list[tuple[str, dict]], *, ident: str | None = None,
+              name: str | None = None) -> dict:
+    (found,) = [attrs for tag, attrs in tags
+                if (name is None or tag == name) and (ident is None or attrs.get("id") == ident)]
+    return found
+
+
+def test_the_page_keeps_the_english_chrome_ltr_and_only_the_ayah_rtl(server):
+    """Owner's report on the served page: a page-wide ``dir="rtl"`` flipped "n of 150 answered"
+    and the note field. The document is English and left-to-right; the ayah is the one
+    right-to-left region, and the chrome isolates its own text with ``dir="auto"``."""
+    status, page = call(server, "GET", "/")
+    assert status == 200
+    tags = parsed_tags(page.decode("utf-8"))
+    root = attribute(tags, name="html")
+    assert root["lang"] == "en" and "dir" not in root
+    ayah = attribute(tags, ident="ayah")
+    assert (ayah["dir"], ayah["lang"]) == ("rtl", "ar")
+    for ident in ("note", "progress", "status"):
+        assert attribute(tags, ident=ident)["dir"] == "auto", ident
 
 
 def test_the_command_line_takes_the_files_a_port_and_a_host(tmp_path):

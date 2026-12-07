@@ -1,5 +1,7 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<!-- The chrome is English and left-to-right; only the ayah is Arabic and right-to-left. A
+     page-wide dir="rtl" flipped the progress count and the note field. -->
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -36,11 +38,11 @@
 <body>
 <header>
   <span id="ayah-label" class="dim"></span>
-  <span id="progress" class="dim"></span>
+  <span id="progress" class="dim" dir="auto"></span>
 </header>
 
 <main>
-  <div id="ayah" class="ayah"></div>
+  <div id="ayah" class="ayah" dir="rtl" lang="ar"></div>
   <audio id="audio" controls preload="auto"></audio>
   <div id="hint" class="dim hidden">tap ▶ to play</div>
   <div class="buttons">
@@ -53,11 +55,11 @@
   <div id="sub" class="row hidden">
     <label>Reason <select id="sub-reason"></select></label>
   </div>
-  <div class="row"><input id="note" type="text" placeholder="Note (optional)"></div>
+  <div class="row"><input id="note" type="text" dir="auto" placeholder="Note (optional)"></div>
 </main>
 
 <footer>
-  <span id="status" class="dim"></span>
+  <span id="status" class="dim" dir="auto"></span>
   <span class="spacer"></span>
   <button id="next" title="Next unanswered (→)">Next</button>
   <button id="save" title="Save and go on (Enter)">Save</button>

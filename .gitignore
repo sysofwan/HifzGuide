@@ -126,6 +126,12 @@ wandb/
 !tools/tadabur/planted_edits/blind_check.jsonl
 !tools/tadabur/planted_edits/verdicts.jsonl
 !tools/tadabur/planted_edits/eval_clips.jsonl
+# The whole-vowel plant pilot (#379): the 20 pairs' provenance and label, the owner's
+# blind-check worklist, and that sitting's verdicts. Audio stays in scratch; a run's summary,
+# words and notes are tracked like v1's.
+!tools/tadabur/plant_v2/plants.jsonl
+!tools/tadabur/plant_v2/blind_check.jsonl
+!tools/tadabur/plant_v2/verdicts.jsonl
 # The exposure registry (#89, acceptance rules §6): one file per use, each written by the
 # issue that owns the use, so a new use needs no new entry here.
 !tools/tadabur/exposure/*.jsonl

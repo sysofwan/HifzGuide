@@ -1,0 +1,181 @@
+"""The look-mistake snips (#380): aligning a clip's window, and the two word indexes.
+
+Committed before ``tadabur/look_mistake_snips.py`` exists and **locked**: later turns may add tests
+but never weaken or rewrite these.
+
+A fresh.look clip is a **window** of its ayah (the printed words ``word_from..word_to``), not the
+whole ayah. Phase A aligned a whole ayah, so its word times cannot be reused as they are. Two
+traps this file locks:
+
+* the alignment is of the **window's realized reference** (the one the frame carved, its word
+  offsets counting the window's words), so a record holds ``len(offsets) - 1`` word times;
+* the worklist's ``word_index`` is the printed word's **0-based place in the whole ayah** (the
+  page highlights it in the ayah), while ``word_snips`` reads ``word_index`` as a place in the
+  *record's* words, which for a window is the word's place in the window (the key's
+  ``window_index``). Feeding the worklist to ``word_snips`` as it is places the wrong word, or
+  none.
+
+Contract this file pins (``tadabur.look_mistake_snips``)
+--------------------------------------------------------
+* ``spaceless(reference, offsets) -> (str, list[int])``: the window reference without its spaces
+  and the word offsets into it. ``offsets`` are each word's start in the spaced reference, then
+  its length; the result partitions the labels: ``0 = offsets[0] < ... < offsets[-1] =
+  len(spaceless)``.
+* ``window_record(row, *, reference, offsets, log_posteriors, duration_s) -> dict``: a
+  ``tadabur.tlog_mining.word_times`` record of the look row's clip, aligned on the window's
+  spaceless reference. ``row`` is a ``fresh/look.jsonl`` row. The record is
+  ``build_record``'s, with ``surah_ayah`` the row's **assigned_label**, ``audio_sha256`` the
+  row's file digest, ``len(word_times) == len(offsets) - 1``; a clip too short to hold the
+  reference is an ``aligned: False`` record, never an exception.
+* ``snip_inputs(worklist, key) -> list[dict]``: the worklist rows with ``word_index`` replaced by
+  the key row's ``window_index`` (matched on ``id``), everything else unchanged; the inputs are
+  not mutated. A worklist row with no key row, a key row with no worklist row, or a repeated id
+  is ``ValueError``.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+
+import numpy as np
+import pytest
+
+from tadabur import word_snips
+from tadabur.look_mistake_snips import snip_inputs, spaceless, window_record
+from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, PHONEME_CHAR_TO_ID
+
+REFERENCE = "بت تتثج ح"
+OFFSETS = [0, 3, 8, 9]
+LABELS = [PHONEME_CHAR_TO_ID[char] for char in "بتتتثجح"]
+LEAD, ON, OFF, TAIL = 4, 2, 2, 3
+FRAMES = LEAD + len(LABELS) * (ON + OFF) + TAIL
+PLANTED = [(LEAD + k * (ON + OFF), LEAD + k * (ON + OFF) + ON - 1) for k in range(len(LABELS))]
+DIGEST = "ab" * 32
+ROW = {"split": "clean", "shard_file": "clean-00002-of-00411", "row": 23,
+       "audio_path": "3_144_77.flac", "audio_sha256": DIGEST, "filename_label": "3:143",
+       "assigned_label": "3:144", "group_key": "3_144_77.flac"}
+
+
+def posteriors(frames: int = FRAMES) -> np.ndarray:
+    probabilities = np.full((frames, NUM_PHONEME_CLASSES), 0.1 / (NUM_PHONEME_CLASSES - 1))
+    probabilities[:, 0] = 0.9
+    for label, (first, last) in zip(LABELS, PLANTED):
+        probabilities[first:last + 1] = 0.1 / (NUM_PHONEME_CLASSES - 1)
+        probabilities[first:last + 1, label] = 0.9
+    return np.log(probabilities / probabilities.sum(axis=1, keepdims=True))
+
+
+# --- the window reference ---------------------------------------------------------------------
+def test_spaceless_drops_the_spaces_and_moves_the_offsets_with_them():
+    assert spaceless(REFERENCE, OFFSETS) == ("بتتتثجح", [0, 2, 6, 7])
+
+
+def test_spaceless_offsets_partition_the_labels():
+    text, offsets = spaceless(REFERENCE, OFFSETS)
+    assert offsets[0] == 0 and offsets[-1] == len(text)
+    assert all(later > earlier for earlier, later in zip(offsets, offsets[1:]))
+
+
+def test_a_one_word_window_is_one_span():
+    assert spaceless("بتث", [0, 3]) == ("بتث", [0, 3])
+
+
+# --- the window's record ----------------------------------------------------------------------
+def test_the_record_holds_one_time_per_word_of_the_window_not_of_the_ayah():
+    record = window_record(ROW, reference=REFERENCE, offsets=OFFSETS,
+                           log_posteriors=posteriors(), duration_s=FRAMES * 0.04)
+    assert record["aligned"] is True
+    assert len(record["word_times"]) == 3
+    starts = [start for start, _ in record["word_times"]]
+    assert starts == sorted(starts)
+    first = PLANTED[0][0] * 0.04
+    assert record["word_times"][0][0] == pytest.approx(first, abs=0.04 * 1.01)
+    last_end = (PLANTED[-1][1] + 1) * 0.04
+    assert record["word_times"][-1][1] == pytest.approx(last_end, abs=0.04 * 1.01)
+
+
+def test_the_record_is_the_assigned_ayah_and_the_files_digest():
+    record = window_record(ROW, reference=REFERENCE, offsets=OFFSETS,
+                           log_posteriors=posteriors(), duration_s=FRAMES * 0.04)
+    assert record["surah_ayah"] == "3:144"
+    assert record["audio_sha256"] == DIGEST
+    assert (record["split"], record["shard_file"], record["row"]) == (
+        "clean", "clean-00002-of-00411", 23)
+
+
+def test_a_clip_too_short_for_its_window_is_an_unaligned_record_not_an_error():
+    record = window_record(ROW, reference=REFERENCE, offsets=OFFSETS,
+                           log_posteriors=posteriors()[:3], duration_s=0.12)
+    assert record["aligned"] is False
+    assert record["word_times"] is None
+    assert record["reason"]
+
+
+# --- the two word indexes ---------------------------------------------------------------------
+def worklist_row(ident: str, word_index: int, digest: str = DIGEST) -> dict:
+    return {"id": ident, "split": "clean", "shard_file": "clean-00002-of-00411", "row": 23,
+            "audio_filename": "3_144_77.flac", "audio_sha256": digest, "start_sample": 0,
+            "end_sample": 16_000 * 20, "surah_ayah": "3:144", "word_index": word_index,
+            "word": "x"}
+
+
+def record(digest: str = DIGEST, words: int = 5, aligned: bool = True) -> dict:
+    return {"audio_sha256": digest, "surah_ayah": "3:144", "aligned": aligned,
+            "ll_per_frame": -0.1,
+            "word_times": [[2.0 * n + 1.0, 2.0 * n + 2.5] for n in range(words)]
+            if aligned else None}
+
+
+def test_the_snip_input_takes_the_window_index_and_keeps_every_other_field():
+    worklist = [worklist_row("a1", 12), worklist_row("b2", 15)]
+    key = [{"id": "b2", "window_index": 4}, {"id": "a1", "window_index": 2}]
+    inputs = snip_inputs(worklist, key)
+    assert [row["id"] for row in inputs] == ["a1", "b2"]
+    assert [row["word_index"] for row in inputs] == [2, 4]
+    for before, after in zip(worklist, inputs):
+        assert {k: v for k, v in after.items() if k != "word_index"} == {
+            k: v for k, v in before.items() if k != "word_index"}
+    assert [row["word_index"] for row in worklist] == [12, 15]
+
+
+@pytest.mark.parametrize("worklist, key", [
+    ([worklist_row("a", 1)], []),
+    ([], [{"id": "a", "window_index": 1}]),
+    ([worklist_row("a", 1), worklist_row("a", 1)], [{"id": "a", "window_index": 1}]),
+    ([worklist_row("a", 1)], [{"id": "a", "window_index": 1}, {"id": "a", "window_index": 1}]),
+])
+def test_a_worklist_and_key_that_do_not_pair_up_are_refused(worklist, key):
+    with pytest.raises(ValueError):
+        snip_inputs(worklist, key)
+
+
+def test_the_ayah_index_places_no_word_in_a_window_record_but_the_window_index_does():
+    """Printed word 12 of the ayah is the window's word 2; the window has five words."""
+    worklist = [worklist_row("a1", 12)]
+    wrong = word_snips.build_snips(worklist, [record()])
+    assert [snip.snip_source for snip in wrong] == [word_snips.WHOLE_CLIP]
+    right = word_snips.build_snips(snip_inputs(worklist, [{"id": "a1", "window_index": 2}]),
+                                   [record()])
+    assert [snip.snip_source for snip in right] == [word_snips.ALIGNMENT]
+    assert right[0].start_sample < 2 * 16_000 * 5 and right[0].end_sample <= 16_000 * 20
+
+
+def test_the_fallback_rate_of_a_window_draw_is_reported(tmp_path):
+    other = "cd" * 32
+    worklist = [worklist_row("a1", 12), worklist_row("b2", 13, digest=other),
+                worklist_row("c3", 14, digest="ef" * 32)]
+    key = [{"id": "a1", "window_index": 2}, {"id": "b2", "window_index": 1},
+           {"id": "c3", "window_index": 0}]
+    inputs = tmp_path / "inputs.jsonl"
+    inputs.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n"
+                              for row in snip_inputs(worklist, key)), encoding="utf-8")
+    times = tmp_path / "word_times.jsonl.gz"
+    with gzip.open(times, "wt", encoding="utf-8") as sink:
+        sink.write(json.dumps(record()) + "\n" + json.dumps(record(other, aligned=False)) + "\n")
+    out, report = tmp_path / "snips.jsonl", tmp_path / "snips.report.json"
+    word_snips.main(["build", "--worklist", str(inputs), "--word-times", str(times),
+                     "--out", str(out), "--report", str(report)])
+    summary = json.loads(report.read_text(encoding="utf-8"))
+    assert (summary["rows"], summary["alignment"], summary["whole_clip"]) == (3, 1, 2)
+    assert summary["fallback_rate"] == pytest.approx(2 / 3)

@@ -23,14 +23,13 @@ from .audio import decode_to_mono_16k
 from .counterfactual_record_ui import (
     CONTROL,
     COUNTERFACTUAL,
-    MIN_TAKE_SECONDS,
     RecordingSession,
     TakeStore,
     item_view,
     load_items,
     take_filename,
-    validate_take,
 )
+from .recording import MIN_TAKE_SECONDS, take_seconds
 
 FATHA, DAMMA = "\u064e", "\u064f"
 
@@ -95,9 +94,9 @@ def test_a_browser_encoded_wav_loads_through_the_scorers_loader():
 
 
 def test_validate_take_returns_duration():
-    assert validate_take(browser_wav(1.5)) == pytest.approx(1.5, abs=0.01)
+    assert take_seconds(browser_wav(1.5)) == pytest.approx(1.5, abs=0.01)
     # A non-16 kHz source is fine: the loader resamples, so the duration is what matters.
-    assert validate_take(browser_wav(1.0, sample_rate=48000)) == pytest.approx(1.0, abs=0.01)
+    assert take_seconds(browser_wav(1.0, sample_rate=48000)) == pytest.approx(1.0, abs=0.01)
 
 
 def test_validate_take_rejects_audio_the_pipeline_cannot_read():
@@ -105,15 +104,15 @@ def test_validate_take_rejects_audio_the_pipeline_cannot_read():
     # so this must fail at upload rather than after all 94 clips are recorded.
     webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 4096
     with pytest.raises(ValueError, match="cannot decode"):
-        validate_take(webm)
+        take_seconds(webm)
     with pytest.raises(ValueError, match="empty"):
-        validate_take(b"")
+        take_seconds(b"")
 
 
 def test_validate_take_rejects_a_misclick():
     too_short = browser_wav(MIN_TAKE_SECONDS / 2)
     with pytest.raises(ValueError, match="recite the whole phrase"):
-        validate_take(too_short)
+        take_seconds(too_short)
 
 
 def test_saving_a_take_writes_the_sheets_filename(tmp_path):

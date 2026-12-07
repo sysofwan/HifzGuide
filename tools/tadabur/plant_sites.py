@@ -74,10 +74,13 @@ class PlantPair:
     reference_index: int
     start_sample: int
     end_sample: int
+    #: The id's leading token: v1's ``vowel_crop:`` or v2's ``vowel_run:``, so one work's
+    #: item ids and opaque file names never collide with another's.
+    prefix: str = "vowel_crop:"
 
     @property
     def pair_id(self) -> str:
-        return f"vowel_crop:{self.audio_filename}:{self.reference_index}"
+        return f"{self.prefix}{self.audio_filename}:{self.reference_index}"
 
 
 def drop_vowel(reference: str, vowel: int) -> str:

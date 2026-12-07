@@ -90,6 +90,10 @@ class Site:
     ``site_id`` is ``"<stratum>:<surah>:<ayah>:<c1_index>"`` with ``c1_index`` a position in
     the ayah's ``hafs_segment_reference`` reference; ``word_index`` is the ayah word holding
     C1 and ``words`` the Uthmani words of the five-word phrase ``[window_start, window_end)``.
+
+    ``site_word`` is the **reference** word C1 sits in and ``site_index`` C1's position in
+    it, so the capture page can point at the exact letter: two sites can share a phrase and
+    even a word, and without the letter the page's instruction would be identical for both.
     """
 
     site_id: str
@@ -101,6 +105,13 @@ class Site:
     window_start: int
     window_end: int
     words: tuple[str, ...]
+    site_word: str = ""
+    site_index: int = 0
+
+    @property
+    def site_char(self) -> str:
+        """The consonant that turns sakin under the drop."""
+        return self.site_word[self.site_index] if self.site_word else ""
 
 
 @dataclass(frozen=True)
@@ -138,8 +149,10 @@ def _site(surah: int, ayah: int, stratum: str, reference: str, offsets: Sequence
           words: Sequence[str], c1_index: int) -> Site:
     word = _word_of(offsets, c1_index)
     start, end = _window(word, len(words))
+    site_word = reference[offsets[word]:offsets[word + 1]].rstrip(" ")
     return Site(f"{stratum}:{surah}:{ayah}:{c1_index}", stratum, surah, ayah, c1_index,
-                word, start, end, tuple(words[start:end]))
+                word, start, end, tuple(words[start:end]),
+                site_word=site_word, site_index=c1_index - offsets[word])
 
 
 def _final_wasl_sites(surah: int, ayah: int, reference: str, offsets: Sequence[int],

@@ -14,11 +14,11 @@ checksums), [`deliberate_takes_ui.py`](../deliberate_takes_ui.py) and
 
 | file | what it is | written by |
 |---|---|---|
-| `sites.jsonl` | one row per site, each stratum in its salted selection order: the site fields, its `position` and `first_intent` | `python -m tadabur.deliberate_sites` |
+| `sites.jsonl` | one row per site, each stratum in its salted selection order: the site fields (including `site_word`/`site_index`, the reference word and the exact letter), its `position` and `first_intent` | `python -m tadabur.deliberate_sites` |
 | `summary.json` | the salt, caps, requested counts, every readable site's population per stratum, and the skipped ayat | same |
 | `provenance.json` | no parent, no model; `sites.jsonl`'s checksum | same |
-| `takes.jsonl` | append-only take log: one row per keep or redo | the capture page, as the owner records |
-| `SHA256SUMS` | the audio's digests, `sha256sum` format, sorted by file name | the capture page |
+| `takes.jsonl` | append-only take log: one row per keep or redo | the capture page, copied in after a sitting (below) |
+| `SHA256SUMS` | the audio's digests, `sha256sum` format, sorted by file name | the capture page, copied in after a sitting (below) |
 
 ## The two strata, never pooled
 
@@ -95,6 +95,18 @@ This repo is public and the audio is the owner's voice, so it stays out of git a
 
 `.gitignore` holds `tools/tadabur/deliberate_takes/**/*.wav` and tracks only `sites.jsonl` and
 the take log (`*.jsonl` is ignored by default).
+
+**Committing the take log after a sitting.** The capture writes outside the repository, so
+the log and the sums are copied in as a pair — rows without their sums, or sums without their
+rows, are useless — and both copies are verified before they are committed:
+
+```bash
+cd ~/HifzGuide-backups/deliberate-takes && shasum -a 256 -c SHA256SUMS
+cd /Volumes/NetBackup/HifzGuide/deliberate-takes && shasum -a 256 -c SHA256SUMS
+cp ~/HifzGuide-backups/deliberate-takes/{takes.jsonl,SHA256SUMS} \
+   <repo>/tools/tadabur/deliberate_takes/
+git -C <repo> add tools/tadabur/deliberate_takes/{takes.jsonl,SHA256SUMS}
+```
 
 ## The take log
 

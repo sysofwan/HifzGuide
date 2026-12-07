@@ -37,6 +37,11 @@
             padding:14px 16px; background:#12151b; border:1px solid var(--line); border-radius:8px; }
   .phrase .w { padding:2px 4px; border-radius:5px; }
   .phrase .w.site { background:rgba(246,199,68,.20); color:var(--mark); outline:1px solid rgba(246,199,68,.5); }
+  .siteletter { display:flex; align-items:baseline; gap:10px; margin:8px 0 14px; }
+  .siteletter .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .siteword { font-size:26px; line-height:1.6; }
+  .siteword .letter { color:var(--mark); background:rgba(246,199,68,.28); padding:0 2px; border-radius:4px;
+                      outline:1px solid rgba(246,199,68,.7); }
   .device { display:flex; gap:8px; align-items:center; margin:6px 0 16px; color:var(--muted); font-size:12px; }
   .device input { font:inherit; color:var(--fg); background:#12151b; border:1px solid var(--line);
                   border-radius:6px; padding:6px 10px; width:260px; }
@@ -92,119 +97,36 @@
   <div class="legend">
     <kbd>r</kbd> record / stop &nbsp; <kbd>space</kbd> replay &nbsp; <kbd>k</kbd> keep &nbsp;
     <kbd>x</kbd> redo &nbsp; <kbd>←</kbd>/<kbd>→</kbd> previous / next take<br />
-    The highlighted word holds the site. A <b>correct</b> take recites it with its vowel;
-    a <b>drop the vowel</b> take leaves that vowel unspoken, in the same phrase, without
-    exaggeration — at normal pace. Every take is logged; redo keeps yours on disk as a
+    The highlighted word holds the site and the <b>site letter</b> line points at the exact
+    consonant. A <b>correct</b> take gives that letter its vowel; a <b>drop the vowel</b> take
+    leaves the vowel after it unspoken, in the same phrase, without exaggeration — at normal
+    pace. Every take is logged; redo keeps yours on disk as a
     not-kept take.
   </div>
 </main>
 
+<script src="/record.js"></script>
 <script>
-const SAMPLE_RATE = 16000;
 const INTENT_TEXT = {
   "correct": "correct — recite the phrase as written, vowel and all",
-  "drop": "drop the vowel — recite the same phrase, leaving the highlighted word's vowel unspoken",
+  "drop": "drop the vowel — recite the same phrase, leaving the vowel after the highlighted letter unspoken",
 };
 
 let state = { worklist: [], progress: {} };
 let index = 0;
 let pending = null;        // { blob, url, seconds } awaiting keep/redo
 let recorder = null;       // live capture handle
+let busy = false;          // a keep/redo request is in flight
 let status = { text: "", kind: "" };
 let device = localStorage.getItem("deliberate-device") || "";
 
-/* ---------- WAV encoding -------------------------------------------------
-   MediaRecorder is deliberately unused: Chrome emits WebM/Opus, which soundfile
-   (the pipeline's loader) cannot read, and there is no ffmpeg to transcode. We
-   capture raw PCM and write 16 kHz mono 16-bit RIFF ourselves.                */
-
-function resampleTo(samples, fromRate, toRate) {
-  if (fromRate === toRate) return samples;
-  const ratio = fromRate / toRate;
-  const out = new Float32Array(Math.floor(samples.length / ratio));
-  for (let i = 0; i < out.length; i++) {
-    const pos = i * ratio, left = Math.floor(pos), right = Math.min(left + 1, samples.length - 1);
-    const frac = pos - left;
-    out[i] = samples[left] * (1 - frac) + samples[right] * frac;
-  }
-  return out;
-}
-
-function encodeWav(samples, sampleRate) {
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buffer);
-  const ascii = (offset, text) => { for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i)); };
-  ascii(0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
-  ascii(8, "WAVE");
-  ascii(12, "fmt ");
-  view.setUint32(16, 16, true);             // PCM fmt chunk size
-  view.setUint16(20, 1, true);              // format: PCM
-  view.setUint16(22, 1, true);              // channels: mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // byte rate
-  view.setUint16(32, 2, true);              // block align
-  view.setUint16(34, 16, true);             // bits per sample
-  ascii(36, "data");
-  view.setUint32(40, samples.length * 2, true);
-  let offset = 44;
-  for (let i = 0; i < samples.length; i++, offset += 2) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return new Blob([view], { type: "audio/wav" });
-}
-
-/* ---------- capture ------------------------------------------------------ */
-
-function micAvailable() {
-  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-}
-
-async function startRecording() {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-  });
-  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SAMPLE_RATE });
-  const source = ctx.createMediaStreamSource(stream);
-  const node = ctx.createScriptProcessor(4096, 1, 1);
-  const chunks = [];
-  node.onaudioprocess = (event) => {
-    const input = event.inputBuffer.getChannelData(0);
-    chunks.push(new Float32Array(input));
-    let peak = 0;
-    for (let i = 0; i < input.length; i++) peak = Math.max(peak, Math.abs(input[i]));
-    const meter = document.getElementById("meter");
-    if (meter) meter.style.width = Math.min(100, peak * 140) + "%";
-  };
-  source.connect(node);
-  // ScriptProcessor only fires while connected to the graph; a zero-gain sink keeps it
-  // running without playing the microphone back into the room.
-  const sink = ctx.createGain();
-  sink.gain.value = 0;
-  node.connect(sink);
-  sink.connect(ctx.destination);
-
-  recorder = {
-    async stop() {
-      node.disconnect(); source.disconnect(); sink.disconnect();
-      stream.getTracks().forEach((t) => t.stop());
-      const rate = ctx.sampleRate;
-      await ctx.close();
-      let total = 0;
-      chunks.forEach((c) => (total += c.length));
-      const merged = new Float32Array(total);
-      let at = 0;
-      chunks.forEach((c) => { merged.set(c, at); at += c.length; });
-      // Browsers may ignore the requested context rate, so resample here rather than
-      // shipping a mislabelled 48 kHz file the server would refuse.
-      const samples = resampleTo(merged, rate, SAMPLE_RATE);
-      return { blob: encodeWav(samples, SAMPLE_RATE), seconds: samples.length / SAMPLE_RATE };
-    },
-  };
-}
+/* ---------- capture ------------------------------------------------------
+   The microphone capture and its 16 kHz mono RIFF encoder are shared with the
+   counterfactual page in record.js, so the browser-side format contract has
+   one definition.                                                           */
 
 async function toggleRecording() {
+  if (busy) return;
   if (recorder) {
     const active = recorder;
     recorder = null;
@@ -214,9 +136,9 @@ async function toggleRecording() {
     setStatus(`${result.seconds.toFixed(1)}s recorded — replay it, then keep or redo.`, "");
     return;
   }
-  if (!micAvailable()) { setStatus("no microphone: this page is not a secure context", "err"); return; }
+  if (!Recorder.micAvailable()) { setStatus("no microphone: this page is not a secure context", "err"); return; }
   try {
-    await startRecording();
+    recorder = await Recorder.start("meter");
     setStatus("recording…", "");
   } catch (err) {
     setStatus("could not open the microphone: " + err, "err");
@@ -233,20 +155,26 @@ function deviceLabel() {
 }
 
 async function submit(kept) {
-  if (!pending) return;
+  if (!pending || busy) return;
   const entry = state.worklist[index];
   if (!deviceLabel()) { setStatus("name the device and microphone first", "err"); return; }
+  busy = true;
   setStatus(kept ? "saving…" : "logging the redo…", "");
-  const url = `/api/take/${encodeURIComponent(entry.site_id)}/${entry.intent}`
-            + `?device=${encodeURIComponent(device)}&kept=${kept}`;
-  const response = await fetch(url, { method: "POST", body: pending.blob });
-  const body = await response.json();
-  if (!response.ok) { setStatus("rejected: " + (body.error || response.status), "err"); return; }
-  URL.revokeObjectURL(pending.url);
-  pending = null;
-  await refresh();
-  setStatus(kept ? "kept" : "redo logged — record the next take", "ok");
-  if (kept) advance();
+  try {
+    const url = `/api/take/${encodeURIComponent(entry.site_id)}/${entry.intent}`
+              + `?device=${encodeURIComponent(device)}&kept=${kept}`;
+    const response = await fetch(url, { method: "POST", body: pending.blob });
+    const body = await response.json();
+    if (!response.ok) { setStatus("rejected: " + (body.error || response.status), "err"); return; }
+    URL.revokeObjectURL(pending.url);
+    pending = null;
+    await refresh();
+    if (kept) advance();
+    setStatus(kept ? "kept — next take" : "redo logged — record the next take", "ok");
+  } finally {
+    busy = false;
+    render();
+  }
 }
 
 /* ---------- flow --------------------------------------------------------- */
@@ -261,6 +189,9 @@ function advance() {
 }
 
 function go(next) {
+  // A live recording belongs to the take that started it; navigating away first would
+  // post it under the new site's label.
+  if (recorder) { setStatus("stop the recording before moving to another take", "err"); return; }
   if (next < 0 || next >= state.worklist.length) { render(); return; }
   if (pending) { URL.revokeObjectURL(pending.url); pending = null; }
   index = next;
@@ -304,6 +235,13 @@ function render() {
   const card = document.getElementById("card");
   if (!state.worklist.length) { card.innerHTML = '<div class="sub">No takes scheduled.</div>'; return; }
   const entry = state.worklist[index];
+  // The letter, not just the word: two sites can sit in one phrase and even one word,
+  // and the drop take is defined by this consonant.
+  const siteMarked = entry.site_word
+    ? `<span class="siteword" dir="rtl">${entry.site_word.slice(0, entry.site_index)}`
+      + `<span class="letter">${entry.site_word.slice(entry.site_index, entry.site_index + 1)}</span>`
+      + `${entry.site_word.slice(entry.site_index + 1)}</span>`
+    : "";
   const phrase = entry.words
     .map((w, i) => `<span class="w ${i === entry.word_index ? "site" : ""}">${w}</span>`)
     .join(" ");
@@ -311,12 +249,13 @@ function render() {
     ? `<audio controls autoplay src="${pending.url}"></audio>
        <div class="status ${status.kind}">${status.text}</div>
        <div class="btns">
-         <button class="keep" onclick="submit(true)">✓ keep</button>
-         <button class="redo" onclick="submit(false)">↻ redo</button>
+         <button class="keep" onclick="submit(true)" ${busy ? "disabled" : ""}>✓ keep</button>
+         <button class="redo" onclick="submit(false)" ${busy ? "disabled" : ""}>↻ redo</button>
        </div>`
     : `<div class="status ${status.kind}">${status.text}</div>
        <div class="btns">
-         <button class="rec ${recorder ? "on" : ""}" onclick="toggleRecording()">
+         <button class="rec ${recorder ? "on" : ""}" onclick="toggleRecording()"
+                 ${busy ? "disabled" : ""}>
            ${recorder ? "■ stop" : "● record"}</button>
        </div>`;
   card.innerHTML = `
@@ -333,13 +272,14 @@ function render() {
                onchange="deviceLabel()" />
       </div>
       <div class="intent ${entry.intent}">${INTENT_TEXT[entry.intent]}</div>
+      ${siteMarked ? `<div class="siteletter"><span class="lbl">site letter</span> ${siteMarked}</div>` : ""}
       <div class="phrase" dir="rtl">${phrase}</div>
       ${recorder ? '<div class="meter"><i id="meter"></i></div>' : ""}
       ${entry.done ? '<div class="status ok">kept — this take is complete; redo is not offered after keep</div>' : replay}
       <div class="nav">
-        <button onclick="go(index - 1)" ${index === 0 ? "disabled" : ""}>← previous</button>
+        <button onclick="go(index - 1)" ${index === 0 || recorder ? "disabled" : ""}>← previous</button>
         <span>${index + 1} / ${state.worklist.length}</span>
-        <button onclick="go(index + 1)" ${index === state.worklist.length - 1 ? "disabled" : ""}>next →</button>
+        <button onclick="go(index + 1)" ${index === state.worklist.length - 1 || recorder ? "disabled" : ""}>next →</button>
       </div>
     </div>`;
 }
@@ -362,7 +302,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 async function boot() {
-  if (!micAvailable()) {
+  if (!Recorder.micAvailable()) {
     document.getElementById("insecure").classList.remove("hide");
     document.getElementById("origin").textContent = location.origin;
   }

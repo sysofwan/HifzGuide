@@ -49,6 +49,9 @@ def entry(item: WorkItem) -> dict[str, object]:
         "order": item.order,
         "words": list(site.words),
         "word_index": site.word_index - site.window_start,
+        "site_word": site.site_word,
+        "site_index": site.site_index,
+        "site_char": site.site_char,
     }
 
 
@@ -95,7 +98,7 @@ class DeliberateSession:
 
 
 class DeliberateHandler(AuditHandler):
-    """Routes ``/`` (page), ``/api/state`` and ``/api/take/<site>/<intent>``."""
+    """Routes ``/`` (page), ``/api/state``, ``/api/take/<site>/<intent>`` and ``/record.js``."""
 
     state: DeliberateSession  # bound onto the subclass by serve()
 
@@ -105,6 +108,8 @@ class DeliberateHandler(AuditHandler):
             self.send_bytes(_PAGE_PATH.read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/state":
             self.send_json(self.state.state())
+        elif self.serve_static(path):
+            pass
         else:
             self.send_json({"error": "not found"}, status=404)
 
@@ -116,7 +121,11 @@ class DeliberateHandler(AuditHandler):
             return
         query = parse_qs(parsed.query)
         device = (query.get("device") or [""])[0]
-        kept = (query.get("kept") or ["true"])[0] == "true"
+        choice = (query.get("kept") or [""])[0]
+        if choice not in ("true", "false"):
+            self.send_json({"error": "kept must be exactly 'true' or 'false'"}, status=400)
+            return
+        kept = choice == "true"
         length = int(self.headers.get("Content-Length", 0))
         data = self.rfile.read(length) if length else b""
         try:

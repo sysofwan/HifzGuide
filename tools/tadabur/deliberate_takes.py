@@ -19,21 +19,18 @@ rsyncs each sitting to :data:`NAS_DIR` as the second independent copy.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import math
 import os
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import soundfile as sf
-
-from .audio import TARGET_SAMPLE_RATE, decode_to_mono_16k
 from .deliberate_sites import INTENTS, STRATA
-from .panel_seal import SealedPanelError
+from .recording import require_16_khz_mono_wav, take_seconds
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -46,13 +43,13 @@ NAS_DIR = Path("/Volumes/NetBackup/HifzGuide/deliberate-takes")
 ROW_FIELDS = ("site_id", "intent", "order", "take_n", "device", "sha256", "duration",
               "kept", "audio_filename", "recorded_at")
 
-# A take shorter than this is a mis-click, not a phrase; anything longer is a recorder left
-# running. Both reject before the audio is written, so a bad take leaves no trace.
-MIN_TAKE_SECONDS = 0.5
-MAX_TAKE_SECONDS = 150.0
-
 _SITE_ID = re.compile(rf"^(?:{'|'.join(STRATA)}):\d+:\d+:\d+$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+#: One take is written at a time. The server is threaded and a double-click on keep (or a
+#: retried fetch) would otherwise interleave the kept-check, take number, WAV and append,
+#: losing one recording and logging two kept rows for one take.
+_SAVE_LOCK = threading.Lock()
 
 
 def _utc_now() -> datetime:
@@ -117,35 +114,12 @@ def validate_row(row: Mapping[str, object]) -> None:
 def validate_take(data: bytes) -> float:
     """The take's duration in seconds, or a :class:`ValueError` the owner can read.
 
-    The bytes must be a 16 kHz mono WAV the pipeline can decode with the *same*
-    :func:`~tadabur.audio.decode_to_mono_16k` the scorer uses: the browser encodes RIFF
-    itself, and this is the gate that keeps a mislabelled or unreadable take out of the log
-    instead of discovering it after the sitting.
+    A deliberate take must be the 16 kHz mono WAV the page's own encoder writes (the shared
+    gate in :mod:`tadabur.recording` refuses any other rate or channel count) and decodable
+    by the pipeline's own loader. Both are checked before a byte is written.
     """
-    if not data:
-        raise ValueError("empty upload")
-    try:
-        info = sf.info(io.BytesIO(data))
-    except SealedPanelError:  # a seal violation is never a corrupt input
-        raise
-    except Exception as exc:  # soundfile raises its own error types for every bad container
-        raise ValueError(
-            f"the pipeline cannot read this audio ({exc}); it must be a WAV file") from exc
-    if info.format != "WAV" or info.samplerate != TARGET_SAMPLE_RATE or info.channels != 1:
-        raise ValueError(
-            f"the take must be a 16 kHz mono WAV, not {info.samplerate} Hz x {info.channels}")
-    try:
-        waveform = decode_to_mono_16k(data)
-    except SealedPanelError:
-        raise
-    except Exception as exc:
-        raise ValueError(f"the pipeline cannot decode this audio ({exc})") from exc
-    seconds = len(waveform) / TARGET_SAMPLE_RATE
-    if seconds < MIN_TAKE_SECONDS:
-        raise ValueError(f"take is only {seconds:.2f}s long; recite the whole phrase")
-    if seconds > MAX_TAKE_SECONDS:
-        raise ValueError(f"take is {seconds:.0f}s long; the recorder was probably left running")
-    return seconds
+    require_16_khz_mono_wav(data)
+    return take_seconds(data)
 
 
 def take_filename(site_id: str, intent: str, take_n: int) -> str:
@@ -209,33 +183,35 @@ class TakeStore:
         a take of a site and intent that is already kept is refused. Nothing is written when
         the labels or the audio are refused.
         """
-        rows = self.rows()
-        if any(row["site_id"] == site_id and row["intent"] == intent and row["kept"]
-               for row in rows):
-            raise ValueError(f"{site_id} {intent} is already kept; a redo is no longer offered")
-        take_n = 1 + max((row["take_n"] for row in rows
-                          if row["site_id"] == site_id and row["intent"] == intent),
-                         default=0)
-        row = {
-            "site_id": site_id,
-            "intent": intent,
-            "order": order,
-            "take_n": take_n,
-            "device": device,
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "duration": validate_take(data),
-            "kept": kept,
-            "audio_filename": take_filename(site_id, intent, take_n),
-            "recorded_at": _stamp(self.clock()),
-        }
-        validate_row(row)
-        self._write_audio(row["audio_filename"], data)
-        with open(self.log_path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        self._refresh_sums(row)
-        return row
+        with _SAVE_LOCK:
+            rows = self.rows()
+            if any(row["site_id"] == site_id and row["intent"] == intent and row["kept"]
+                   for row in rows):
+                raise ValueError(
+                    f"{site_id} {intent} is already kept; a redo is no longer offered")
+            take_n = 1 + max((row["take_n"] for row in rows
+                              if row["site_id"] == site_id and row["intent"] == intent),
+                             default=0)
+            row = {
+                "site_id": site_id,
+                "intent": intent,
+                "order": order,
+                "take_n": take_n,
+                "device": device,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "duration": validate_take(data),
+                "kept": kept,
+                "audio_filename": take_filename(site_id, intent, take_n),
+                "recorded_at": _stamp(self.clock()),
+            }
+            validate_row(row)
+            self._write_audio(row["audio_filename"], data)
+            with open(self.log_path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            self._refresh_sums(row)
+            return row
 
     def _write_audio(self, name: str, data: bytes) -> None:
         target = self.out_dir / name

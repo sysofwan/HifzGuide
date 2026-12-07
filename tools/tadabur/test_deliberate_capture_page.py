@@ -3,7 +3,8 @@
 The page is one HTML file. These run its inline script in Node with only the DOM, ``fetch``,
 ``localStorage`` and ``Recorder`` stubbed, so the navigation guards, the entry bound to each
 take and the next-open-only recording rule are exercised on the page's own state — not a
-reimplementation of it.
+reimplementation of it. Node is a test dependency (``tools/README.md``, Tests): a missing
+binary fails these tests instead of skipping the page's only behavioural regressions.
 """
 
 from __future__ import annotations
@@ -14,10 +15,17 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
 PAGE = Path(__file__).parent / "deliberate_takes_ui_page.html"
-NODE = shutil.which("node")
+
+
+def node() -> str:
+    """The Node binary; a test dependency, never a reason to skip a page-script regression."""
+    binary = shutil.which("node")
+    assert binary is not None, (
+        "node is required to run the capture page's own script (tools/README.md, Tests): "
+        "install Node 18+ (fnm/nvm on the Mac) rather than running the suite without the "
+        "page regression")
+    return binary
 
 STUBS = r"""
 const elements = {};
@@ -65,6 +73,8 @@ const posted = [];
 let stopWaiters = [];
 let postResolver = null;
 let deferPost = false;
+let refusePost = null;     // { status, error } the next POST is answered with
+let forceKeptRow = false;  // the server persisted keep even though redo was requested
 globalThis.URL = { createObjectURL: () => "blob:take", revokeObjectURL: () => {} };
 globalThis.Recorder = {
   micAvailable: () => true,
@@ -80,12 +90,25 @@ globalThis.fetch = async (url, options) => {
       await new Promise((resolve) => { postResolver = resolve; });
     }
     const tail = decodeURIComponent(url.split("/api/take/")[1].split("?")[0]).split("/");
-    if (url.includes("kept=true")) {
+    if (refusePost) {
+      const refusal = refusePost;
+      refusePost = null;
+      if (refusal.kept) {
+        payload.worklist.forEach((entry) => {
+          if (entry.site_id === tail[0] && entry.intent === tail[1]) entry.done = true;
+        });
+      }
+      return { ok: false, status: refusal.status,
+               json: async () => ({ error: refusal.error }) };
+    }
+    const persisted = forceKeptRow || url.includes("kept=true");
+    if (persisted) {
       payload.worklist.forEach((entry) => {
         if (entry.site_id === tail[0] && entry.intent === tail[1]) entry.done = true;
       });
     }
-    return { ok: true, json: async () => ({ row: {}, progress: payload.progress }) };
+    return { ok: true,
+             json: async () => ({ row: { kept: persisted }, progress: payload.progress }) };
   }
   return { ok: true, json: async () => payload };
 };
@@ -154,6 +177,110 @@ await (async () => {
 """
 
 
+DRIVER_REJECT = r"""
+await (async () => {
+  const out = {};
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    for (let i = 0; i < 100 && state.worklist.length === 0; i++) await settle();
+
+    // R2.3: a take the server refuses cannot be kept or redone — both post the same
+    // bytes — so the page must offer an explicit discard that keeps the scheduled slot.
+    await toggleRecording();
+    const stopping = toggleRecording();
+    await settle();
+    stopWaiters.shift()({ blob: { tag: "audio-short" }, seconds: 0.2 });
+    await stopping;
+
+    refusePost = { status: 400, error: "take is only 0.20s long; recite the whole phrase" };
+    await submit(true);
+    out.statusAfterKeep = status.text;
+    out.pendingAfterKeep = pending !== null;
+    out.canRecordAfterKeep = canRecord();
+
+    refusePost = { status: 400, error: "take is only 0.20s long; recite the whole phrase" };
+    await submit(false);
+    out.statusAfterRedo = status.text;
+    out.pendingAfterRedo = pending !== null;
+    out.rejected = rejected;
+
+    await discardPending();
+    out.pendingAfterDiscard = pending;
+    out.canRecordAfterDiscard = canRecord();
+    out.indexAfterDiscard = index;
+
+    await toggleRecording();
+    const stopping2 = toggleRecording();
+    await settle();
+    stopWaiters.shift()({ blob: { tag: "audio-good" }, seconds: 1.2 });
+    await stopping2;
+    await submit(true);
+    out.statusAfterValidKeep = status.text;
+    out.indexAfterValidKeep = index;
+    out.postedTags = posted.map((item) => item.body && item.body.tag);
+    out.finished = "ok";
+  } catch (err) {
+    out.error = String(err);
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+
+DRIVER_PERSISTED = r"""
+await (async () => {
+  const out = {};
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    for (let i = 0; i < 100 && state.worklist.length === 0; i++) await settle();
+    await toggleRecording();
+    const stopping = toggleRecording();
+    await settle();
+    stopWaiters.shift()({ blob: { tag: "audio-A" }, seconds: 1 });
+    await stopping;
+    forceKeptRow = true;
+    await submit(false);   // the owner asked for a redo; the server persisted a keep
+    out.status = status.text;
+    out.index = index;
+    out.pending = pending;
+    out.finished = "ok";
+  } catch (err) {
+    out.error = String(err);
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+
+
+DRIVER_ALREADY_KEPT = r"""
+await (async () => {
+  const out = {};
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    for (let i = 0; i < 100 && state.worklist.length === 0; i++) await settle();
+    await toggleRecording();
+    const stopping = toggleRecording();
+    await settle();
+    stopWaiters.shift()({ blob: { tag: "audio-A" }, seconds: 1 });
+    await stopping;
+    // The keep landed on the server but its response was lost; the owner then asks to redo.
+    refusePost = { status: 400, kept: true,
+                   error: "mid_word:3:77:144 correct is already kept; a redo is no longer offered" };
+    await submit(false);
+    out.statusAfterRedo = status.text;
+    out.rejected = rejected;
+    await discardPending();
+    out.pending = pending;
+    out.done = state.worklist[0].done;
+    out.canRecord = canRecord();
+    out.finished = "ok";
+  } catch (err) {
+    out.error = String(err);
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+
+
 def _page_script() -> str:
     text = PAGE.read_text(encoding="utf-8")
     match = re.search(r"<script>\n(.*?)\n</script>", text, re.S)
@@ -163,13 +290,12 @@ def _page_script() -> str:
 
 def _run(driver: str) -> dict:
     program = STUBS + "\n" + _page_script() + "\n" + driver
-    result = subprocess.run([NODE, "--input-type=module", "-e", program],
+    result = subprocess.run([node(), "--input-type=module", "-e", program],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_stop_in_flight_cannot_be_navigated_past_and_keeps_its_entry():
     result = _run(DRIVER)
     assert "error" not in result, result.get("error")
@@ -184,7 +310,6 @@ def test_a_stop_in_flight_cannot_be_navigated_past_and_keeps_its_entry():
     assert result["indexAfterKeep"] == 1 and result["nextOpenAfterKeep"] == 1
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_save_in_flight_cannot_be_navigated_past_and_completes_cleanly():
     result = _run(DRIVER)
     assert "error" not in result, result.get("error")
@@ -195,10 +320,40 @@ def test_a_save_in_flight_cannot_be_navigated_past_and_completes_cleanly():
     assert result["finished"] == "ok"
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_only_the_next_open_take_may_be_recorded():
     result = _run(DRIVER)
     assert "error" not in result, result.get("error")
     assert result["canRecordSecond"] is False
     assert result["recordingOnSecond"] is None
     assert "next open" in result["statusOnSecond"]
+
+
+def test_a_rejected_take_can_be_discarded_and_recorded_again():
+    result = _run(DRIVER_REJECT)
+    assert "error" not in result, result.get("error")
+    assert "rejected" in result["statusAfterKeep"]
+    assert result["pendingAfterKeep"] is True and result["canRecordAfterKeep"] is False
+    assert "rejected" in result["statusAfterRedo"] and result["rejected"] is True
+    assert result["pendingAfterDiscard"] is None
+    assert result["canRecordAfterDiscard"] is True and result["indexAfterDiscard"] == 0
+    assert result["postedTags"] == ["audio-short", "audio-short", "audio-good"]
+    assert result["indexAfterValidKeep"] == 1
+    assert result["finished"] == "ok"
+
+
+def test_the_page_presents_the_persisted_decision_not_the_requested_one():
+    result = _run(DRIVER_PERSISTED)
+    assert "error" not in result, result.get("error")
+    assert "kept" in result["status"] and "redo" not in result["status"]
+    assert result["index"] == 1 and result["pending"] is None
+    assert result["finished"] == "ok"
+
+
+def test_discarding_after_a_lost_keep_response_follows_the_log():
+    result = _run(DRIVER_ALREADY_KEPT)
+    assert "error" not in result, result.get("error")
+    assert "already kept" in result["statusAfterRedo"] and result["rejected"] is True
+    # Discarding re-reads the log: the slot is complete, so there is nothing to re-record.
+    assert result["pending"] is None and result["done"] is True
+    assert result["canRecord"] is False
+    assert result["finished"] == "ok"

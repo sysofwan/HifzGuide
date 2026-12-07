@@ -57,11 +57,13 @@ def test_the_page_entry_carries_the_letter_so_two_sites_differ(tmp_path):
 
 def test_concurrent_keeps_store_exactly_one_take(tmp_path):
     store = TakeStore(tmp_path / "takes")
+    returned: list[dict] = []
     errors: list[ValueError] = []
 
     def save() -> None:
         try:
-            store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)
+            returned.append(store.save_take("mid_word:2:255:7", "correct", 1, "mic",
+                                            browser_wav(1.0), True))
         except ValueError as exc:
             errors.append(exc)
 
@@ -72,7 +74,9 @@ def test_concurrent_keeps_store_exactly_one_take(tmp_path):
         thread.join()
     rows = store.rows()
     assert len(rows) == 1 and rows[0]["kept"] is True and rows[0]["take_n"] == 1
-    assert len(errors) == 5
+    # Identical replays resolve to the one row that landed; none may write a second take.
+    assert errors == []
+    assert {row["audio_filename"] for row in returned} == {rows[0]["audio_filename"]}
     assert len(list((tmp_path / "takes").glob("*.wav"))) == 1
 
 
@@ -112,7 +116,9 @@ def test_a_redo_is_sent_as_false_and_is_not_kept(capture):
     assert reply["progress"] == {"takes": 2, "kept": 0}
 
 
-def test_a_lost_checksum_write_is_completed_by_the_retry(tmp_path, monkeypatch):
+@pytest.fixture
+def lost_keep_sums(tmp_path, monkeypatch):
+    """A keep whose row and audio landed but whose ``SHA256SUMS`` write was lost."""
     store = TakeStore(tmp_path / "takes")
     original = TakeStore._refresh_sums
     calls = {"n": 0}
@@ -126,27 +132,51 @@ def test_a_lost_checksum_write_is_completed_by_the_retry(tmp_path, monkeypatch):
     monkeypatch.setattr(TakeStore, "_refresh_sums", flaky)
     with pytest.raises(OSError):
         store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)
-    # The row and audio are durable; the retry repairs the sums and lands on that take,
-    # whatever the second request's kept flag says.
-    row = store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), False)
+    return store
+
+
+def test_an_identical_keep_retry_completes_a_lost_checksum_write(lost_keep_sums):
+    store = lost_keep_sums
+    row = store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)
     assert (row["take_n"], row["kept"]) == (1, True)
+    assert verify_sums(store.out_dir) == []
+    assert len(store.rows()) == 1
+
+
+def test_a_redo_is_refused_once_the_kept_row_landed(lost_keep_sums):
+    store = lost_keep_sums
+    with pytest.raises(ValueError, match="already kept"):
+        store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), False)
+    # The sums are repaired from the log, but the persisted keep is not overridden.
+    assert verify_sums(store.out_dir) == []
+    assert [row["kept"] for row in store.rows()] == [True]
+
+
+def test_a_changed_take_is_refused_once_the_kept_row_landed(lost_keep_sums):
+    store = lost_keep_sums
+    with pytest.raises(ValueError, match="already kept"):
+        store.save_take("mid_word:2:255:7", "correct", 1, "other mic", browser_wav(2.0), True)
     assert verify_sums(store.out_dir) == []
     assert len(store.rows()) == 1
 
 
 def test_a_restart_repairs_a_lost_checksum_write_from_the_log(tmp_path, monkeypatch):
     store = TakeStore(tmp_path / "takes")
+    data = browser_wav(1.0)
 
     def broken(self):
         raise OSError("No space left on device")
 
     monkeypatch.setattr(TakeStore, "_refresh_sums", broken)
     with pytest.raises(OSError):
-        store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)
+        store.save_take("mid_word:2:255:7", "correct", 1, "mic", data, True)
     monkeypatch.undo()
     resumed = TakeStore(tmp_path / "takes")
     assert verify_sums(resumed.out_dir) == []
     (row,) = resumed.rows()
     assert (resumed.out_dir / row["audio_filename"]).is_file()
+    # Replaying the same keep resolves to the durable row; a redo cannot replace it.
+    replayed = resumed.save_take("mid_word:2:255:7", "correct", 1, "mic", data, True)
+    assert (replayed["take_n"], replayed["kept"]) == (1, True) and len(resumed.rows()) == 1
     with pytest.raises(ValueError):
-        resumed.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)
+        resumed.save_take("mid_word:2:255:7", "correct", 1, "mic", data, False)

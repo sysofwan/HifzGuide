@@ -115,6 +115,7 @@ const INTENT_TEXT = {
 let state = { worklist: [], progress: {} };
 let index = 0;
 let pending = null;        // { entry, blob, url, seconds } awaiting keep/redo
+let rejected = false;      // the server refused the pending take's bytes
 let recording = null;      // { entry, handle } while the microphone records
 let opening = false;       // the microphone is being opened
 let stopping = false;      // stop() is resolving (resample + encode)
@@ -149,6 +150,7 @@ async function toggleRecording() {
     try {
       const result = await active.handle.stop();
       if (pending) URL.revokeObjectURL(pending.url);
+      rejected = false;
       pending = { entry: active.entry, blob: result.blob,
                   url: URL.createObjectURL(result.blob), seconds: result.seconds };
       status = { text: `${result.seconds.toFixed(1)}s recorded — replay it, then keep or redo.`,
@@ -194,14 +196,25 @@ async function submit(kept) {
   saving = true;
   setStatus(kept ? "saving…" : "logging the redo…", "");
   let completed = false;
+  let persisted = false;
   try {
     const url = `/api/take/${encodeURIComponent(entry.site_id)}/${entry.intent}`
               + `?device=${encodeURIComponent(device)}&kept=${kept}`;
     const response = await fetch(url, { method: "POST", body: pending.blob });
     const body = await response.json();
-    if (!response.ok) { setStatus("rejected: " + (body.error || response.status), "err"); return; }
+    if (!response.ok) {
+      // The bytes were refused, so keep and redo — which post the same bytes — would be
+      // refused alike. Only an explicit discard gets the owner unstuck.
+      rejected = true;
+      setStatus("rejected: " + (body.error || response.status), "err");
+      return;
+    }
+    // The log, not the requested flag, says what landed: an identical keep retried after
+    // a lost sums write still resolves to a kept take.
+    persisted = Boolean(body.row && body.row.kept);
     URL.revokeObjectURL(pending.url);
     pending = null;
+    rejected = false;
     await refresh();
     completed = true;
   } finally {
@@ -209,9 +222,22 @@ async function submit(kept) {
     render();
   }
   if (completed) {
-    if (kept) advance();                 // after the guard is released
-    setStatus(kept ? "kept — next take" : "redo logged — record the next take", "ok");
+    if (persisted) advance();            // after the guard is released
+    setStatus(persisted ? "kept — next take" : "redo logged — record the next take", "ok");
   }
+}
+
+/* A take the server refused can never be kept or redone: both re-post the same bytes.
+   Discarding drops the blob and keeps the scheduled slot. The log is re-read first, so a
+   keep whose response was lost surfaces as the complete take it already is. */
+async function discardPending() {
+  if (!pending) return;
+  URL.revokeObjectURL(pending.url);
+  pending = null;
+  rejected = false;
+  await refresh();
+  status = { text: "the rejected recording was discarded — record this take again", kind: "" };
+  render();
 }
 
 /* ---------- flow --------------------------------------------------------- */
@@ -297,6 +323,7 @@ function render() {
          <div class="btns">
            <button class="keep" onclick="submit(true)" ${saving ? "disabled" : ""}>✓ keep</button>
            <button class="redo" onclick="submit(false)" ${saving ? "disabled" : ""}>↻ redo</button>
+           ${rejected ? `<button onclick="discardPending()" ${saving ? "disabled" : ""}>✕ discard this take</button>` : ""}
          </div>`
       : index !== open
         ? `<div class="status">the next open take is

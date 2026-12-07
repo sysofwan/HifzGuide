@@ -186,7 +186,8 @@ class TakeStore:
         A redo (``kept=False``) gets the next take number and stays on disk and in the sums;
         a take of a site and intent that is already kept is refused. Nothing is written when
         the labels or the audio are refused. An interrupted save — the row and audio durable,
-        the sums write lost — is completed by the retry instead of leaving the take stuck.
+        the sums write lost — is completed by an identical keep retry; any other take is
+        refused, because only the owner's original decision may stand.
         """
         with _SAVE_LOCK:
             rows = self.rows()
@@ -194,14 +195,7 @@ class TakeStore:
                      if row["site_id"] == site_id and row["intent"] == intent
                      and row["kept"]]
             if taken:
-                row = taken[-1]
-                audio = self.out_dir / row["audio_filename"]
-                if (audio.is_file()
-                        and self.listed().get(row["audio_filename"]) != row["sha256"]):
-                    self._refresh_sums()
-                    return row
-                raise ValueError(
-                    f"{site_id} {intent} is already kept; a redo is no longer offered")
+                return self._recover_kept(taken[-1], device, data, kept)
             take_n = 1 + max((row["take_n"] for row in rows
                               if row["site_id"] == site_id and row["intent"] == intent),
                              default=0)
@@ -225,6 +219,27 @@ class TakeStore:
                 os.fsync(handle.fileno())
             self._refresh_sums()
             return row
+
+    def _recover_kept(self, row: Mapping[str, object], device: str, data: bytes,
+                      kept: bool) -> dict[str, object]:
+        """The kept row for an identical replay once the sums are whole; refuse any other take.
+
+        A save can be interrupted after its row and audio are durable but before
+        ``SHA256SUMS`` is rewritten, so the owner's retry asks again for a take that is
+        already kept. The sums are repaired from the log here regardless; but only the same
+        decision on the same bytes and device may resolve to the stored row. A redo, or a
+        changed recording, is a different take the log can no longer accept — returning the
+        old row as success would silently override the owner's choice.
+        """
+        name = row["audio_filename"]
+        if self.listed().get(name) != row["sha256"]:
+            self._refresh_sums()
+        if (kept and row["device"] == device
+                and row["sha256"] == hashlib.sha256(data).hexdigest()
+                and (self.out_dir / name).is_file()):
+            return dict(row)
+        raise ValueError(f"{row['site_id']} {row['intent']} is already kept; "
+                         "a redo is no longer offered")
 
     def _write_audio(self, name: str, data: bytes) -> None:
         target = self.out_dir / name

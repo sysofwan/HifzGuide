@@ -114,11 +114,25 @@ const INTENT_TEXT = {
 
 let state = { worklist: [], progress: {} };
 let index = 0;
-let pending = null;        // { blob, url, seconds } awaiting keep/redo
-let recorder = null;       // live capture handle
-let busy = false;          // a keep/redo request is in flight
+let pending = null;        // { entry, blob, url, seconds } awaiting keep/redo
+let recording = null;      // { entry, handle } while the microphone records
+let opening = false;       // the microphone is being opened
+let stopping = false;      // stop() is resolving (resample + encode)
+let saving = false;        // a keep/redo request is in flight
 let status = { text: "", kind: "" };
 let device = localStorage.getItem("deliberate-device") || "";
+
+/* Only the next unfinished scheduled take may be recorded: the order a take is
+   recorded in *is* the schedule's, and browsing must not reverse it (ADR-0006).
+   Browsing stays free; recording is bound to the entry it started on. */
+function nextOpen() {
+  return state.worklist.findIndex((row) => !row.done);
+}
+
+function canRecord() {
+  return !recording && !pending && !opening && !stopping && !saving
+    && index === nextOpen();
+}
 
 /* ---------- capture ------------------------------------------------------
    The microphone capture and its 16 kHz mono RIFF encoder are shared with the
@@ -126,22 +140,41 @@ let device = localStorage.getItem("deliberate-device") || "";
    one definition.                                                           */
 
 async function toggleRecording() {
-  if (busy) return;
-  if (recorder) {
-    const active = recorder;
-    recorder = null;
-    const result = await active.stop();
-    if (pending) URL.revokeObjectURL(pending.url);
-    pending = { blob: result.blob, url: URL.createObjectURL(result.blob), seconds: result.seconds };
-    setStatus(`${result.seconds.toFixed(1)}s recorded — replay it, then keep or redo.`, "");
+  if (opening || stopping || saving) return;
+  if (recording) {
+    const active = recording;            // the take keeps the entry it started on
+    recording = null;
+    stopping = true;
+    render();
+    try {
+      const result = await active.handle.stop();
+      if (pending) URL.revokeObjectURL(pending.url);
+      pending = { entry: active.entry, blob: result.blob,
+                  url: URL.createObjectURL(result.blob), seconds: result.seconds };
+      status = { text: `${result.seconds.toFixed(1)}s recorded — replay it, then keep or redo.`,
+                 kind: "" };
+    } catch (err) {
+      status = { text: "could not finish the recording: " + err, kind: "err" };
+    } finally {
+      stopping = false;
+      render();
+    }
     return;
   }
+  if (pending) { setStatus("keep or redo this take first", "err"); return; }
+  if (!canRecord()) { setStatus("record the next open take first", "err"); return; }
   if (!Recorder.micAvailable()) { setStatus("no microphone: this page is not a secure context", "err"); return; }
+  opening = true;
+  render();
   try {
-    recorder = await Recorder.start("meter");
-    setStatus("recording…", "");
+    const handle = await Recorder.start("meter");
+    recording = { entry: state.worklist[index], handle };
+    status = { text: "recording…", kind: "" };
   } catch (err) {
-    setStatus("could not open the microphone: " + err, "err");
+    status = { text: "could not open the microphone: " + err, kind: "err" };
+  } finally {
+    opening = false;
+    render();
   }
 }
 
@@ -155,11 +188,12 @@ function deviceLabel() {
 }
 
 async function submit(kept) {
-  if (!pending || busy) return;
-  const entry = state.worklist[index];
+  if (!pending || saving) return;
+  const entry = pending.entry;           // bound when the take was recorded
   if (!deviceLabel()) { setStatus("name the device and microphone first", "err"); return; }
-  busy = true;
+  saving = true;
   setStatus(kept ? "saving…" : "logging the redo…", "");
+  let completed = false;
   try {
     const url = `/api/take/${encodeURIComponent(entry.site_id)}/${entry.intent}`
               + `?device=${encodeURIComponent(device)}&kept=${kept}`;
@@ -169,11 +203,14 @@ async function submit(kept) {
     URL.revokeObjectURL(pending.url);
     pending = null;
     await refresh();
-    if (kept) advance();
-    setStatus(kept ? "kept — next take" : "redo logged — record the next take", "ok");
+    completed = true;
   } finally {
-    busy = false;
+    saving = false;
     render();
+  }
+  if (completed) {
+    if (kept) advance();                 // after the guard is released
+    setStatus(kept ? "kept — next take" : "redo logged — record the next take", "ok");
   }
 }
 
@@ -189,14 +226,20 @@ function advance() {
 }
 
 function go(next) {
-  // A live recording belongs to the take that started it; navigating away first would
-  // post it under the new site's label.
-  if (recorder) { setStatus("stop the recording before moving to another take", "err"); return; }
+  // A take in flight belongs to the entry it was started on; navigating first would
+  // either mislabel it or throw it away, so every transition must finish here first.
+  if (recording) { setStatus("stop the recording before moving to another take", "err"); return; }
+  if (opening || stopping) { setStatus("wait for the recorder to finish", "err"); return; }
+  if (saving) { setStatus("saving — wait for the take to land", "err"); return; }
+  if (pending) { setStatus("keep or redo this take before moving on", "err"); return; }
   if (next < 0 || next >= state.worklist.length) { render(); return; }
-  if (pending) { URL.revokeObjectURL(pending.url); pending = null; }
   index = next;
   status = { text: "", kind: "" };
   render();
+}
+
+function navigable() {
+  return !recording && !opening && !stopping && !saving && !pending;
 }
 
 function setStatus(text, kind) { status = { text, kind }; render(); }
@@ -245,19 +288,28 @@ function render() {
   const phrase = entry.words
     .map((w, i) => `<span class="w ${i === entry.word_index ? "site" : ""}">${w}</span>`)
     .join(" ");
-  const replay = pending
-    ? `<audio controls autoplay src="${pending.url}"></audio>
-       <div class="status ${status.kind}">${status.text}</div>
-       <div class="btns">
-         <button class="keep" onclick="submit(true)" ${busy ? "disabled" : ""}>✓ keep</button>
-         <button class="redo" onclick="submit(false)" ${busy ? "disabled" : ""}>↻ redo</button>
-       </div>`
-    : `<div class="status ${status.kind}">${status.text}</div>
-       <div class="btns">
-         <button class="rec ${recorder ? "on" : ""}" onclick="toggleRecording()"
-                 ${busy ? "disabled" : ""}>
-           ${recorder ? "■ stop" : "● record"}</button>
-       </div>`;
+  const open = nextOpen();
+  const controls = entry.done
+    ? '<div class="status ok">kept — this take is complete; redo is not offered after keep</div>'
+    : pending
+      ? `<audio controls autoplay src="${pending.url}"></audio>
+         <div class="status ${status.kind}">${status.text}</div>
+         <div class="btns">
+           <button class="keep" onclick="submit(true)" ${saving ? "disabled" : ""}>✓ keep</button>
+           <button class="redo" onclick="submit(false)" ${saving ? "disabled" : ""}>↻ redo</button>
+         </div>`
+      : index !== open
+        ? `<div class="status">the next open take is
+             <b>${open === -1 ? "none — all kept" : `${shortId(state.worklist[open])} · ${state.worklist[open].intent}`}</b>.</div>
+           <div class="btns">
+             <button onclick="go(${open})" ${open === -1 ? "disabled" : ""}>go to the next open take</button>
+           </div>`
+        : `<div class="status ${status.kind}">${status.text}</div>
+           <div class="btns">
+             <button class="rec ${recording ? "on" : ""}" onclick="toggleRecording()"
+                     ${opening || stopping || saving ? "disabled" : ""}>
+               ${recording ? "■ stop" : (opening ? "opening mic…" : "● record")}</button>
+           </div>`;
   card.innerHTML = `
     <div class="card">
       <div class="head">
@@ -274,12 +326,12 @@ function render() {
       <div class="intent ${entry.intent}">${INTENT_TEXT[entry.intent]}</div>
       ${siteMarked ? `<div class="siteletter"><span class="lbl">site letter</span> ${siteMarked}</div>` : ""}
       <div class="phrase" dir="rtl">${phrase}</div>
-      ${recorder ? '<div class="meter"><i id="meter"></i></div>' : ""}
-      ${entry.done ? '<div class="status ok">kept — this take is complete; redo is not offered after keep</div>' : replay}
+      ${recording ? '<div class="meter"><i id="meter"></i></div>' : ""}
+      ${controls}
       <div class="nav">
-        <button onclick="go(index - 1)" ${index === 0 || recorder ? "disabled" : ""}>← previous</button>
+        <button onclick="go(index - 1)" ${index === 0 || !navigable() ? "disabled" : ""}>← previous</button>
         <span>${index + 1} / ${state.worklist.length}</span>
-        <button onclick="go(index + 1)" ${index === state.worklist.length - 1 || recorder ? "disabled" : ""}>next →</button>
+        <button onclick="go(index + 1)" ${index === state.worklist.length - 1 || !navigable() ? "disabled" : ""}>next →</button>
       </div>
     </div>`;
 }

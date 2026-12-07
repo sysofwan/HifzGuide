@@ -164,6 +164,10 @@ class TakeStore:
             raise ValueError(f"{self.out_dir} is inside the repository; take audio is never "
                              "committed, write it outside the checkout")
         self.out_dir.mkdir(parents=True, exist_ok=True)
+        if self.rows():
+            # The log is the durable authority: a save interrupted between the row and the
+            # sums is repaired here, so resuming never trusts an incomplete directory.
+            self._refresh_sums()
 
     @property
     def log_path(self) -> Path:
@@ -181,12 +185,21 @@ class TakeStore:
 
         A redo (``kept=False``) gets the next take number and stays on disk and in the sums;
         a take of a site and intent that is already kept is refused. Nothing is written when
-        the labels or the audio are refused.
+        the labels or the audio are refused. An interrupted save — the row and audio durable,
+        the sums write lost — is completed by the retry instead of leaving the take stuck.
         """
         with _SAVE_LOCK:
             rows = self.rows()
-            if any(row["site_id"] == site_id and row["intent"] == intent and row["kept"]
-                   for row in rows):
+            taken = [row for row in rows
+                     if row["site_id"] == site_id and row["intent"] == intent
+                     and row["kept"]]
+            if taken:
+                row = taken[-1]
+                audio = self.out_dir / row["audio_filename"]
+                if (audio.is_file()
+                        and self.listed().get(row["audio_filename"]) != row["sha256"]):
+                    self._refresh_sums()
+                    return row
                 raise ValueError(
                     f"{site_id} {intent} is already kept; a redo is no longer offered")
             take_n = 1 + max((row["take_n"] for row in rows
@@ -210,7 +223,7 @@ class TakeStore:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-            self._refresh_sums(row)
+            self._refresh_sums()
             return row
 
     def _write_audio(self, name: str, data: bytes) -> None:
@@ -219,16 +232,27 @@ class TakeStore:
         staging.write_bytes(data)
         staging.replace(target)
 
-    def _refresh_sums(self, row: Mapping[str, object]) -> None:
-        """Add the take's line to ``SHA256SUMS``, kept sorted by file name."""
+    def listed(self) -> dict[str, str]:
+        """``SHA256SUMS`` as file name -> digest (an absent file is empty)."""
         target = self.out_dir / "SHA256SUMS"
+        if not target.exists():
+            return {}
         listed: dict[str, str] = {}
-        if target.exists():
-            for line in target.read_text(encoding="utf-8").splitlines():
-                digest, separator, name = line.partition("  ")
-                if separator:
-                    listed[name] = digest
-        listed[row["audio_filename"]] = row["sha256"]
+        for line in target.read_text(encoding="utf-8").splitlines():
+            digest, separator, name = line.partition("  ")
+            if separator:
+                listed[name] = digest
+        return listed
+
+    def _refresh_sums(self) -> None:
+        """Rewrite ``SHA256SUMS`` from the log's rows, sorted by file name.
+
+        The rows are the authority, not the directory: a row's line is written even when its
+        WAV is missing or changed, so :func:`verify_sums` names the damage instead of the log
+        hiding it, and a stray WAV with no row stays unlisted.
+        """
+        listed = {row["audio_filename"]: row["sha256"] for row in self.rows()}
+        target = self.out_dir / "SHA256SUMS"
         staging = target.with_name(target.name + ".part")
         staging.write_text("".join(f"{listed[name]}  {name}\n" for name in sorted(listed)),
                            encoding="utf-8")

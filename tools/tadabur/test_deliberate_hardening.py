@@ -16,7 +16,7 @@ import pytest
 
 from tadabur.audit_http import serve
 from tadabur.deliberate_sites import read_sites, worklist
-from tadabur.deliberate_takes import TakeStore
+from tadabur.deliberate_takes import TakeStore, verify_sums
 from tadabur.deliberate_takes_ui import DeliberateHandler, DeliberateSession
 
 from .test_counterfactual_record_ui import browser_wav
@@ -110,3 +110,43 @@ def test_a_redo_is_sent_as_false_and_is_not_kept(capture):
     status, reply = _post(connection, "?device=mic&kept=false")
     assert status == 200 and reply["row"]["kept"] is False
     assert reply["progress"] == {"takes": 2, "kept": 0}
+
+
+def test_a_lost_checksum_write_is_completed_by_the_retry(tmp_path, monkeypatch):
+    store = TakeStore(tmp_path / "takes")
+    original = TakeStore._refresh_sums
+    calls = {"n": 0}
+
+    def flaky(self):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("No space left on device")
+        return original(self)
+
+    monkeypatch.setattr(TakeStore, "_refresh_sums", flaky)
+    with pytest.raises(OSError):
+        store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)
+    # The row and audio are durable; the retry repairs the sums and lands on that take,
+    # whatever the second request's kept flag says.
+    row = store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), False)
+    assert (row["take_n"], row["kept"]) == (1, True)
+    assert verify_sums(store.out_dir) == []
+    assert len(store.rows()) == 1
+
+
+def test_a_restart_repairs_a_lost_checksum_write_from_the_log(tmp_path, monkeypatch):
+    store = TakeStore(tmp_path / "takes")
+
+    def broken(self):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(TakeStore, "_refresh_sums", broken)
+    with pytest.raises(OSError):
+        store.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)
+    monkeypatch.undo()
+    resumed = TakeStore(tmp_path / "takes")
+    assert verify_sums(resumed.out_dir) == []
+    (row,) = resumed.rows()
+    assert (resumed.out_dir / row["audio_filename"]).is_file()
+    with pytest.raises(ValueError):
+        resumed.save_take("mid_word:2:255:7", "correct", 1, "mic", browser_wav(1.0), True)

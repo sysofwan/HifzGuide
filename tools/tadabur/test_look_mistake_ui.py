@@ -341,6 +341,16 @@ def test_the_page_keeps_the_english_chrome_ltr_and_only_the_ayah_rtl(server):
         assert attribute(tags, ident=ident)["dir"] == "auto", ident
 
 
+def test_the_footer_offers_next_only_and_no_save_button(server):
+    """Owner: "lets have 'Next' button also save the current input. Save button is not
+    necessary" — Next is the one commit control on the page."""
+    status, page = call(server, "GET", "/")
+    assert status == 200
+    tags = parsed_tags(page.decode("utf-8"))
+    assert "save" not in [attrs.get("id") for _, attrs in tags]
+    assert attribute(tags, ident="next")["title"].startswith("Save")
+
+
 def test_the_command_line_takes_the_files_a_port_and_a_host(tmp_path):
     args = build_parser().parse_args([
         "--worklist", "w", "--snips", "s", "--order", "o", "--wav-dir", "d",

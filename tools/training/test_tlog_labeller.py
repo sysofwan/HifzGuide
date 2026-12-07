@@ -1,16 +1,21 @@
 """The per-word tlog labeller's rule engine on synthetic posteriors (PRD #333 S3, issue #342).
 
 ``tlog_labeller.label_item(log_posteriors, reference, offsets, *, pauses=(), unsure_margin,
-flipped, max_sukun_frames)`` aligns the reference to the base teacher's posteriors of one item
-(``[T, 43]``, or ``[T, 44]`` student posteriors, read through the grading fold like the #338
-dial), gives every word one rule, and returns the item's record body, a ``dict``:
+flipped, max_sukun_frames, agreed_classes)`` aligns the reference to the base teacher's
+posteriors of one item (``[T, 43]``, or ``[T, 44]`` student posteriors, read through the grading
+fold like the #338 dial), gives every word one rule, and returns the item's record body, a
+``dict``. ``agreed_classes`` is one class per frame from
+:func:`training.tlog_flip.agreed_classes`; this file feeds it an all-agree single window, and
+``test_tlog_labeller_agreement.py`` pins the rule. The tests below assert:
 
 * ``status`` ``"labelled"`` or ``"skipped"``, ``skip_reason`` (``None`` when labelled) and
   ``frames`` (T, the clip's 40 ms lattice length);
 * ``words``: one dict per word with exactly ``rule``, ``margin`` (the #338 margin), ``flipped``,
   ``ops`` (``[op, reference_index, reference_char, heard_char]``, in reference order) and
-  ``sites`` (``[reference_index, sukun_case, outcome]``); indexes are into ``reference`` as given,
-  spaces included, because the phonetizer's realized references keep them;
+  ``sites``: ``[reference_index, sukun_case, outcome]`` for each sukun site, and
+  ``[reference_index, "sub", "labelled"|"sub_no_window_spike"]`` for each ``sub_*`` op of an
+  ``unsure`` word; indexes are into ``reference`` as given, spaces included, because the
+  phonetizer's realized references keep them;
 * ``terms``: ``{"sub": runs, "sukun": runs, "blank": runs}``, each a sorted list of **maximal**
   ``[start_frame, n_frames, class_id]`` runs on the clip's lattice. There is no ``omit`` term
   anywhere: the owner's omission rule (ADR 0014 §5) is global.
@@ -48,6 +53,7 @@ from tadabur.phoneme_vocab import (
     SUKUN_CHAR,
     SUKUN_ID,
 )
+from training import tlog_flip as tf
 from training import tlog_labeller as tl
 from training.confidence_dial import word_margins
 
@@ -90,9 +96,11 @@ def _firm(heard, reference):
 
 def _label(frames, reference, offsets, *, flipped=None, tau=TAU, cap=CAP, pauses=(), classes=NUM_PHONEME_CLASSES):
     flipped = [False] * (len(offsets) - 1) if flipped is None else flipped
+    posteriors = _posteriors(*frames, classes=classes)
     return tl.label_item(
-        _posteriors(*frames, classes=classes), reference, offsets,
+        posteriors, reference, offsets,
         pauses=pauses, unsure_margin=tau, flipped=flipped, max_sukun_frames=cap,
+        agreed_classes=tf.agreed_classes(len(frames), [(0, posteriors)]),
     )
 
 
@@ -366,7 +374,8 @@ def test_a_word_that_does_not_agree_gets_no_sukun_labels_only_its_substitution()
     body = _label(frames, SUKUN_REFERENCE, SUKUN_OFFSETS)
 
     assert _rules(body) == ["unsure", "agree"]
-    assert body["words"][0]["sites"] == [[NOON_SITE, "wasl_final", "word_not_agree"]]
+    assert body["words"][0]["sites"] == [[NOON_SITE, "wasl_final", "word_not_agree"],
+                                         [1, "sub", "labelled"]]
     assert body["terms"] == {"sub": [[3, 1, PHONEME_CHAR_TO_ID[FATHA]]], "sukun": [], "blank": []}
 
 
@@ -523,16 +532,20 @@ def test_an_inserted_haraka_after_the_last_label_masks_the_word():
 
 
 def test_no_frames_at_all_skips_as_too_few_frames():
-    body = tl.label_item(np.zeros((0, NUM_PHONEME_CLASSES)), "بَ", (0, 2),
-                         unsure_margin=TAU, flipped=[False], max_sukun_frames=CAP)
+    posteriors = np.zeros((0, NUM_PHONEME_CLASSES))
+    body = tl.label_item(posteriors, "بَ", (0, 2), unsure_margin=TAU, flipped=[False],
+                         max_sukun_frames=CAP,
+                         agreed_classes=tf.agreed_classes(0, [(0, posteriors)]))
 
     assert (body["status"], body["skip_reason"]) == ("skipped", "too_few_frames")
     assert (body["frames"], body["words"], body["terms"]) == (0, [], NO_TERMS)
 
 
 def test_nonfinite_posteriors_skip_as_nonfinite_margin():
-    body = tl.label_item(np.full((4, NUM_PHONEME_CLASSES), np.nan), "بَ", (0, 2),
-                         unsure_margin=TAU, flipped=[False], max_sukun_frames=CAP)
+    # the whole-clip guard skips before any window agreement is read, so the shape is all it needs
+    posteriors = np.full((4, NUM_PHONEME_CLASSES), np.nan)
+    body = tl.label_item(posteriors, "بَ", (0, 2), unsure_margin=TAU, flipped=[False],
+                         max_sukun_frames=CAP, agreed_classes=np.zeros(4, dtype=np.int64))
 
     assert (body["status"], body["skip_reason"]) == ("skipped", "nonfinite_margin")
     assert (body["frames"], body["words"], body["terms"]) == (4, [], NO_TERMS)
@@ -545,7 +558,8 @@ def test_sparse_posteriors_with_negative_infinity_are_labelled():
         posteriors[frame, _id(char)] = 0.0
 
     body = tl.label_item(posteriors, "بَن", (0, 3), unsure_margin=TAU,
-                         flipped=[False], max_sukun_frames=CAP)
+                         flipped=[False], max_sukun_frames=CAP,
+                         agreed_classes=tf.agreed_classes(6, [(0, posteriors)]))
 
     assert (body["status"], body["skip_reason"]) == ("labelled", None)
     assert _rules(body) == ["agree"]

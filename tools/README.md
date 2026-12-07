@@ -58,13 +58,15 @@ explicitly exported `HIFZ_HARNESS_WORKERS` is respected as given. The
 coverage tests share one `xdist_group`, so `--all` uses `--dist loadgroup`; the merge tiers use
 `worksteal`.
 
-**Node.js (v18+) is a test dependency.** The listening UI's page script is behaviourally tested
-by running the served `<script type="module">` itself
-(`tadabur/followalong_audit/test_followalong_ui_page_script.py`): Python extracted the script and
-runs it under `node` with a DOM stub, because the page's verdict selection cannot be exercised
-over HTTP. A missing `node` **fails** that test rather than skipping it — skipping would let the
-page's only behavioural regression go green with the bug restored. The Mac has it through `fnm`
-(`node --version`); the cuda-dev box has none, so run the suite (or at least that test) on the
+**Node.js (v18+) is a test dependency.** Two pages are behaviourally tested by running the
+served script itself: the listening UI's verdict selection
+(`tadabur/followalong_audit/test_followalong_ui_page_script.py`) and the deliberate-takes
+capture page's transitions — navigation guards, the scheduled order and keep/redo/discard
+(`tadabur/test_deliberate_capture_page.py`). Python extracts each script and runs it under
+`node` with a DOM stub, because neither page's state machine can be exercised over HTTP. A
+missing `node` **fails** those tests rather than skipping them — skipping would let the page's
+only behavioural regression go green with the bug restored. The Mac has it through `fnm`
+(`node --version`); the cuda-dev box has none, so run the suite (or at least those tests) on the
 Mac, or install Node 18+ there.
 
 ## Python Scripts

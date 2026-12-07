@@ -158,6 +158,43 @@ class UnphraseableRow(ValueError):
     refuses, so one bad row never aborts a whole slice's draw."""
 
 
+def reference_from_ident(facts: Mapping) -> tuple[str, list[int], list[bool]]:
+    """One identification fact's realized ``(reference, word_offsets, tanween)``.
+
+    ``facts`` is an ident-tree row: ``assigned_label``, a 1-based inclusive word span
+    ``word_from..word_to`` and ``straddles`` (:func:`tadabur.tlog_ident._word_at`). The span's
+    Uthmani words are phonetized by :func:`tadabur.waqf_segments.hafs_segment_reference`, the
+    one source the truth panel and the #342 labeller share.
+
+    Raises :class:`UnphraseableRow` before the phonetizer sees a word when the row has no
+    single-ayah reference (no label or span, a straddle, or a span outside the ayah), and after
+    it when the phonetizer refuses the window.
+    """
+    from .listening_session import uthmani_tanween  # lazy: quran-transcript
+    from .waqf_segments import hafs_segment_reference, uthmani_words
+
+    label, word_from, word_to = (
+        facts["assigned_label"], facts["word_from"], facts["word_to"]
+    )
+    if label is None or word_from is None or word_to is None or facts["straddles"]:
+        raise UnphraseableRow(f"no single-ayah reference: label {label!r}, "
+                              f"words {word_from}..{word_to}")
+    words = uthmani_words(label)
+    if not 1 <= word_from <= word_to <= len(words):
+        raise UnphraseableRow(f"word window {word_from}..{word_to} is outside "
+                              f"{label}'s {len(words)} words")
+    window = words[word_from - 1:word_to]
+    try:
+        reference, offsets = hafs_segment_reference()(window)
+        tanween = uthmani_tanween()(label)[word_from - 1:word_to]
+    except (KeyError, IndexError, ValueError) as error:
+        # The phonetizer refuses a few ayat (quran-transcript 0.5.2 raises on some mappings,
+        # ``hafs_phonetizer.phonetize`` on text outside its alphabet). One such window must
+        # cost its row, not the whole slice's draw.
+        raise UnphraseableRow(f"the words are not phonetizable: {error!r}") from error
+    return reference, list(offsets), list(tanween)
+
+
 def _skip_reason(row: Mapping, decodes: Mapping[tuple, str]) -> str | None:
     """Why the look row yields no item, or ``None`` when it does."""
     if row.get("straddles"):
@@ -459,15 +496,13 @@ def _bound_label_files(fresh_dir: Path, repo: Path) -> dict[str, str]:
     return bound
 
 
-def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
-                    look_rows: Sequence[Mapping], bound: Mapping[str, str],
-                    repo: Path = ROOT) -> list[dict]:
-    """Refuse decode/ident inputs the fresh slice's producer does not bind, and cite them.
+def _checked_ident(ident_dir: Path, role: str,
+                   bound: Mapping[str, str]) -> list[dict]:
+    """Refuse an identification tree the fresh slice's producer does not bind, and cite it.
 
-    The ident tree's files must be among the fresh producer's label files with matching
-    digests; the identification run must bind the decode files it read; and the decode rows
-    must be exactly the look manifest's rows, with the same clip digests."""
-    tlog_fresh._require_decode_producer(Path(decodes_dir), (role,))
+    Both the identification run's own record and the committed fresh slice's label files must
+    carry each tree's digest: the tree is scratch, and its word windows decide every reference
+    a panel or a snip is aligned on."""
     _, ident_digests = tlog_fresh._ident_producer(Path(ident_dir))
     ident_paths = sorted((Path(ident_dir) / role).glob("*.jsonl.gz"))
     if not ident_paths:
@@ -479,6 +514,20 @@ def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
         if bound and bound.get(str(tree.resolve())) != digest:
             raise ValueError(f"{tree}: the fresh slice's producer does not bind this "
                              "identification tree")
+    return [{"role": f"{role}.ident", "path": str(tree), "sha256": sha256_file(tree)}
+            for tree in ident_paths]
+
+
+def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
+                    look_rows: Sequence[Mapping], bound: Mapping[str, str],
+                    repo: Path = ROOT) -> list[dict]:
+    """Refuse decode/ident inputs the fresh slice's producer does not bind, and cite them.
+
+    The ident tree's files must be among the fresh producer's label files with matching
+    digests; the identification run must bind the decode files it read; and the decode rows
+    must be exactly the look manifest's rows, with the same clip digests."""
+    tlog_fresh._require_decode_producer(Path(decodes_dir), (role,))
+    citations = _checked_ident(ident_dir, role, bound)
     record = json.loads((Path(ident_dir) / lineage.FILENAME).read_text(encoding="utf-8"))
     bound_decodes = {str(_path_at(entry["path"], repo)): entry["sha256"]
                      for entry in record.get("data_slices") or ()
@@ -500,8 +549,7 @@ def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
     return [
         *[{"role": f"{role}.decodes", "path": str(tree), "sha256": sha256_file(tree)}
           for tree in decodes_paths],
-        *[{"role": f"{role}.ident", "path": str(tree), "sha256": sha256_file(tree)}
-          for tree in ident_paths],
+        *citations,
         {"role": f"{role}.decode-meta", "path": str(decode_meta),
          "sha256": sha256_file(decode_meta)},
     ]
@@ -597,9 +645,6 @@ def _look_inputs(decodes_dir: Path, ident_dir: Path, look_rows: Sequence[Mapping
     (``<decodes-dir>/fresh.look``): its rows alone carry ``spans``. The labels and word windows
     come from the **identification** tree (``<ident-dir>/fresh.look``); the two are joined on
     the row key. Both producers are checked (:func:`_checked_inputs`)."""
-    from .listening_session import uthmani_tanween  # lazy: quran-transcript
-    from .waqf_segments import hafs_segment_reference, uthmani_words
-
     role = tlog_fresh.FRESH_ROLES[0]
     citations = _checked_inputs(decodes_dir, ident_dir, role, look_rows, bound, repo=repo)
     decoded = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(decodes_dir)),
@@ -607,35 +652,16 @@ def _look_inputs(decodes_dir: Path, ident_dir: Path, look_rows: Sequence[Mapping
     ident = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(ident_dir)),
                         "fresh ident tree")
     decodes = {key: row["spans"] for key, row in decoded.items() if row.get("spans") is not None}
-    realized = hafs_segment_reference()
-    tanween_of = uthmani_tanween()
 
     def reference_of(row: Mapping) -> tuple:
         key = tlog_pool.row_key(row)
         facts = ident.get(key)
         if facts is None:
             raise UnphraseableRow(f"{key} is not in the fresh ident tree")
-        label, word_from, word_to = (facts["assigned_label"], facts["word_from"],
-                                     facts["word_to"])
-        if label is None or word_from is None or word_to is None or facts["straddles"]:
-            raise UnphraseableRow(f"{key} has no single-ayah reference: label {label!r}, "
-                                  f"words {word_from}..{word_to}")
-        # The ident tree's span is 1-based and inclusive (`tlog_ident._word_at`); a window
-        # outside the ayah is a bad row, never a silently shorter one.
-        words = uthmani_words(label)
-        if not 1 <= word_from <= word_to <= len(words):
-            raise UnphraseableRow(f"{key}'s word window {word_from}..{word_to} is outside "
-                                  f"{label}'s {len(words)} words")
-        window = words[word_from - 1:word_to]
         try:
-            reference, offsets = realized(window)
-            tanween = tanween_of(label)[word_from - 1:word_to]
-        except (KeyError, IndexError, ValueError) as error:
-            # The phonetizer refuses a few ayat (quran-transcript 0.5.2 raises on some
-            # mappings, ``hafs_phonetizer.phonetize`` on text outside its alphabet). One such
-            # window must cost its row, not the whole slice's draw.
-            raise UnphraseableRow(f"{key}'s words are not phonetizable: {error!r}") from error
-        return reference, offsets, tanween
+            return reference_from_ident(facts)
+        except UnphraseableRow as error:
+            raise UnphraseableRow(f"{key}: {error}") from error
 
     return decodes, reference_of, citations
 

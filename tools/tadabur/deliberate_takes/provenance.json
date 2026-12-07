@@ -1,0 +1,19 @@
+{
+ "data_slices": [
+  {
+   "input": "quran-transcript Uthmani words and Hafs phonetizer"
+  },
+  {
+   "scope": "juz 1-3 (1:1-3:92) and juz 29-30 (67:1-114:6)"
+  }
+ ],
+ "kind": "deliberate-takes-site-list",
+ "label_files": [
+  {
+   "path": "tools/tadabur/deliberate_takes/sites.jsonl",
+   "sha256": "0683bf792074a880f3af712500ee852a70725e2c27f1750e383018054dbabb4f"
+  }
+ ],
+ "parents": [],
+ "source": ""
+}

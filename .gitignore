@@ -79,6 +79,16 @@ wandb/
 !tools/tadabur/followalong_audit/s5_draw/pilot.jsonl
 !tools/tadabur/followalong_audit/s5_draw/main.jsonl
 !tools/tadabur/followalong_audit/s5_draw/verdicts.jsonl
+# The look-mistake draw (#380): the blind worklist, the key with its strata and both models'
+# grades, the served order and the snips sidecar (the rule above). The allocation and the draw
+# manifest are plain JSON; the owner's verdicts are human data and are tracked like every label.
+!tools/tadabur/look_mistake/key.jsonl
+!tools/tadabur/look_mistake/worklist.jsonl
+!tools/tadabur/look_mistake/order.jsonl
+!tools/tadabur/look_mistake/verdicts.jsonl
+# The look-mistake sitting's rows (#380), written after it: the clean fine-tune's real-mistake
+# catch set, each row bound to its drawn word and provenance.
+!tools/tadabur/truth_sites/tlog_mistakes.jsonl
 # Ship A (#126): its mined sites (definitions with provenance), the #61 worklist and the random
 # word sample it asks, each frozen by checksum in ship_a/worklist.summary.json.
 !tools/tadabur/ship_a/sites.jsonl
@@ -273,3 +283,10 @@ tools/tadabur/aug_readout/restricted/
 !tools/tadabur/followalong_audit/app_arm/*.jsonl
 !tools/tadabur/followalong_audit/app_arm/*.jsonl.gz
 !tools/tadabur/followalong_audit/app_arm/traces/*.jsonl.gz
+# Deliberate takes (#341): the owner's dropped-vowel recordings. The audio is the owner's
+# voice and this is a public repo, so it never enters git — it lives on the NAS with a second
+# copy on the Mac, verified by the committed SHA256SUMS. The site list drawn before recording
+# and the append-only take log are the tracked data; `*.jsonl` is ignored by default.
+tools/tadabur/deliberate_takes/**/*.wav
+!tools/tadabur/deliberate_takes/sites.jsonl
+!tools/tadabur/deliberate_takes/takes.jsonl

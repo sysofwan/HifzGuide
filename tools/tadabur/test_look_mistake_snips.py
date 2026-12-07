@@ -36,6 +36,7 @@ Contract this file pins (``tadabur.look_mistake_snips``)
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 
 import numpy as np
@@ -159,6 +160,30 @@ def test_the_ayah_index_places_no_word_in_a_window_record_but_the_window_index_d
                                    [record()])
     assert [snip.snip_source for snip in right] == [word_snips.ALIGNMENT]
     assert right[0].start_sample < 2 * 16_000 * 5 and right[0].end_sample <= 16_000 * 20
+
+
+def test_stage_decodes_the_unclean_mp4_aac_container(tmp_path):
+    """53 of the drawn words are unclean, whose clips are MP4/AAC behind ``.wav`` paths; the
+    stage must read them with the decoder the #378 manifests used, not soundfile alone."""
+    import soundfile as sf
+
+    from tadabur.look_mistake_snips import stage
+    from tadabur.test_tlog_pass1 import mp4_aac
+
+    data = mp4_aac()
+    digest = hashlib.sha256(data).hexdigest()
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    (clips / f"{digest}.audio").write_bytes(data)
+    worklist = tmp_path / "worklist.jsonl"
+    worklist.write_text(json.dumps(worklist_row("a1", 0, digest=digest)) + "\n", encoding="utf-8")
+    manifest = stage(worklist=worklist, clip_cache=clips, wav_dir=tmp_path / "wav",
+                     manifest=tmp_path / "manifest.jsonl.gz")
+    with gzip.open(manifest, "rt", encoding="utf-8") as handle:
+        (entry,) = [json.loads(line) for line in handle if line.strip()]
+    assert entry["audio_sha256"] == digest and entry["samples"] > 0
+    wav, rate = sf.read(tmp_path / "wav" / f"{digest}.wav")
+    assert rate == 16_000 and len(wav) == entry["samples"]
 
 
 def test_the_fallback_rate_of_a_window_draw_is_reported(tmp_path):

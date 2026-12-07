@@ -40,7 +40,10 @@ from pathlib import Path
 
 import numpy as np
 
+from tadabur.audio import TARGET_SAMPLE_RATE
+from tadabur.tlog_index import sha256_file
 from tadabur.tlog_mining.word_times import build_record
+from tadabur.tlog_pool import default_audio
 from tadabur.word_snips import placements, report as snips_report, write_snips
 
 #: The ident tree's role for the fresh.look slice.
@@ -102,6 +105,18 @@ def snip_inputs(worklist: Sequence[Mapping], key: Sequence[Mapping]) -> list[dic
 
 # --- the cuda-dev alignment ---------------------------------------------------------------------
 
+def clip_samples(path: Path, digest: str) -> np.ndarray:
+    """The clip's mono 16 kHz samples, its bytes' sha256 checked against the worklist's.
+
+    The decoder is :func:`tadabur.tlog_pool.default_audio`, the one the #378 manifests were
+    decoded with: tlog's unclean split ships MP4/AAC behind ``.wav`` paths, which soundfile
+    alone refuses.
+    """
+    if sha256_file(path) != digest:
+        raise ValueError(f"{path}: its sha256 is not the worklist's audio_sha256")
+    return default_audio(path.read_bytes())
+
+
 def _read_jsonl(path: Path) -> list[dict]:
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8") as handle:
@@ -144,10 +159,8 @@ def _window_windows(worklist: Sequence[Mapping], ident: Sequence[Mapping],
 def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: Path) -> Path:
     """Align every drawn clip's window with the base teacher and write its word-time records."""
     from tadabur import tlog_eval_decode as ted
-    from tadabur.audio import TARGET_SAMPLE_RATE, decode_to_mono_16k
     from tadabur.tlog_ident_decode import load_decoder
     from tadabur.tlog_pool import read_ident_tree
-    from tadabur.tlog_index import sha256_file
     from tadabur.waqf_segments import hafs_segment_reference, uthmani_words
 
     rows = _read_jsonl(Path(worklist))
@@ -170,10 +183,8 @@ def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: 
         path = ted.clip_path(Path(clip_cache), row["audio_sha256"])
         if not path.is_file():
             raise ValueError(f"{row['id']}: the clip cache has no {path.name}")
-        if sha256_file(path) != row["audio_sha256"]:
-            raise ValueError(f"{path}: its sha256 is not the worklist's audio_sha256")
         reference, offsets = reference_of(window)
-        samples = decode_to_mono_16k(path.read_bytes())
+        samples = clip_samples(path, row["audio_sha256"])
         (log_posteriors,) = decoder.span_log_posteriors([samples])
         look_row = {**row, "assigned_label": label, "audio_path": row["audio_filename"]}
         records.append(window_record(look_row, reference=reference, offsets=offsets,
@@ -208,9 +219,6 @@ def stage(*, worklist: Path, clip_cache: Path, wav_dir: Path, manifest: Path) ->
     """Decode each drawn clip to a 16 kHz mono WAV and write the digest manifest beside it."""
     import soundfile as sf
 
-    from tadabur.audio import TARGET_SAMPLE_RATE, decode_to_mono_16k
-    from tadabur.tlog_index import sha256_file
-
     wav_dir = Path(wav_dir)
     wav_dir.mkdir(parents=True, exist_ok=True)
     rows = _read_jsonl(Path(worklist))
@@ -219,9 +227,7 @@ def stage(*, worklist: Path, clip_cache: Path, wav_dir: Path, manifest: Path) ->
         source = Path(clip_cache) / f"{digest}.audio"
         if not source.is_file():
             raise ValueError(f"the clip cache has no {source.name}")
-        if sha256_file(source) != digest:
-            raise ValueError(f"{source}: its sha256 is not the worklist's audio_sha256")
-        samples = decode_to_mono_16k(source.read_bytes())
+        samples = clip_samples(source, digest)
         target = wav_dir / f"{digest}.wav"
         sf.write(str(target), samples, TARGET_SAMPLE_RATE, subtype="PCM_16")
         entries.append({"audio_sha256": digest, "wav_sha256": sha256_file(target),

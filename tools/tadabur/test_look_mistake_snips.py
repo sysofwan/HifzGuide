@@ -43,9 +43,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tadabur import word_snips
-from tadabur.look_mistake_snips import snip_inputs, spaceless, window_record
+from tadabur import tlog_ident, word_snips
+from tadabur.look_mistake_snips import (
+    align,
+    bound_ident_files,
+    snip_inputs,
+    spaceless,
+    window_record,
+)
 from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, PHONEME_CHAR_TO_ID
+from tadabur.waqf_segments import uthmani_words
 
 REFERENCE = "بت تتثج ح"
 OFFSETS = [0, 3, 8, 9]
@@ -161,6 +168,74 @@ def test_the_ayah_index_places_no_word_in_a_window_record_but_the_window_index_d
                                    [record()])
     assert [snip.snip_source for snip in right] == [word_snips.ALIGNMENT]
     assert right[0].start_sample < 2 * 16_000 * 5 and right[0].end_sample <= 16_000 * 20
+
+
+def _write_rows(rows: list[dict], path: Path) -> Path:
+    path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                    encoding="utf-8")
+    return path
+
+
+def _draw_slice(tmp_path, *, word_from: int = 1, word_to: int = 3,
+                bind: bool = True) -> tuple[Path, Path, Path, Path]:
+    """One drawn word of 1:2, its key, and an ident tree (plus its producer and the slice)."""
+    ident = tmp_path / "ident"
+    (ident / "fresh.look").mkdir(parents=True)
+    tree = ident / "fresh.look" / "clean.jsonl.gz"
+    row = {"split": "clean", "shard_file": "clean-00002-of-00411", "row": 23,
+           "assigned_label": "1:2", "word_from": word_from, "word_to": word_to,
+           "straddles": False}
+    with gzip.open(tree, "wt", encoding="utf-8") as sink:
+        sink.write(json.dumps(row) + "\n")
+    digest = hashlib.sha256(tree.read_bytes()).hexdigest()
+    (ident / "provenance.json").write_text(json.dumps({
+        "kind": "label", "source": "tlog",
+        "parents": [{"name": "muaalem-base", "hub_revision": tlog_ident.BASE_REVISION}],
+        "label_files": [{"path": str(tree.resolve()), "sha256": digest}]}), encoding="utf-8")
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / "provenance.json").write_text(json.dumps({
+        "label_files": [{"path": str(tree.resolve()),
+                         "sha256": digest if bind else "00" * 32}]}), encoding="utf-8")
+    words = uthmani_words("1:2")
+    worklist = _write_rows([{
+        "id": "a1", "split": "clean", "shard_file": "clean-00002-of-00411", "row": 23,
+        "audio_filename": "1_2_100.flac", "audio_sha256": DIGEST, "start_sample": 0,
+        "end_sample": 16_000, "surah_ayah": "1:2", "word_index": 1, "word": words[1]}],
+        tmp_path / "worklist.jsonl")
+    key = _write_rows([{"id": "a1", "window_index": 1,
+                        "key": "clean:clean-00002-of-00411:23"}], tmp_path / "key.jsonl")
+    return worklist, key, ident, fresh
+
+
+def test_the_ident_tree_must_be_the_fresh_slices_binding(tmp_path):
+    _, _, ident, fresh = _draw_slice(tmp_path)
+    digest = hashlib.sha256((ident / "fresh.look" / "clean.jsonl.gz").read_bytes()).hexdigest()
+    (citation,) = bound_ident_files(ident, fresh_dir=fresh)
+    assert (citation["role"], citation["sha256"]) == ("fresh.look.ident", digest)
+    (fresh / "provenance.json").write_text(json.dumps({"label_files": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="binds no label files"):
+        bound_ident_files(ident, fresh_dir=fresh)
+    (fresh / "provenance.json").write_text(json.dumps({"label_files": [
+        {"path": str((ident / "fresh.look" / "clean.jsonl.gz").resolve()),
+         "sha256": "00" * 32}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not bind"):
+        bound_ident_files(ident, fresh_dir=fresh)
+
+
+def test_align_refuses_a_tree_the_fresh_slice_does_not_bind(tmp_path):
+    worklist, key, ident, fresh = _draw_slice(tmp_path, bind=False)
+    with pytest.raises(ValueError, match="does not bind"):
+        align(worklist=worklist, key=key, ident_dir=ident, clip_cache=tmp_path / "clips",
+              out=tmp_path / "word_times.jsonl.gz", fresh_dir=fresh)
+
+
+def test_align_refuses_a_same_size_window_shifted_off_the_drawn_word(tmp_path):
+    """2..4 is as long as 1..3: only the draw's own indexes catch the shifted word."""
+    worklist, key, ident, fresh = _draw_slice(tmp_path, word_from=2, word_to=4)
+    with pytest.raises(ValueError, match="starts elsewhere"):
+        align(worklist=worklist, key=key, ident_dir=ident, clip_cache=tmp_path / "clips",
+              out=tmp_path / "word_times.jsonl.gz", fresh_dir=fresh)
 
 
 def test_cache_fetches_each_drawn_clip_once_and_verifies_it(tmp_path, monkeypatch):

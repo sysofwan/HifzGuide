@@ -125,6 +125,24 @@ def _read_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in handle if line.strip()]
 
 
+def bound_ident_files(ident_dir: Path, *, fresh_dir: Path | None = None) -> list[dict]:
+    """The ident tree's cited files, refused unless the committed fresh slice binds them.
+
+    The tree is scratch and its word windows decide which word every snip highlights, so its
+    files must be the ones the fresh producer recorded (:func:`truth_panel._checked_ident`).
+    ``fresh_dir`` is the slice directory whose ``provenance.json`` holds the bindings; the
+    committed ``fresh.look`` directory by default.
+    """
+    from tadabur import truth_panel
+    from training.confidence_dial_fresh import LOOK_PATH
+
+    fresh_dir = Path(fresh_dir) if fresh_dir is not None else LOOK_PATH.parent
+    bound = truth_panel._bound_label_files(fresh_dir, truth_panel.ROOT)
+    if not bound:
+        raise ValueError(f"{fresh_dir} binds no label files: the ident tree cannot be checked")
+    return truth_panel._checked_ident(Path(ident_dir), ROLE, bound)
+
+
 def cache(*, worklist: Path, clip_cache: Path, shard_cache: Path) -> dict:
     """Fetch the drawn clips into the clip cache, one pass over the shards they come from.
 
@@ -155,16 +173,22 @@ def _write_jsonl_gz(rows: Sequence[Mapping], path: Path) -> None:
         sink.write(body.encode("utf-8"))
 
 
-def _window_windows(worklist: Sequence[Mapping], ident: Sequence[Mapping],
+def _window_windows(worklist: Sequence[Mapping], keyed: Mapping[str, Mapping],
+                    ident: Sequence[Mapping],
                     uthmani_words) -> dict[str, tuple[list[str], str]]:
-    """Each drawn clip's window words and its ayah, from the identification tree."""
+    """Each drawn clip's window words and its ayah, from the identification tree.
+
+    The window's position is checked against the draw, not only its size: the key's window index
+    must land on the worklist's printed word, and that word must be the one the draw names. A
+    same-size window shifted by one passes a length check alone and would align the wrong word.
+    """
     by_key = {(row["split"], row["shard_file"], row["row"]): row for row in ident}
     windows: dict[str, tuple[list[str], str]] = {}
     for row in worklist:
-        key = (row["split"], row["shard_file"], row["row"])
-        facts = by_key.get(key)
+        where = (row["split"], row["shard_file"], row["row"])
+        facts = by_key.get(where)
         if facts is None:
-            raise ValueError(f"{row['id']}: {key} is not in the identification tree")
+            raise ValueError(f"{row['id']}: {where} is not in the identification tree")
         label = facts.get("assigned_label")
         word_from, word_to = facts.get("word_from"), facts.get("word_to")
         words = uthmani_words(label) if label else []
@@ -175,14 +199,27 @@ def _window_windows(worklist: Sequence[Mapping], ident: Sequence[Mapping],
         if label != row["surah_ayah"]:
             raise ValueError(f"{row['id']}: the ident tree says {label}, the worklist "
                              f"{row['surah_ayah']}")
+        window_index, printed_index = int(keyed[row["id"]]["window_index"]), int(row["word_index"])
+        if word_from - 1 + window_index != printed_index:
+            raise ValueError(f"{row['id']}: the draw's printed word {printed_index} is window "
+                             f"word {window_index}, but the ident window {label} "
+                             f"{word_from}..{word_to} starts elsewhere")
+        if words[printed_index] != row["word"]:
+            raise ValueError(f"{row['id']}: printed word {printed_index} is "
+                             f"{words[printed_index]!r}, not the draw's {row['word']!r}")
         windows[row["id"]] = (words[word_from - 1:word_to], label)
     return windows
 
 
-def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: Path) -> Path:
-    """Align every drawn clip's window with the base teacher and write its word-time records."""
+def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: Path,
+          fresh_dir: Path | None = None) -> Path:
+    """Align every drawn clip's window with the base teacher and write its word-time records.
+
+    The identification tree must be the fresh producer's binding and each window must land on
+    the draw's printed word (:func:`bound_ident_files`, :func:`_window_windows`); both checks
+    run before the teacher is loaded, so a stale or shifted tree costs no GPU time.
+    """
     from tadabur import tlog_eval_decode as ted
-    from tadabur.tlog_ident_decode import load_decoder
     from tadabur.tlog_pool import read_ident_tree
     from tadabur.waqf_segments import hafs_segment_reference, uthmani_words
 
@@ -190,9 +227,12 @@ def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: 
     keyed = _by_id(_read_jsonl(Path(key)), "key")
     if set(keyed) != {row["id"] for row in rows}:
         raise ValueError("the worklist and the key do not pair up: the draw is not one")
+    bound_ident_files(Path(ident_dir), fresh_dir=fresh_dir)
     ident = read_ident_tree(ROLE, ident_dir=Path(ident_dir))
-    windows = _window_windows(rows, ident, uthmani_words)
+    windows = _window_windows(rows, keyed, ident, uthmani_words)
     reference_of = hafs_segment_reference()
+    from tadabur.tlog_ident_decode import load_decoder
+
     decoder, _, _ = load_decoder()
     records = []
     for row in rows:
@@ -277,6 +317,9 @@ def build_parser() -> argparse.ArgumentParser:
     align_parser.add_argument("--worklist", type=Path, required=True)
     align_parser.add_argument("--key", type=Path, required=True)
     align_parser.add_argument("--ident-dir", type=Path, required=True)
+    align_parser.add_argument("--fresh-dir", type=Path, default=None,
+                              help="the fresh slice whose provenance binds the ident tree "
+                                   "(default: the committed fresh.look directory)")
     align_parser.add_argument("--clip-cache", type=Path, required=True)
     align_parser.add_argument("--out", type=Path, required=True)
     align_parser.set_defaults(handler=align)

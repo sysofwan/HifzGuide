@@ -459,15 +459,13 @@ def _bound_label_files(fresh_dir: Path, repo: Path) -> dict[str, str]:
     return bound
 
 
-def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
-                    look_rows: Sequence[Mapping], bound: Mapping[str, str],
-                    repo: Path = ROOT) -> list[dict]:
-    """Refuse decode/ident inputs the fresh slice's producer does not bind, and cite them.
+def _checked_ident(ident_dir: Path, role: str,
+                   bound: Mapping[str, str]) -> list[dict]:
+    """Refuse an identification tree the fresh slice's producer does not bind, and cite it.
 
-    The ident tree's files must be among the fresh producer's label files with matching
-    digests; the identification run must bind the decode files it read; and the decode rows
-    must be exactly the look manifest's rows, with the same clip digests."""
-    tlog_fresh._require_decode_producer(Path(decodes_dir), (role,))
+    Both the identification run's own record and the committed fresh slice's label files must
+    carry each tree's digest: the tree is scratch, and its word windows decide every reference
+    a panel or a snip is aligned on."""
     _, ident_digests = tlog_fresh._ident_producer(Path(ident_dir))
     ident_paths = sorted((Path(ident_dir) / role).glob("*.jsonl.gz"))
     if not ident_paths:
@@ -479,6 +477,20 @@ def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
         if bound and bound.get(str(tree.resolve())) != digest:
             raise ValueError(f"{tree}: the fresh slice's producer does not bind this "
                              "identification tree")
+    return [{"role": f"{role}.ident", "path": str(tree), "sha256": sha256_file(tree)}
+            for tree in ident_paths]
+
+
+def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
+                    look_rows: Sequence[Mapping], bound: Mapping[str, str],
+                    repo: Path = ROOT) -> list[dict]:
+    """Refuse decode/ident inputs the fresh slice's producer does not bind, and cite them.
+
+    The ident tree's files must be among the fresh producer's label files with matching
+    digests; the identification run must bind the decode files it read; and the decode rows
+    must be exactly the look manifest's rows, with the same clip digests."""
+    tlog_fresh._require_decode_producer(Path(decodes_dir), (role,))
+    citations = _checked_ident(ident_dir, role, bound)
     record = json.loads((Path(ident_dir) / lineage.FILENAME).read_text(encoding="utf-8"))
     bound_decodes = {str(_path_at(entry["path"], repo)): entry["sha256"]
                      for entry in record.get("data_slices") or ()
@@ -500,8 +512,7 @@ def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
     return [
         *[{"role": f"{role}.decodes", "path": str(tree), "sha256": sha256_file(tree)}
           for tree in decodes_paths],
-        *[{"role": f"{role}.ident", "path": str(tree), "sha256": sha256_file(tree)}
-          for tree in ident_paths],
+        *citations,
         {"role": f"{role}.decode-meta", "path": str(decode_meta),
          "sha256": sha256_file(decode_meta)},
     ]

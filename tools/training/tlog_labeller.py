@@ -25,6 +25,22 @@ strictly between the carrier's last Viterbi frame and the next reference label's
 (the clip's end when none follows). The word's other blank-argmax frames, and the rest of
 those gaps, take the ``blank`` term -- but only if the word got at least one sukun frame.
 Geminate sites and a carrier whose teacher letter is the qalqala ``ڇ`` are skipped and counted.
+
+Every label must also agree with the clean training windows that carry the KL target
+(:func:`training.tlog_flip.agreed_classes`, one grading-fold class per frame or
+:data:`~training.tlog_flip.UNAGREED`):
+
+* sukun filters, never slides -- the first ``max_sukun_frames`` gap frames are candidates,
+  only those whose agreed class is blank are kept, and a rejected frame is not replaced by a
+  later one. A site whose candidates are all rejected is ``no_window_agreement``;
+* ``blank`` frames (the rest of the gap, the word's other blank frames) are kept only where
+  the agreed class is blank;
+* the ``sub`` term snaps to the window spike: per ``sub_*`` op, the candidates are its
+  whole-clip Viterbi frames and their neighbours (+-1) inside the word's frame span, and the
+  reference character is trained on those whose agreed class is the op's heard class. An op
+  with none is counted ``sub_no_window_spike`` and gets no frame.
+
+A word's rule, margin and ops never read the agreement: only where a label lands does.
 """
 
 from __future__ import annotations
@@ -36,6 +52,8 @@ import numpy as np
 
 from tadabur.phoneme_sifat import soft_pair_contrast
 from tadabur.phoneme_vocab import (
+    GRADING_EQUIVALENTS,
+    PHONEME_CHAR_TO_ID,
     PHONEME_ID_TO_CHAR,
     PHONEME_PAD_ID,
     STUDENT_CHAR_TO_ID,
@@ -72,6 +90,7 @@ class _Alignment:
     label_spans: Sequence[tuple[int, int]]
     ordinals: dict[int, int]
     blank_argmax: np.ndarray
+    agreed: np.ndarray
     frames: int
 
     def gap(self, carrier_index: int) -> range:
@@ -93,14 +112,19 @@ def label_item(
     unsure_margin: float,
     flipped: Sequence[bool],
     max_sukun_frames: int,
+    agreed_classes: np.ndarray,
 ) -> dict:
     """One clip's label body: ``status``/``skip_reason``/``frames``, ``words`` and ``terms``.
 
     ``offsets`` are the words' half-open character spans in ``reference`` (spaces included, as
     the phonetizer writes them). ``flipped`` holds one value per word: the real run sets it when
-    the word's graded free decode differs under an augmented or overlapping-window pass.
-    ``unsure_margin`` and ``max_sukun_frames`` have no defaults on purpose -- both are tuned on
-    the look slice, and a silent default would bake a guess into a persisted label set.
+    the word's graded free decode differs under an overlapping-window pass
+    (:func:`training.tlog_flip.flipped_words`). ``agreed_classes`` holds one entry per frame:
+    the grading-fold class every covering clean training window hears, or
+    :data:`training.tlog_flip.UNAGREED` (:func:`training.tlog_flip.agreed_classes`).
+    ``unsure_margin``, ``max_sukun_frames`` and ``agreed_classes`` have no defaults on purpose
+    -- the first two are tuned on the look slice, and a silent default would bake a guess into a
+    persisted label set.
     """
     log_posteriors = np.asarray(log_posteriors, dtype=np.float64)
     if log_posteriors.ndim == 2 and (
@@ -113,6 +137,11 @@ def label_item(
         return _skipped(int(log_posteriors.shape[0]), "nonfinite_margin")
     graded = fold_to_grading(log_posteriors)
     frames = int(graded.shape[0])
+    agreed = np.asarray(agreed_classes, dtype=np.int64)
+    if agreed.ndim != 1 or agreed.shape[0] != frames:
+        raise ValueError(
+            f"agreed_classes must hold one class per frame ({frames}), got shape {agreed.shape}"
+        )
     words = word_char_spans(reference, offsets)
     flipped = list(flipped)
     if len(flipped) != len(words):
@@ -148,6 +177,7 @@ def label_item(
             index: ordinal for ordinal, (index, _, _) in enumerate(positions)
         },
         blank_argmax=graded.argmax(axis=-1) == PHONEME_PAD_ID,
+        agreed=agreed,
         frames=frames,
     )
     sites = sukun_sites(reference, offsets, pauses)
@@ -169,13 +199,15 @@ def label_item(
             label_spans[first_ordinals[number + 1]][0]
             if number + 1 < len(labels) else frames
         )
-        ops = _edit_ops(word_position, _decode(graded[start:decode_end]))
+        ops = _edit_ops(
+            word_position, collapse_ids(graded[start:decode_end].argmax(axis=-1))
+        )
         rule = _rule(ops, margins[number], flipped[number], unsure_margin)
         word_sites, sukun_frames, blank_frames = _sukun_frames(
             char_span, span, rule, flipped[number], sites, alignment, max_sukun_frames
         )
         if rule == UNSURE:
-            _sub_frames(ops, alignment, term_frames["sub"])
+            _sub_frames(ops, alignment, span, term_frames["sub"], word_sites)
         term_frames["sukun"].extend((frame, SUKUN_ID) for frame in sukun_frames)
         term_frames["blank"].extend((frame, PHONEME_PAD_ID) for frame in blank_frames)
         word_records.append(
@@ -213,13 +245,19 @@ def _ctc_minimum_frames(labels: Sequence[int]) -> int:
     return len(labels) + sum(first == second for first, second in zip(labels, labels[1:]))
 
 
-def _decode(graded: np.ndarray) -> list[int]:
-    """Greedy CTC decode of one word's frames: collapse repeats, then drop the blank."""
+def greedy_decode(log_posteriors: np.ndarray) -> list[int]:
+    """The grading fold's greedy CTC decode of a clip's frames: collapse repeats, drop the blank."""
+    return collapse_ids(fold_to_grading(log_posteriors).argmax(axis=-1))
+
+
+def collapse_ids(class_ids: Sequence[int]) -> list[int]:
+    """Greedy CTC collapse of per-frame class ids: consecutive repeats, then the blank."""
     decoded: list[int] = []
     previous = None
-    for class_id in graded.argmax(axis=-1).tolist():
+    for class_id in class_ids:
+        class_id = int(class_id)
         if class_id != previous and class_id != PHONEME_PAD_ID:
-            decoded.append(int(class_id))
+            decoded.append(class_id)
         previous = class_id
     return decoded
 
@@ -295,15 +333,33 @@ def _sub_op(index: int, reference_char: str, heard_id: int) -> list:
 
 
 def _sub_frames(
-    ops: Sequence[list], alignment: _Alignment, frames: list[tuple[int, int]]
+    ops: Sequence[list],
+    alignment: _Alignment,
+    word_span: tuple[int, int],
+    frames: list[tuple[int, int]],
+    sites: list[list],
 ) -> None:
-    """The ``sub`` term on each substitution's Viterbi frames, toward the unfolded reference."""
-    for kind, index, reference_char, _ in ops:
+    """The ``sub`` term snapped to where the windows hear the substituted class.
+
+    Each ``sub_*`` op's anchor is its reference label's whole-clip Viterbi frames; the
+    candidates are the anchor frames and their immediate neighbours (inside the word's frame
+    span), and the reference character is trained on the candidates whose agreed class is the
+    op's heard class. An op with none gets no frame and is reported ``sub_no_window_spike``.
+    """
+    start, end = word_span
+    for kind, index, reference_char, heard_char in ops:
         if kind not in SUB_OPS:
             continue
         first, last = alignment.label_spans[alignment.ordinals[index]]
+        heard = PHONEME_CHAR_TO_ID[GRADING_EQUIVALENTS.get(heard_char, heard_char)]
+        matched = [
+            frame
+            for frame in range(max(start, first - 1), min(end, last + 2))
+            if alignment.agreed[frame] == heard
+        ]
         class_id = STUDENT_CHAR_TO_ID[reference_char]
-        frames.extend((frame, class_id) for frame in range(first, last + 1))
+        frames.extend((frame, class_id) for frame in matched)
+        sites.append([index, "sub", "labelled" if matched else "sub_no_window_spike"])
 
 
 def _sukun_frames(
@@ -345,13 +401,23 @@ def _sukun_frames(
         if not head:
             outcomes.append([site.index, site.case, "no_blank_frame"])
             continue
-        sukun.update(head)
-        blank.update(gap[max_sukun_frames:])
+        # Filter, never slide: the head is fixed by the cap, and a frame the windows do not
+        # call blank is dropped rather than replaced by a later gap frame.
+        kept = [frame for frame in head if alignment.agreed[frame] == PHONEME_PAD_ID]
+        if not kept:
+            outcomes.append([site.index, site.case, "no_window_agreement"])
+            continue
+        sukun.update(kept)
+        blank.update(
+            frame for frame in gap[max_sukun_frames:]
+            if alignment.agreed[frame] == PHONEME_PAD_ID
+        )
         outcomes.append([site.index, site.case, "labelled"])
     if sukun:
         blank.update(
             frame for frame in range(start, end)
             if alignment.blank_argmax[frame] and frame not in sukun
+            and alignment.agreed[frame] == PHONEME_PAD_ID
         )
     return outcomes, sukun, blank
 

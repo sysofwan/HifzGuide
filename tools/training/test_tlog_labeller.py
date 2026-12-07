@@ -48,6 +48,7 @@ from tadabur.phoneme_vocab import (
     SUKUN_CHAR,
     SUKUN_ID,
 )
+from training import tlog_flip as tf
 from training import tlog_labeller as tl
 from training.confidence_dial import word_margins
 
@@ -90,9 +91,11 @@ def _firm(heard, reference):
 
 def _label(frames, reference, offsets, *, flipped=None, tau=TAU, cap=CAP, pauses=(), classes=NUM_PHONEME_CLASSES):
     flipped = [False] * (len(offsets) - 1) if flipped is None else flipped
+    posteriors = _posteriors(*frames, classes=classes)
     return tl.label_item(
-        _posteriors(*frames, classes=classes), reference, offsets,
+        posteriors, reference, offsets,
         pauses=pauses, unsure_margin=tau, flipped=flipped, max_sukun_frames=cap,
+        agreed_classes=tf.agreed_classes(len(frames), [(0, posteriors)]),
     )
 
 
@@ -366,7 +369,8 @@ def test_a_word_that_does_not_agree_gets_no_sukun_labels_only_its_substitution()
     body = _label(frames, SUKUN_REFERENCE, SUKUN_OFFSETS)
 
     assert _rules(body) == ["unsure", "agree"]
-    assert body["words"][0]["sites"] == [[NOON_SITE, "wasl_final", "word_not_agree"]]
+    assert body["words"][0]["sites"] == [[NOON_SITE, "wasl_final", "word_not_agree"],
+                                         [1, "sub", "labelled"]]
     assert body["terms"] == {"sub": [[3, 1, PHONEME_CHAR_TO_ID[FATHA]]], "sukun": [], "blank": []}
 
 
@@ -523,16 +527,20 @@ def test_an_inserted_haraka_after_the_last_label_masks_the_word():
 
 
 def test_no_frames_at_all_skips_as_too_few_frames():
-    body = tl.label_item(np.zeros((0, NUM_PHONEME_CLASSES)), "بَ", (0, 2),
-                         unsure_margin=TAU, flipped=[False], max_sukun_frames=CAP)
+    posteriors = np.zeros((0, NUM_PHONEME_CLASSES))
+    body = tl.label_item(posteriors, "بَ", (0, 2), unsure_margin=TAU, flipped=[False],
+                         max_sukun_frames=CAP,
+                         agreed_classes=tf.agreed_classes(0, [(0, posteriors)]))
 
     assert (body["status"], body["skip_reason"]) == ("skipped", "too_few_frames")
     assert (body["frames"], body["words"], body["terms"]) == (0, [], NO_TERMS)
 
 
 def test_nonfinite_posteriors_skip_as_nonfinite_margin():
-    body = tl.label_item(np.full((4, NUM_PHONEME_CLASSES), np.nan), "بَ", (0, 2),
-                         unsure_margin=TAU, flipped=[False], max_sukun_frames=CAP)
+    posteriors = np.full((4, NUM_PHONEME_CLASSES), np.nan)
+    body = tl.label_item(posteriors, "بَ", (0, 2), unsure_margin=TAU, flipped=[False],
+                         max_sukun_frames=CAP,
+                         agreed_classes=tf.agreed_classes(4, [(0, posteriors)]))
 
     assert (body["status"], body["skip_reason"]) == ("skipped", "nonfinite_margin")
     assert (body["frames"], body["words"], body["terms"]) == (4, [], NO_TERMS)
@@ -545,7 +553,8 @@ def test_sparse_posteriors_with_negative_infinity_are_labelled():
         posteriors[frame, _id(char)] = 0.0
 
     body = tl.label_item(posteriors, "بَن", (0, 3), unsure_margin=TAU,
-                         flipped=[False], max_sukun_frames=CAP)
+                         flipped=[False], max_sukun_frames=CAP,
+                         agreed_classes=tf.agreed_classes(6, [(0, posteriors)]))
 
     assert (body["status"], body["skip_reason"]) == ("labelled", None)
     assert _rules(body) == ["agree"]

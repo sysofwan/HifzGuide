@@ -38,9 +38,10 @@ class space. Measure (d) joins the #339 panel's clips to their owner verdicts an
 measured word margins split teacher-right / teacher-wrong / unclear / unanswered, with the
 panel's digests; the sample's own words-with-ops distribution stays beside it. Measure (g)
 (identification parity) compares against #337's look ident tree, word span included, and is
-reported, not a rail -- it is informational. ``cost`` times only the per-clip analysis: the
-sample streams most of the clean shards for a few hundred rows, while the full run streams each
-shard once, so the run's I/O per clip is far smaller.
+reported, not a rail -- it is informational. ``cost`` times only the per-clip analysis and is
+union-wide over every decoded clip (the sample plus the panel's own), with ``decoded_clips``
+spelling out its denominator; the sample streams most of the clean shards for a few hundred
+rows, while the full run streams each shard once, so the run's I/O per clip is far smaller.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -651,6 +652,7 @@ def gate_report(
     trainer_pass: Callable[[np.ndarray], np.ndarray],
     window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
     panel: "Panel | None" = None,
+    sample_keys: Collection[tuple[str, str, int]] | None = None,
 ) -> dict:
     """The gate measures as a JSON-serialisable report (module docstring; architect r9 R3).
 
@@ -658,6 +660,12 @@ def gate_report(
     (measure (i) is then a like-for-like check of that path); without it the decoder's masked
     span pass is the synthetic seam. ``panel`` adds the #339 owner-verdict comparison of the
     measured word margins (measure (d)).
+
+    ``clips`` is decoded once for both populations. ``sample_keys`` are the seeded sample's
+    row keys: every measure and stop rail is computed over those analyses only, so the panel's
+    deliberately stratified clips -- which may be unclean -- can move ``panel_margins`` and the
+    union-wide ``cost``, never the sample's statistics or the stop decision. Without it every
+    decoded clip is the sample, which is how a report with no panel is read.
     """
     _reset_peak_vram()
     began = time.monotonic()
@@ -670,6 +678,38 @@ def gate_report(
                                  window_posteriors=window_posteriors))
         analyse_seconds += time.monotonic() - before
     wall_seconds = time.monotonic() - began
+    sample = [analysis for analysis in analyses
+              if sample_keys is None or tlog_pool.row_key(analysis.record["key"]) in sample_keys]
+    per_clip = round(analyse_seconds / len(analyses), 3) if analyses else None
+    return {
+        **_sample_measures(sample, config=config, trainer_pass=trainer_pass),
+        "cost": {
+            # Union-wide over every decoded clip (the sample plus the panel's own), so the
+            # denominator is spelled out. Per-clip work only: the sample's shard downloads
+            # are reported apart, and the full run streams each shard once for far more rows.
+            "analyse_seconds": round(analyse_seconds, 3),
+            "decoded_clips": len(analyses),
+            "analyse_seconds_per_clip": per_clip,
+            "wall_seconds": round(wall_seconds, 3),
+            "io_seconds": round(wall_seconds - analyse_seconds, 3),
+            "window_passes": sum(len(a.windows) for a in analyses),
+            "record_json_bytes": sum(len(json.dumps(analysis.record, ensure_ascii=False).encode())
+                                     for analysis in analyses),
+            "peak_vram_bytes": _peak_vram_bytes(),
+        },
+        **({"panel_margins": panel_margins(
+            ((item, _analysis_of(analyses, item)) for item in panel.items),
+            inputs=panel.inputs)} if panel is not None else {}),
+    }
+
+
+def _sample_measures(
+    analyses: Sequence[_Analysis],
+    *,
+    config: RunConfig,
+    trainer_pass: Callable[[np.ndarray], np.ndarray],
+) -> dict:
+    """The gate's sample measures and stop rails: one population, the seeded sample's clips."""
     records = [analysis.record for analysis in analyses]
     with_windows = [analysis for analysis in analyses if analysis.windows]
     # A clip under one second reached the labeller with no window at all. One skipped before
@@ -705,7 +745,6 @@ def gate_report(
         sub_lost=sub_lost, sub_ops=sub_ops, flipped=flipped, words=words,
         mismatched=parity["mismatched_frames"],
     )
-    per_clip = round(analyse_seconds / len(analyses), 3) if analyses else None
     return {
         "clips": {"labelled": sum(record["status"] == "labelled" for record in records)},
         "rule_counts": tlog_labels.rule_counts(records),
@@ -734,21 +773,6 @@ def gate_report(
         "parity": parity,
         "gap_lengths": _gap_lengths(analyses, config),
         "margins": _margins(records),
-        "cost": {
-            # Per-clip work only: the sample's shard downloads are reported apart, and the
-            # full run streams each shard once for many more rows.
-            "analyse_seconds": round(analyse_seconds, 3),
-            "analyse_seconds_per_clip": per_clip,
-            "wall_seconds": round(wall_seconds, 3),
-            "io_seconds": round(wall_seconds - analyse_seconds, 3),
-            "window_passes": sum(len(a.windows) for a in analyses),
-            "record_json_bytes": sum(len(json.dumps(r, ensure_ascii=False).encode())
-                                     for r in records),
-            "peak_vram_bytes": _peak_vram_bytes(),
-        },
-        **({"panel_margins": panel_margins(
-            ((item, _analysis_of(analyses, item)) for item in panel.items),
-            inputs=panel.inputs)} if panel is not None else {}),
         "stop_reasons": stop_reasons,
     }
 
@@ -953,6 +977,7 @@ def _run_gate(args: argparse.Namespace) -> int:
         answers[tlog_pool.row_key(row)] = facts
         return facts
 
+    sample_keys = {tlog_pool.row_key(row) for row in sample}
     clips = _iter_streamed_clips(_gate_rows(rows, sample, panel),
                                  cache_dir=Path(args.cache_dir), stream=shard_rows,
                                  load_audio=tlog_pool.default_audio)
@@ -977,7 +1002,8 @@ def _run_gate(args: argparse.Namespace) -> int:
         **gate_report(clips, decoder=decoder, identify=recording_identify,
                       reference_of=reference_from_ident, config=config,
                       trainer_pass=teacher.argmax,
-                      window_posteriors=teacher.log_posteriors, panel=panel),
+                      window_posteriors=teacher.log_posteriors, panel=panel,
+                      sample_keys=sample_keys),
     }
     # Measure (g) is reported, not a rail: a mismatch is visible beside the rails, but the
     # brief keeps its gate reported rather than locking it.

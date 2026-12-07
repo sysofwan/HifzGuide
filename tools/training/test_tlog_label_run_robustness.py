@@ -436,6 +436,79 @@ def test_a_panel_clip_whose_reference_moved_is_counted_not_measured():
     assert report["margins"]["teacher_right"] == {"words": 0, "quantiles": None}
 
 
+class WindowTeacher:
+    """The trainer path over ``FakeTeacher``: the windows' posteriors and their folded argmax."""
+
+    def __init__(self, teacher):
+        self.teacher = teacher
+
+    def log_posteriors(self, windows):
+        return self.teacher.span_log_posteriors(list(windows))
+
+    def argmax(self, window):
+        return run._folded_argmax(self.teacher.span_log_posteriors([window])[0])
+
+
+def test_panel_only_clips_move_panel_margins_but_not_the_sample_or_its_rails(
+        tmp_path, monkeypatch):
+    """The gate's measures and rails are the seeded sample's, never the decoded union's.
+
+    A panel clip that would lose a substitution is decoded with the sample (one pass), but a
+    deliberately stratified -- even unclean -- panel clip must leave every sample number and
+    the stop decision unchanged; it may only move ``panel_margins`` (and the union cost).
+    """
+    from tadabur import truth_panel
+    from training import confidence_dial_fresh
+
+    sample_clip = fx.substitution(window_hears_spike=True)
+    panel_clip = fx.substitution(window_hears_spike=False)
+    sample_clip.clip_id, panel_clip.clip_id = 0, 1
+    clips = {0: sample_clip, 1: panel_clip}
+    sample_row = {**_look_row(), "assigned_label": "sub:1", "audio_sha256": "ab" * 32}
+    panel_row = {**_look_row(), "row": 1, "split": "unclean", "assigned_label": "sub:1",
+                 "audio_sha256": "ab" * 32}
+    rows = [sample_row, panel_row]
+    by_key = {tlog_pool.row_key(row): clips[row["row"]] for row in rows}
+    item = run.PanelItem(key=tlog_pool.row_key(panel_row), target_word=0,
+                         reference=fx.SUBSTITUTION_REFERENCE, verdict_group="teacher_right")
+    look = tmp_path / "look.jsonl"
+    look.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    monkeypatch.setattr(confidence_dial_fresh, "read_look_rows", lambda path: rows)
+    monkeypatch.setattr(truth_panel, "reference_from_ident", fx.reference_of)
+    monkeypatch.setattr(tlog_pool, "decoder", lambda: (fx.FakeTeacher(clips), None, None))
+    monkeypatch.setattr(run, "_trainer_teacher", lambda: WindowTeacher(fx.FakeTeacher(clips)))
+    monkeypatch.setattr(run, "_identifier", lambda: fx.FakeIdentify(by_key))
+    monkeypatch.setattr(run, "_iter_streamed_clips",
+                        lambda picked, **kwargs: [(row, clips[row["row"]].audio())
+                                                   for row in picked])
+    monkeypatch.setattr(run, "_phonetizer_version", lambda: "pinned-1.0")
+    monkeypatch.setattr(run, "_look_ident_facts", lambda ident_dir=None: [
+        {**clip.ident, "split": key[0], "shard_file": key[1], "row": key[2]}
+        for key, clip in by_key.items()])
+
+    def gate(panel, name):
+        monkeypatch.setattr(run, "read_panel", lambda sha: panel)
+        out = tmp_path / f"{name}.json"
+        code = run.main(["gate", "--look", str(look), "--cache-dir", str(tmp_path / "cache"),
+                         "--d-max-seconds", str(fx.D_MAX), "--out", str(out)])
+        return code, json.loads(out.read_text(encoding="utf-8"))
+
+    sample_only = gate(run.Panel((), {}), "sample")
+    joined = gate(run.Panel((item,), {}), "joined")
+
+    assert sample_only[0] == joined[0] == 0
+    for measure in ("sample", "clips", "rule_counts", "short_clips", "sukun", "blank", "flip",
+                    "sub", "parity", "margins", "gap_lengths", "stop_reasons"):
+        assert joined[1][measure] == sample_only[1][measure], measure
+    assert joined[1]["sub"] == {"ops": 1, "no_window_spike": 0, "share": 0.0}
+    assert sample_only[1]["panel_margins"]["clips"] == {}
+    assert joined[1]["panel_margins"]["clips"]["measured"] == 1
+    assert joined[1]["panel_margins"]["margins"]["teacher_right"]["words"] == 1
+    assert (sample_only[1]["cost"]["decoded_clips"],
+            joined[1]["cost"]["decoded_clips"]) == (1, 2)
+
+
 # --- a short clip enters no window-agreement share ------------------------------------------------
 
 

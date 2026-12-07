@@ -283,6 +283,10 @@ def _analyse(
                      span, total)
     comparison = _record(key, audio_sha256, body(all_agree, flipped), reference, offsets,
                          span, total)
+    if record["status"] != "labelled":
+        # A skipped record has no words: causes measured on its alignment would not sum to the
+        # report's flip count, so the item contributes none.
+        causes = ()
     sub_ops = _sub_ops_of(whole, reference, offsets, window_sets, record["words"]) \
         if collect_sub_ops and window_sets is not None and record["status"] == "labelled" else ()
     return _Analysis(record, comparison, facts, windows, window_classes, starts, whole,
@@ -300,9 +304,11 @@ def _sub_ops_of(
     """Every eligible word's ``sub_*`` outcomes, whatever the word's margin (measure h2).
 
     The word's ops are the record's own (the labeller's edit alignment); the anchors come from
-    the same whole-item Viterbi alignment the record used. A word is eligible when its ops are
-    non-empty and all ``sub_haraka``/``sub_soft`` -- the labeller's unsure/confident words; an
-    ``ineligible`` or ``omitted`` word's ops are not counted.
+    the same whole-item Viterbi alignment the record used. Eligibility is the labeller's own
+    rule -- an ``unsure`` or ``confident`` word, which may mix a substitution with an omission,
+    exactly as :func:`training.tlog_labeller._rule` classifies it; ``sub_op_outcomes`` then
+    keeps only the word's ``sub_*`` ops, so an ``agree``, ``omitted`` or ``ineligible`` word
+    contributes nothing.
     """
     labels, label_spans = whole_item_alignment(
         fold_to_grading(whole), reference, offsets)
@@ -311,8 +317,7 @@ def _sub_ops_of(
                 for ordinal, (index, _, _) in enumerate(reference_label_positions(reference))}
     outcomes = []
     for number, word in enumerate(words):
-        kinds = {op[0] for op in word["ops"]}
-        if not kinds or not kinds <= tlog_labeller.SUB_OPS:
+        if word["rule"] not in (tlog_labeller.UNSURE, tlog_labeller.CONFIDENT):
             continue
         outcomes.extend(tlog_labeller.sub_op_outcomes(
             word["ops"], spans[number], label_spans, ordinals, window_sets))

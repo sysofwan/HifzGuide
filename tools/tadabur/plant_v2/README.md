@@ -6,9 +6,15 @@ their haraka). This pilot tests the best case for a fixed crop: **the whole voic
 C1's emission end to the voicing offset before C2, 20 pairs, one owner sitting, a fixed gate.
 It blocks nothing.
 
-Code: [`tools/tadabur/plant_v2.py`](../plant_v2.py) (filter, finder, walk, run),
-[`plant_sites.py`](../plant_sites.py) (the sites), [`planted_edits.py`](../planted_edits.py)
-(v1's render, manifest checks, worklist; v2 passes its own salt and prefix in).
+**Status: the code and this recipe only.** The artifacts below, the page, the sitting and the
+gate outcome are produced on `cuda-dev` from staged frame audio and are not in this branch;
+until they are committed, #379 is not complete.
+
+Code: [`tools/tadabur/plant_v2.py`](../plant_v2.py) (filter, finder, walk, guards, readout,
+run), [`plant_sites.py`](../plant_sites.py) (the sites),
+[`planted_edits.py`](../planted_edits.py) (v1's render, manifest checks, worklist; v2 passes
+its own salt and prefix in), [`planted_edits_admission.py`](../planted_edits_admission.py)
+(the gate's one admission reader).
 
 | file | what it is | written by |
 |---|---|---|
@@ -37,15 +43,17 @@ when tier 1 cannot fill the cut; `summary.json` reports `tier2_used`.
 
 Reciters with a `not_hafs` verdict anywhere are excluded whole, as are
 `PLANT_SITTING_NOT_HAFS = {32, 51, 78, 586}` (#343's eval sittings' six notes). The verdict
-ids are mapped to reciters through the staging registry, then by a `spkNNNN` in the file name;
-an id that names neither is reported in `unresolved_not_hafs_ids` and never guessed. The full
-excluded set is recorded in `summary.json`, so the run reproduces after the verdicts file
-changes.
+ids are mapped to reciters through the staging registry, then the committed mining pool
+manifest (`mining_pool/clips.jsonl`, architect r5 answer 4), then by a `spkNNNN` in the file
+name; an id that names none is reported in `unresolved_not_hafs_ids` and never guessed. (The
+current hash-named id is not in the pool, so it stays unresolved; its reciter is still covered
+by the constant.) The full excluded set is recorded in `summary.json`, so the run reproduces
+after the verdicts file changes.
 
 ## The finder
 
-`find_voicing_run(x, lo, hi)` slides a 40 ms frame (`WINDOW = 2 · 16000/70`, the shortest
-window `waveform_edits.period` accepts) on the 5 ms hop (`HOP = 80`) inside
+`find_voicing_run(x, lo, hi)` slides a 456-sample (28.5 ms, `WINDOW = 2 · 16000/70`, the
+shortest window `waveform_edits.period` accepts) frame on the 5 ms hop (`HOP = 80`) inside
 `[C1 emission end, C2 emission end]`. A frame is voiced when it is periodic **and** its first
 and last hop carry at least `ENERGY_FRACTION = 10%` of the window's loudest hop energy:
 
@@ -54,7 +62,7 @@ and last hop carry at least `ENERGY_FRACTION = 10%` of the window's loudest hop 
   fixture), which would otherwise extend the run far past the voicing offset.
 
 The run is the longest contiguous stretch of voiced frames, from the first frame's start to
-the last frame's end. Boundaries therefore carry the frame's 40 ms resolution; the fixtures
+the last frame's end. Boundaries therefore carry the frame's 28.5 ms resolution; the fixtures
 pin the onset and offset to two hops (10 ms) at 80-160 Hz.
 
 The finder becomes the pair's `[start_sample, end_sample)`; `render_plant_pair` is v1's,
@@ -76,8 +84,9 @@ collides with v1's.
 
 - **Residual voicing.** `summary.json`'s `residual_voiced` gives, per item, the voiced
   duration of `[C1 emission end, C2 emission end + length change]` in the rendered waveform,
-  in `samples` and `periods`. The plant's target is at most one pitch period; the join's own
-  crossfade is allowed two. The decoy keeps about half the vowel. Neither is a gate.
+  in `samples` and `periods`. It is the same 456-sample-frame finder, so a residual shorter
+  than 28.5 ms reads 0: the number is a floor, not a sample-exact count. The decoy keeps about
+  half the vowel. Reported, never a gate.
 - **The base teacher's re-decode.** On `cuda-dev` the rendered `audio/` can be timed whole
   with the base teacher (`synthetic_edits.timed_frames`, the run's own timing path); its
   decoded steps are quoted in `run-note.md`. Reported, never a gate.
@@ -108,9 +117,11 @@ cd "$SCRATCH/stage/plants1" && find . -type f -print0 | sort -z \
 ```
 
 Compare the two runs file by file; the manifests, the worklist, the words, the summary and
-every rendered WAV must be byte-identical. Copy the committed artifacts into
-`tools/tadabur/plant_v2/` (`plants.jsonl`, `blind_check.jsonl`, `words.json`, `summary.json`;
-audio stays in scratch).
+every rendered WAV must be byte-identical. `generate` refuses a source that is not staged for
+`synthetic_edit` and runs v1's `check_split` and `check_disjoint`, so a wrong `--timed` file
+cannot turn unseen-shard or another use's audio into "train" plants. Copy the committed
+artifacts into `tools/tadabur/plant_v2/` (`plants.jsonl`, `blind_check.jsonl`, `words.json`,
+`summary.json`; audio stays in scratch).
 
 **Backups.** Both are verified against the committed `SHA256SUMS`; the cuda-dev copy is
 scratch, not a backup:
@@ -146,10 +157,22 @@ The sitting takes about 15 minutes. After it, copy the scratch verdicts over the
 ## The gate (owner-approved 2026-12-06, #343 ruling 5)
 
 Pass when **plant admission ≥ 14/20, pair admission ≥ 12/20 and ≤ 2 items are heard as
-unnatural**. `plant_v2.gate_passes` is that rule; the readout that counts admissions is
-`tadabur.planted_edits_admission` (once `agent/plant-verdicts` merges), with path parameters
-for v2's files. Do not write a second admission reader. The readout and the verdicts are
-committed after the sitting; the outcome is recorded in `run-note.md`.
+unnatural**. `plant_v2.gate_passes` is that rule; `plant_v2.readout(verdicts, worklist,
+plants)` counts through `tadabur.planted_edits_admission.read_admission` under the train
+split and this work's salt, and refuses a population that is not the pilot's 20 pairs — 14 of
+19 cannot pass. Do not write a second admission reader. The CLI reaches the same reader:
+
+```bash
+python -m tadabur.planted_edits_admission \
+    --verdicts tadabur/plant_v2/verdicts.jsonl \
+    --worklist tadabur/plant_v2/blind_check.jsonl \
+    --plants tadabur/plant_v2/plants.jsonl \
+    --split train --salt issue-379-plant-v2-v1 \
+    --out tadabur/plant_v2/admission.json
+```
+
+The readout and the verdicts are committed after the sitting; the outcome is recorded in
+`run-note.md`.
 
 - **Pass:** plants become a secondary catch source (`planted_v2`: a multi-reciter population
   with a voiceless C2, stated as such) and candidate training negatives. Each use is a new

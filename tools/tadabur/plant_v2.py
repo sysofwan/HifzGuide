@@ -15,14 +15,14 @@ voicing reliably. Tier-2 sites rank after every tier-1 site and are used only wh
 cannot fill the cut. Reciters with a ``not_hafs`` verdict anywhere are excluded whole, as are
 :data:`PLANT_SITTING_NOT_HAFS` (the reciters #343's eval sittings named).
 
-**The finder.** :func:`find_voicing_run` slides a 40 ms frame (the shortest window
-:func:`tadabur.waveform_edits.period` accepts) on the :data:`HOP` grid inside
-``[C1's emission end, C2's emission end]``. A frame is voiced when it is periodic **and** its
-first and last 5 ms are energetic relative to the window's loudest hop: periodicity rejects a
-loud consonant, and the two energy checks reject a faint but still periodic vowel tail (the
-tail can otherwise extend the run far past the voicing offset). The run is the longest
-contiguous stretch of voiced frames; its bounds are a frame start and a frame end, so they
-carry the frame's 40 ms resolution, while the energy is measured per hop.
+**The finder.** :func:`find_voicing_run` slides a 456-sample (28.5 ms, two periods at 70 Hz)
+frame — the shortest window :func:`tadabur.waveform_edits.period` accepts — on the
+:data:`HOP` grid inside ``[C1's emission end, C2's emission end]``. A frame is voiced when it
+is periodic **and** its first and last 5 ms are energetic relative to the window's loudest
+hop: periodicity rejects a loud consonant, and the two energy checks reject a faint but still
+periodic vowel tail (the tail can otherwise extend the run far past the voicing offset). The
+run is the longest contiguous stretch of voiced frames; its bounds are a frame start and a
+frame end, so they carry the frame's 28.5 ms resolution, while the energy is measured per hop.
 
 **The crop.** The run's ``(start, end)`` becomes a :class:`tadabur.plant_sites.PlantPair`
 (prefix ``vowel_run:``) and :func:`tadabur.planted_edits.render_plant_pair` renders it
@@ -36,12 +36,15 @@ then tier 2), at most one pair per recording and two per reciter, and stops at `
 Taking a prefix never reorders an earlier one. The walked clip list is recorded.
 
 **The instruments, never gates.** ``generate`` writes each render's residual voiced duration
-between C1 and C2 (target: at most one pitch period for the plant) into ``summary.json``.
-The base teacher's re-decode is a separate, optional report; neither decides anything.
+between C1 and C2 into ``summary.json``. It is the coarse finder's measurement, so it cannot
+resolve a residual shorter than that 456-sample frame: a reading of 0 means "below the
+instrument's floor", not "no voicing". The base teacher's re-decode is a separate, optional
+report; neither decides anything.
 
 **The gate.** :func:`gate_passes` is #343's ruling 5 over the owner's verdicts: plants
-admitted ≥ 14/20, pairs ≥ 12/20, at most 2 items heard unnatural. The readout that applies it
-is written after the sitting (:mod:`tadabur.planted_edits_admission` once that branch merges).
+admitted ≥ 14/20, pairs ≥ 12/20, at most 2 items heard unnatural. :func:`readout` applies it
+through :mod:`tadabur.planted_edits_admission` (merged from ``agent/plant-verdicts``) and
+refuses a population that is not the pilot's :data:`DEFAULT_COUNT`.
 
 Usage (from ``tools/``; staging and the real run belong on ``cuda-dev`` or NAS scratch)::
 
@@ -64,6 +67,7 @@ import numpy as np
 from training.tashkeel_eval import write_text_atomically
 
 from . import exclusions
+from .listening_session import UNNATURAL
 from .plant_sites import PlantPair, plant_sites
 from .planted_edits import (
     TRAIN,
@@ -72,24 +76,26 @@ from .planted_edits import (
     blind_check,
     blind_check_words,
     check_manifest,
+    check_split,
     item_record,
     output_filename,
     read_items as _read_checked,
     read_timed_clips,
     render_plant_pair,
 )
+from .planted_edits_admission import read_admission
 from .staged_audio import StagedClip, load_staged_clips, verify_staged
 from .synthetic_edit_plan import DECOY, EDIT, TimedClip, rank, unique_recordings
-from .synthetic_edits import Unusable, write_item
-from .truth_sites import write_truth_sites
+from .synthetic_edits import Unusable, check_disjoint, write_item
+from .truth_sites import SYNTHETIC_EDIT, write_truth_sites
 from .waveform_edits import MIN_PITCH_HZ, period
 
 SALT = "issue-379-plant-v2-v1"
 #: The finder's hop: 5 ms at 16 kHz.
 HOP = 80
 #: The shortest window :func:`tadabur.waveform_edits.period` accepts (two periods at
-#: :data:`tadabur.waveform_edits.MIN_PITCH_HZ`): a 40 ms frame, so periodicity is not decided
-#: on a slice too short to carry two pitches.
+#: :data:`tadabur.waveform_edits.MIN_PITCH_HZ`): 456 samples, 28.5 ms, so periodicity is not
+#: decided on a slice too short to carry two pitches.
 WINDOW = 2 * (16000 // MIN_PITCH_HZ)
 #: A voiced frame's first and last hop must each hold this fraction of the window's loudest
 #: hop energy: it keeps a faint periodic tail, already past the voicing offset, from extending
@@ -108,6 +114,8 @@ PLANT_SITTING_NOT_HAFS = frozenset({32, 51, 78, 586})
 MAX_PAIRS_PER_RECITER = 2
 #: ``generate``'s default cut: the pilot's 20 pairs.
 DEFAULT_COUNT = 20
+#: The mining pool's committed manifest, architect r5 answer 4's second reciter source.
+MINING_POOL_CLIPS = Path(__file__).parent / "mining_pool" / "clips.jsonl"
 
 _AUDIO_NAME = re.compile(r":([^:#]+\.wav)#")
 _SPEAKER = re.compile(r"spk(\d+)")
@@ -159,7 +167,10 @@ def find_voicing_run(x: np.ndarray, lo: int, hi: int) -> tuple[int, int] | None:
 
 def residual_voiced_samples(x: np.ndarray, lo: int, hi: int) -> int:
     """How many samples of ``[lo, hi)`` :func:`find_voicing_run` calls voiced: the residual
-    vowel left between C1 and C2. Reported, never a gate."""
+    vowel left between C1 and C2. Reported, never a gate.
+
+    It is the same 28.5 ms-frame finder, so a residual shorter than :data:`WINDOW` samples
+    reads 0: the reading is a floor, not a sample-exact count."""
     run = find_voicing_run(x, lo, hi)
     return 0 if run is None else run[1] - run[0]
 
@@ -182,15 +193,30 @@ def site_tier(reference: str, c1: int) -> int | None:
     return None
 
 
+def _pool_reciters(path: Path = MINING_POOL_CLIPS) -> dict[str, int]:
+    """The mining pool's clip name -> reciter, where its manifest is committed."""
+    if not path.exists():
+        return {}
+    reciters = {}
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            row = json.loads(raw) if raw.strip() else None
+            if row is not None and isinstance(row.get("reciter_id"), int):
+                reciters[row["audio_filename"]] = row["reciter_id"]
+    return reciters
+
+
 def excluded_reciters(
-    item_ids: Iterable[str], reciter_of: Mapping[str, int]
+    item_ids: Iterable[str], reciter_of: Mapping[str, int],
+    pool: Mapping[str, int] | None = None,
 ) -> tuple[frozenset[int], list[str]]:
     """The reciters a set of ``not_hafs`` verdict ids excludes, and the ids that name none.
 
     An id names a file between its colon and ``#``; ``reciter_of`` (the staging registry)
-    decides that file's reciter, and a ``spkNNNN`` in the file name is the fallback. An id
-    neither names is reported, never guessed, and the whole set is recorded in the run's
-    summary so the run reproduces after the verdicts file changes.
+    decides that file's reciter, then the mining pool's manifest (architect r5 answer 4), and
+    a ``spkNNNN`` in the file name is the fallback. An id none of those names is reported,
+    never guessed, and the whole set is recorded in the run's summary so the run reproduces
+    after the verdicts file changes.
     """
     reciters = set(PLANT_SITTING_NOT_HAFS)
     unresolved = []
@@ -200,6 +226,12 @@ def excluded_reciters(
         if name is not None and name in reciter_of:
             reciters.add(reciter_of[name])
             continue
+        if name is not None:
+            if pool is None:
+                pool = _pool_reciters()
+            if name in pool:
+                reciters.add(pool[name])
+                continue
         speaker = _SPEAKER.search(name or item_id)
         if speaker is None:
             unresolved.append(item_id)
@@ -294,6 +326,33 @@ def gate_passes(plants_admitted: int, pairs_admitted: int, unnatural: int) -> bo
     return plants_admitted >= 14 and pairs_admitted >= 12 and unnatural <= 2
 
 
+def readout(
+    verdicts_path: Path, worklist_path: Path, plants_path: Path,
+    count: int = DEFAULT_COUNT,
+) -> dict:
+    """The pilot's gate from the owner's verdicts, through the shared #343 admission.
+
+    The pilot fixes its population at ``count`` pairs, so a run of any other size has no
+    defined gate (14 of 19 would otherwise "pass") and is refused. Never a second admission
+    reader: :func:`tadabur.planted_edits_admission.read_admission` counts the train split
+    under this work's salt.
+    """
+    record = read_admission(verdicts_path, worklist_path, plants_path, TRAIN, SALT)
+    made = record["pairs"]["pairs"]
+    if made != count:
+        raise ValueError(f"{plants_path}: {made} pairs, not the pilot's {count}")
+    counts = {
+        "plants": record["plants"]["admitted"],
+        "pairs": record["pairs"]["admitted"],
+        "unnatural": (record["plants"]["rejected"][UNNATURAL]
+                      + record["decoys"]["rejected"][UNNATURAL]),
+    }
+    return {"admission": record,
+            "gate": {**counts,
+                     "passes": gate_passes(counts["plants"], counts["pairs"],
+                                           counts["unnatural"])}}
+
+
 # --- the manifest ---------------------------------------------------------------------
 
 
@@ -322,6 +381,9 @@ def _generate(args) -> None:
 
     registry = load_staged_clips()
     clips = read_timed_clips(args.timed)
+    for clip in clips:
+        if SYNTHETIC_EDIT not in registry[clip.audio_filename].uses:
+            raise ValueError(f"{clip.audio_filename}: not staged for the train half")
     offsets = _offsets_by_clip(clips, registry, args.words)
     excluded, unresolved = excluded_reciters(
         exclusions.not_hafs_ids(args.verdicts),
@@ -351,6 +413,8 @@ def _generate(args) -> None:
         raise SystemExit("no pair survived the walk")
     items.sort(key=lambda item: item["item_id"])
     check_manifest(items, SALT)
+    check_split(items)
+    check_disjoint(items)
 
     pairs_by_id = {pair.pair_id: pair for pair in walk.pairs}
     residual: dict[str, dict] = {}

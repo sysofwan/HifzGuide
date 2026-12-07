@@ -59,6 +59,7 @@ ARM_TERMS = {
 SKIP_REASONS = frozenset({
     "phonetizer_fallback", "no_reference_label", "too_few_frames",
     "nonfinite_margin", "not_identified", "sukun_char_in_reference",
+    "broken_window_pass",
 })
 
 RULES = ("agree", "ineligible", "omitted", "unsure", "confident")

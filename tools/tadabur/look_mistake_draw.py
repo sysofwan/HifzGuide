@@ -40,11 +40,11 @@ HEADLINE_STRATA = tuple(f"base_flagged:{cell}" for cell in CAUSE_CELLS)
 #: The pilot's size and its ``none`` words (owner-approved 2026-12-06).
 PILOT_TOTAL = 150
 PILOT_NONE = 20
-#: Expected confirmed-mistake yield per flagged word, from the pilot's reason for existing:
-#: a tashkeel flag confirms about 3% of the time, a skipped word is often a real omission, and a
-#: consonant flag is the cell most likely to be a real substitution. The pilot's remaining budget
-#: is split in proportion to ``population × yield``, so the two high-yield cells get a larger
-#: share of the draw than of the population.
+#: Expected confirmed-mistake yield per flagged word, fixed before the draw and unmeasured: a
+#: tashkeel flag confirms about 3% of the time (the brief's figure), a skipped word is often a
+#: real omission, and the consonant cell is the largest. The pilot's budget is split in
+#: proportion to ``population × yield``, so the two high-yield cells draw a larger share of
+#: their population than the tashkeel cell does.
 PILOT_YIELD = {
     "base_flagged:consonant": 0.25,
     "base_flagged:shaddah": 0.20,

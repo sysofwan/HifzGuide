@@ -6,9 +6,11 @@ their haraka). This pilot tests the best case for a fixed crop: **the whole voic
 C1's emission end to the voicing offset before C2, 20 pairs, one owner sitting, a fixed gate.
 It blocks nothing.
 
-**Status: the code and this recipe only.** The artifacts below, the page, the sitting and the
-gate outcome are produced on `cuda-dev` from staged frame audio and are not in this branch;
-until they are committed, #379 is not complete.
+**Status: the run is made; the sitting and the gate are pending.** The artifacts below (the
+20-pair manifests, the words, the summary, the checksums) are committed from the 2026-12-07
+`cuda-dev` run — see [`run-note.md`](run-note.md) for the commands, the determinism check, the
+instruments and the page. Audio stays in scratch and in the two backups. The owner's sitting
+and the gate outcome are recorded after it; until then #379 is not complete.
 
 Code: [`tools/tadabur/plant_v2.py`](../plant_v2.py) (filter, finder, walk, guards, readout,
 run), [`plant_sites.py`](../plant_sites.py) (the sites),
@@ -89,9 +91,11 @@ own salt, so no item id or opaque file name collides with v1's.
   in `samples` and `periods`. It is the same 456-sample-frame finder, so a residual shorter
   than 28.5 ms reads 0: the number is a floor, not a sample-exact count. The decoy keeps about
   half the vowel. Reported, never a gate.
-- **The base teacher's re-decode.** On `cuda-dev` the rendered `audio/` can be timed whole
-  with the base teacher (`synthetic_edits.timed_frames`, the run's own timing path); its
-  decoded steps are quoted in `run-note.md`. Reported, never a gate.
+- **The base teacher's re-decode.** `python -m tadabur.plant_v2_redecode --run-dir <run dir>
+  --out tools/tadabur/plant_v2/teacher_check.json` decodes every render with the base teacher
+  at the pinned `tlog_ident.BASE_REVISION`, and asks whether the dropped vowel is still
+  decoded after the carrier; a carrier the join moved out of its aligned run is reported
+  `null`, not guessed. Its counts are quoted in `run-note.md`. Reported, never a gate.
 
 ## The run
 
@@ -126,7 +130,8 @@ every rendered WAV must be byte-identical. `generate` refuses a source that is n
 `synthetic_edit` and runs v1's `check_split` and `check_disjoint`, so a wrong `--timed` file
 cannot turn unseen-shard or another use's audio into "train" plants. Copy the committed
 artifacts into `tools/tadabur/plant_v2/` (`plants.jsonl`, `blind_check.jsonl`, `words.json`,
-`summary.json`; audio stays in scratch).
+`summary.json`, `provenance.json`, `teacher_check.json`, `SHA256SUMS`; audio stays in
+scratch).
 
 **Backups.** Both are verified against the committed `SHA256SUMS`; the cuda-dev copy is
 scratch, not a backup:
@@ -167,8 +172,19 @@ plants)` counts through `tadabur.planted_edits_admission.read_admission_and_judg
 train split and this work's salt, and refuses a population that is not the pilot's 20 pairs —
 14 of 19 cannot pass. Its `unnatural` is `unnatural_count` over the validated items, so an
 unnatural answer still counts when the mark heard was wrong or unclear (the admission's
-first-rejection buckets stop at those). Do not write a second admission reader. The CLI
-reaches the same admission:
+first-rejection buckets stop at those). Do not write a second admission reader. The readout
+command applies it and writes the record:
+
+```bash
+python -m tadabur.plant_v2 readout \
+    --verdicts tadabur/plant_v2/verdicts.jsonl \
+    --worklist tadabur/plant_v2/blind_check.jsonl \
+    --plants tadabur/plant_v2/plants.jsonl \
+    --out tadabur/plant_v2/readout.json
+```
+
+The shared admission-only CLI reads the same inputs — the components of the gate, not the
+gate — with the v2 paths and salt spelled out:
 
 ```bash
 python -m tadabur.planted_edits_admission \

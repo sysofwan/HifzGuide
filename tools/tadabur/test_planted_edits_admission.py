@@ -19,12 +19,15 @@ from tadabur.listening_session import Verdict, read_verdicts
 from tadabur.planted_edits import EVAL, PLANTED_EDITS_DIR, TRAIN, WORKLIST_PATH
 from tadabur.planted_edits_admission import (
     ADMISSION_PATH,
+    HEARD_ANSWERS,
+    POSITIONS,
     REASONS,
     VERDICTS_PATH,
     admission,
     judged_items,
     main,
     read_admission,
+    vowel_position,
 )
 from tadabur.planted_fixtures import hexdigest
 from tadabur.synthetic_edit_plan import DECOY, EDIT
@@ -51,7 +54,7 @@ def _mark(reference: str, index: int) -> str:
 def _item(pair_id: str, role: str, name: str, index: int = FATHA,
           reference: str = REFERENCE, split: str = EVAL) -> dict:
     return {"pair_id": pair_id, "role": role, "split": split, "reference": reference,
-            "reference_index": index,
+            "word_offsets": [0, len(reference)], "reference_index": index,
             "output": {"audio_filename": name, "audio_sha256": hexdigest(name)}}
 
 
@@ -74,8 +77,9 @@ def _pair(number: int, index: int = FATHA, reference: str = REFERENCE,
     return items, [_site(number * 2 + offset, item) for offset, item in enumerate(items)]
 
 
-def _verdict(site: TruthSite, heard: str, natural: str = "natural") -> Verdict:
-    return Verdict(site.site_id, heard, "", natural)
+def _verdict(site: TruthSite, heard: str, natural: str = "natural",
+             note: str = "") -> Verdict:
+    return Verdict(site.site_id, heard, note, natural)
 
 
 def _one_pair(plant_heard: str, plant_natural: str, decoy_heard: str,
@@ -184,6 +188,78 @@ def test_the_split_counts_each_harakas_pairs_and_items():
     assert by_haraka["kasra"]["plants"]["rejected"]["wrong_mark"] == 1
 
 
+# --- the vowel's position, the plants' answers and the not-Hafs notes -------------------
+
+
+def test_the_planted_vowels_position_is_read_from_its_words_harakat():
+    def item(reference: str, index: int) -> dict:
+        return _item("pair", EDIT, "a.wav", index, reference)
+
+    assert vowel_position(item("كَتَبَ", 0)) == "first"    # vowels at 1, 3, 5
+    assert vowel_position(item(REFERENCE, 4)) == "middle"  # eight vowels, crop the third
+    assert vowel_position(item("بَتَك", 2)) == "last"       # vowels at 1, 3
+    assert vowel_position(item("بَك", 0)) == "first"        # one vowel: first and last
+    with pytest.raises(ValueError, match="no haraka"):
+        vowel_position(item("بتك", 0))
+
+
+def test_the_position_split_counts_plants_decoys_and_pairs_at_each_position():
+    items, sites, verdicts = [], [], {}
+    for number, (index, reference) in enumerate(
+            [(0, "كَتَبَ"), (4, REFERENCE), (2, "بَتَك")], 1):  # first, middle, last
+        pair_items, pair_sites = _pair(number, index, reference)
+        items += pair_items
+        sites += pair_sites
+        verdicts[pair_sites[0].site_id] = _verdict(pair_sites[0], SUKUN)
+        verdicts[pair_sites[1].site_id] = _verdict(pair_sites[1], pair_sites[1].mark)
+    record = admission(items, sites, verdicts)
+    assert set(record["by_position"]) == set(POSITIONS)
+    for position in POSITIONS:
+        cell = record["by_position"][position]
+        assert (cell["plant_count"], cell["plants"]["admitted"],
+                cell["decoys"]["admitted"], cell["pairs"]["admitted"]) == (1, 1, 1, 1)
+
+
+def test_the_plants_heard_split_counts_each_answer_and_the_prescribed_haraka():
+    items, sites, verdicts = [], [], {}
+    answers = [SUKUN, "fatha", "kasra", "damma", UNCLEAR]
+    for number, heard in enumerate(answers, 1):
+        pair_items, pair_sites = _pair(number)  # every fixture pair prescribes fatha
+        items += pair_items
+        sites += pair_sites
+        verdicts[pair_sites[0].site_id] = _verdict(
+            pair_sites[0], heard, "unclear" if heard == UNCLEAR else "natural")
+    pending_items, pending_sites = _pair(len(answers) + 1)
+    items += pending_items
+    sites += pending_sites
+    heard = admission(items, sites, verdicts)["plants_by_heard"]
+    assert set(heard) == set(HEARD_ANSWERS)
+    assert heard["sukun"] == {"plants": 1, "admitted": 1, "heard_as_prescribed": 0}
+    assert heard["fatha"] == {"plants": 1, "admitted": 0, "heard_as_prescribed": 1}
+    assert heard["kasra"] == {"plants": 1, "admitted": 0, "heard_as_prescribed": 0}
+    assert heard["damma"] == {"plants": 1, "admitted": 0, "heard_as_prescribed": 0}
+    assert heard["unclear"] == {"plants": 1, "admitted": 0, "heard_as_prescribed": 0}
+    assert heard["pending"] == {"plants": 1, "admitted": 0, "heard_as_prescribed": 0}
+
+
+def test_the_not_hafs_split_counts_the_noted_items_pairs_and_their_admission():
+    items, sites, verdicts = [], [], {}
+    for number, plant_note, decoy_note in [(1, "", "not hafs"), (2, "Not hafs", ""),
+                                           (3, "", "maybe hafs")]:
+        pair_items, pair_sites = _pair(number)
+        items += pair_items
+        sites += pair_sites
+        # the plant is rejected (heard its prescribed haraka), the decoy admitted
+        verdicts[pair_sites[0].site_id] = _verdict(pair_sites[0], "fatha",
+                                                  note=plant_note)
+        verdicts[pair_sites[1].site_id] = _verdict(pair_sites[1], "fatha",
+                                                  note=decoy_note)
+    record = admission(items, sites, verdicts)
+    assert record["not_hafs"] == {
+        "items": 2, "plants": {"noted": 1, "admitted": 0},
+        "decoys": {"noted": 1, "admitted": 1}, "pairs": {"noted": 2, "admitted": 0}}
+
+
 # --- the join --------------------------------------------------------------------------
 
 
@@ -243,6 +319,23 @@ def test_the_committed_admission_is_reproduced_and_implies_train_path_b():
     assert record["plants"]["admitted"] == 3
     assert record["decoys"]["admitted"] == 111
     assert record["plants"]["admission_rate"] < 0.9  # ruling 6: path (B)
+
+
+def test_the_committed_position_heard_and_not_hafs_splits():
+    record = read_admission()
+    positions = record["by_position"]
+    assert [positions[position]["plant_count"] for position in POSITIONS] == [0, 116, 0]
+    assert positions["middle"]["pairs"]["admitted"] == 0
+    assert positions["middle"]["plants"]["admitted"] == 3
+    heard = record["plants_by_heard"]
+    assert {answer: (heard[answer]["plants"], heard[answer]["admitted"])
+            for answer in HEARD_ANSWERS} == {
+        "sukun": (4, 3), "fatha": (62, 0), "kasra": (26, 0), "damma": (21, 0),
+        "unclear": (3, 0), "pending": (0, 0)}
+    assert sum(cell["heard_as_prescribed"] for cell in heard.values()) == 109
+    assert record["not_hafs"] == {
+        "items": 6, "plants": {"noted": 2, "admitted": 0},
+        "decoys": {"noted": 4, "admitted": 4}, "pairs": {"noted": 4, "admitted": 0}}
 
 
 def test_main_rewrites_the_committed_record_byte_for_byte(tmp_path, monkeypatch):

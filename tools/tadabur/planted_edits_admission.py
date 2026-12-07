@@ -16,7 +16,10 @@ the plants' rate (ruling 6, :mod:`tadabur.planted_edits`'s #346 prerequisite).
 
 This reads the eval half of the manifest (:func:`tadabur.planted_edits.read_items`) joined to
 the blind worklist (``blind_check.jsonl``) by output file and checksum, and the verdicts
-(``verdicts.jsonl``) by site id, and writes ``admission.json``. The train half is never read.
+(``verdicts.jsonl``) by site id, and writes ``admission.json``. Besides the ruling-5 cells it
+splits them by the planted vowel's :func:`vowel_position` in its word (the owner's first/middle/
+last hypothesis), by what the plants were heard as, and by the verdict notes that deny the
+recitation is Hafs. The train half is never read.
 
 Usage (from ``tools/``)::
 
@@ -28,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -36,6 +40,7 @@ from pathlib import Path
 from training.tashkeel_eval import write_text_atomically
 
 from .listening_session import NATURALNESS, UNNATURAL, Verdict, hearable, read_verdicts
+from .owner_notes import HAFS, says
 from .planted_edits import EVAL, PLANTS_PATH, PLANTED_EDITS_DIR, WORKLIST_PATH, read_items
 from .synthetic_edit_plan import DECOY, EDIT
 from .truth_sites import HARAKA_CHARS, PENDING, SUKUN, UNCLEAR, TruthSite, load_truth_sites
@@ -50,6 +55,37 @@ HARAKAS = ("fatha", "kasra", "damma")
 WRONG_MARK = "wrong_mark"
 #: The rejection reasons, in the order an item is tested for them (:meth:`Judged.rejection`).
 REASONS = (UNCLEAR, WRONG_MARK, UNNATURAL)
+#: Where the planted vowel sits among its word's harakat, in the order the readout lists them.
+POSITIONS = ("first", "middle", "last")
+#: The answers a plant's carrier may have been heard as, in the page's order.
+HEARD_ANSWERS = (SUKUN, *HARAKAS, UNCLEAR, PENDING)
+#: A vowel of the reference: one of the three harakat.
+VOWELS = frozenset(HARAKA_CHARS.values())
+
+
+def vowel_position(item: dict) -> str:
+    """Where the item's planted vowel sits in its word: ``first``, ``middle`` or ``last``.
+
+    The word is the ``word_offsets`` span that holds the carrier (the offsets are word
+    starts), and its vowels are the harakat in that span; the planted vowel is the character
+    after the carrier. A word with one vowel reads as ``first`` (it is both first and last).
+    The site window ``C0 V0 C1 V1 C2 V2`` lies inside one word, so every site this generator
+    makes has a vowel on either side of V1 and is a ``middle`` one.
+    """
+    reference, index = item["reference"], item["reference_index"]
+    offsets = item["word_offsets"]
+    word = bisect_right(offsets, index) - 1
+    start, end = offsets[word], offsets[word + 1]
+    vowels = [position for position in range(start, end) if reference[position] in VOWELS]
+    crop = index + 1
+    if crop not in vowels:
+        raise ValueError(f"the crop after {index} is no haraka of the word at {start}")
+    rank = vowels.index(crop)
+    if rank == 0:
+        return "first"
+    if rank == len(vowels) - 1:
+        return "last"
+    return "middle"
 
 
 def _rate(hits: int, total: int) -> float | None:
@@ -69,8 +105,23 @@ class Judged:
         return self.item["role"]
 
     @property
+    def position(self) -> str:
+        """Where the planted vowel sits in its word (:func:`vowel_position`)."""
+        return vowel_position(self.item)
+
+    @property
+    def heard_as_prescribed(self) -> bool:
+        """The owner heard the haraka the source reference prescribes, not the sukun."""
+        return self.verdict is not None and self.verdict.heard == self.site.mark
+
+    @property
     def answered(self) -> bool:
         return self.verdict is not None and self.verdict.heard != PENDING
+
+    @property
+    def heard(self) -> str:
+        """The answer at the carrier, or ``pending`` while unanswered."""
+        return self.verdict.heard if self.answered else PENDING
 
     def rejection(self) -> str | None:
         """Why the item is not admitted: the first rule of ruling 5 it fails, or ``None``.
@@ -160,11 +211,38 @@ def _pair_cell(pairs: Iterable[Mapping[str, Judged]]) -> dict:
             "admission_rate": _rate(len(admitted), len(heard))}
 
 
+def _not_hafs(judged: list[Judged], pairs: Mapping[str, Mapping[str, Judged]]) -> dict:
+    """The items whose verdict note denies the recitation is Hafs, and how they were judged.
+
+    The notes are read with the canonical :func:`tadabur.owner_notes.says`; an ambiguous note
+    is neither Hafs nor not-Hafs. Nothing is excluded: the owner's admission rule does not
+    read these notes, so this only splits the same counts.
+    """
+    noted = [item for item in judged
+             if item.verdict is not None and says(item.verdict.note, HAFS) is False]
+    noted_ids = {item.item["pair_id"] for item in noted}
+    noted_pairs = [roles for pair_id, roles in pairs.items() if pair_id in noted_ids]
+
+    def count(role: str) -> dict:
+        group = [item for item in noted if item.role == role]
+        return {"noted": len(group),
+                "admitted": sum(item.rejection() is None for item in group)}
+
+    return {"items": len(noted),
+            "plants": count(EDIT),
+            "decoys": count(DECOY),
+            "pairs": {"noted": len(noted_pairs),
+                      "admitted": sum(all(item.rejection() is None
+                                          for item in roles.values())
+                                      for roles in noted_pairs)}}
+
+
 def admission(
     items: Iterable[dict], sites: Iterable[TruthSite], verdicts: Mapping[str, Verdict]
 ) -> dict:
     """The eval half's admission: pair, plant and decoy counts and rates, each rejection
-    reason, and the same per haraka (fatha/kasra/damma)."""
+    reason, the same per haraka (fatha/kasra/damma), the same by the planted vowel's
+    position, the plants' heard answers, and the not-Hafs notes' items and pairs."""
     judged = judged_items(items, sites, verdicts)
     pairs: dict[str, dict[str, Judged]] = {}
     for item in judged:
@@ -186,6 +264,15 @@ def admission(
         return [roles for roles in pairs.values()
                 if haraka is None or roles[EDIT].site.mark == haraka]
 
+    def positions_of(role: str, position: str) -> list[Judged]:
+        return [item for item in judged if item.role == role and item.position == position]
+
+    def plants_heard(heard: str) -> dict:
+        group = [item for item in roles_of(EDIT) if item.heard == heard]
+        return {"plants": len(group),
+                "admitted": sum(item.rejection() is None for item in group),
+                "heard_as_prescribed": sum(item.heard_as_prescribed for item in group)}
+
     return {
         "pairs": _pair_cell(pairs_of()),
         "plants": _cell(roles_of(EDIT)),
@@ -196,6 +283,18 @@ def admission(
                      "decoys": _cell(roles_of(DECOY, haraka))}
             for haraka in HARAKAS
         },
+        "by_position": {
+            position: {
+                "plant_count": len(positions_of(EDIT, position)),
+                "pairs": _pair_cell([roles for roles in pairs.values()
+                                     if roles[EDIT].position == position]),
+                "plants": _cell(positions_of(EDIT, position)),
+                "decoys": _cell(positions_of(DECOY, position)),
+            }
+            for position in POSITIONS
+        },
+        "plants_by_heard": {heard: plants_heard(heard) for heard in HEARD_ANSWERS},
+        "not_hafs": _not_hafs(judged, pairs),
     }
 
 

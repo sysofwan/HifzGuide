@@ -35,8 +35,57 @@ Per haraka:
 | kasra | 26 | 0 | 0 | 26 |
 | damma | 24 | 0 | 3 | 21 |
 
-The three plants heard as sukun are all damma pairs whose decoys were also heard as sukun, so
-no pair has both items admitted. No pair was relabelled.
+The plants heard as sukun were four: three damma pairs (their decoys were also heard as
+sukun) and one fatha plant heard as sukun but unnatural. With the other plants heard as a
+haraka or `unclear`, no pair has both items admitted. No pair was relabelled.
+
+## The planted vowel's position in its word
+
+The owner's changelog note: usually only a word's first or last vowel differs between ayat, so
+a middle vowel is the predictable one. Each manifest row carries its reference and word
+offsets; the reader takes the crop vowel's rank among its word's harakat.
+
+| position | plants | plant admitted | decoys | decoy admitted | pairs | pair admitted |
+|---|---:|---:|---:|---:|---:|---:|
+| first | 0 | 0 | 0 | 0 | 0 | 0 |
+| middle | 116 | 3 | 116 | 111 | 116 | 0 |
+| last | 0 | 0 | 0 | 0 | 0 | 0 |
+
+Every site is a window `C0 V0 C1 V1 C2 V2` inside one word, so V1 always has a vowel (V0)
+before it and one (V2) after it: every planted vowel this generator makes is a middle vowel.
+The sitting's items are therefore entirely the "predictable" middle vowels, and the first/last
+half of the hypothesis is untested here. Reported, not reweighted.
+
+## What the owner heard on the plants
+
+| heard | plants | admitted | heard as the prescribed haraka |
+|---|---:|---:|---:|
+| sukun | 4 | 3 | 0 |
+| fatha | 62 | 0 | 62 |
+| kasra | 26 | 0 | 26 |
+| damma | 21 | 0 | 21 |
+| unclear | 3 | 0 | 0 |
+| pending | 0 | 0 | 0 |
+
+All 109 plants heard as a haraka were heard as exactly the haraka their source reference
+prescribes — none was heard as another haraka. This is the pattern the owner's caveat predicts,
+and it is measured, not corrected.
+
+## The not-Hafs notes
+
+Six verdict notes deny the recitation is Hafs ("not hafs" ×4, "Not hafs" ×2), on four pairs:
+two plants (both rejected, one heard `unclear` and one heard its haraka and unnatural) and four
+decoys (all admitted). None of the four pairs is admitted.
+
+| | noted | admitted |
+|---|---:|---:|
+| plants | 2 | 0 |
+| decoys | 4 | 4 |
+| pairs | 4 | 0 |
+
+The owner-confirmed rule does not exclude these items, so they stay in every count above;
+excluding them under the canonical `not_hafs` rule would not change the admitted-pair count
+(0).
 
 ## The train half (ruling 6): path (B)
 
@@ -53,7 +102,7 @@ remains the #346 prerequisite.
 Expectation can bias the listening toward the haraka the owner remembers: a decoy's shortened
 vowel or a plant's dropped one may be heard as the correct haraka because that is what the
 ayah should have, which is consistent with 111 decoys heard as their prescribed haraka and
-only 3 plants heard as sukun.
+only 4 plants heard as sukun.
 
 ## Artifacts and checks
 
@@ -66,7 +115,3 @@ only 3 plants heard as sukun.
 - `admission.json` — the record the reader reproduces; its `verdicts_sha256` names the
   committed verdicts.
 
-Six verdict notes deny the recitation is Hafs ("not hafs" ×4, "Not hafs" ×2). The
-owner-confirmed rule does not exclude them, so they stay in the counts above; none of the
-three admitted plants carries such a note, so excluding them under the canonical `not_hafs`
-rule would leave the admitted-pair count at 0 regardless.

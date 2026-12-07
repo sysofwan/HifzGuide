@@ -170,8 +170,9 @@ def test_cache_fetches_each_drawn_clip_once_and_verifies_it(tmp_path, monkeypatc
     payload = b"clip-1"
     digest = hashlib.sha256(payload).hexdigest()
     worklist = tmp_path / "worklist.jsonl"
-    worklist.write_text(json.dumps(worklist_row("a1", 0, digest=digest)) + "\n",
-                        encoding="utf-8")
+    # Two drawn words of one clip: the clip is fetched once, not once per word.
+    worklist.write_text("".join(json.dumps(worklist_row(ident, 0, digest=digest)) + "\n"
+                                for ident in ("a1", "b2")), encoding="utf-8")
     calls: list[str] = []
     monkeypatch.setattr(ted, "shard_stream",
                         lambda cache_dir, on_download=None: _stream({23: payload}, calls))

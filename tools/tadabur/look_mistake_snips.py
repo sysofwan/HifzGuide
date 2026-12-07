@@ -134,7 +134,11 @@ def cache(*, worklist: Path, clip_cache: Path, shard_cache: Path) -> dict:
     """
     from tadabur import tlog_eval_decode as ted
 
-    rows = [row for row in _read_jsonl(Path(worklist))
+    # The worklist is one row per drawn word, and two words can share a clip; the shard reader
+    # takes one row per clip.
+    by_clip = {(row["split"], row["shard_file"], row["row"]): row
+               for row in _read_jsonl(Path(worklist))}
+    rows = [row for _, row in sorted(by_clip.items())
             if not ted.clip_path(clip_cache, row["audio_sha256"]).is_file()]
     summary = ted.cache_selection(Path(clip_cache), Path(shard_cache), rows=rows)
     print(f"{summary['written']} clips from {summary['shards']} shards -> {clip_cache}",

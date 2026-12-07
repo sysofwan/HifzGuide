@@ -18,7 +18,8 @@ the Muraja harness (``bash tools/muraja_harness/build.sh 028bc51…``)::
 
   python -m tadabur.look_mistake_frame build --out tadabur/look_mistake/frame.jsonl.gz
 
-It reads no audio and no C95/r2/r3 file, only the two manifests.
+It reads no audio and no C95/r2/r3 file: only the two manifests, and ``quran.db`` for each
+word's phonemes and ``phoneme_groups`` rows (the rows the errors' group index names).
 """
 
 from __future__ import annotations

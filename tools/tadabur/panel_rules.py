@@ -61,18 +61,23 @@ def _normalised(text: str) -> tuple[str, list[int]]:
     return "".join(chars), origins
 
 
-def _align(reference: str, decode: str) -> tuple[dict[int, str], dict[int, list[str]]]:
+def _align(reference: str, decode: str
+           ) -> tuple[dict[int, str], dict[int, list[str]], dict[int, str]]:
     """The edit script of ``reference`` inside ``decode``: per reference index and per gap.
 
     ``edits`` maps a normalised reference index to ``=`` (same), ``X`` (substituted) or ``D``
     (deleted). ``inserts`` maps a normalised reference index to the decode characters inserted
-    before it, so ``inserts[i]`` sits between reference ``i - 1`` and ``i``. Decode outside the
-    aligned window is reported nowhere: that is the extra speech infix mode absorbs."""
+    before it, so ``inserts[i]`` sits between reference ``i - 1`` and ``i``. ``read`` maps a
+    reference index the decode keeps (``=`` or ``X``) to the decode character placed there, so
+    a caller can read what the decode says at a place and not only whether it agrees. Decode
+    outside the aligned window is reported nowhere: that is the extra speech infix mode
+    absorbs."""
     if not reference or not decode:
-        return ({index: "D" for index in range(len(reference))} if not decode else {}), {}
+        return ({index: "D" for index in range(len(reference))} if not decode else {}), {}, {}
     result = edlib.align(reference, decode, mode="HW", task="path")
     edits: dict[int, str] = {}
     inserts: dict[int, list[str]] = {}
+    read: dict[int, str] = {}
     index = 0
     position = result["locations"][0][0]
     for length, op in _CIGAR.findall(result["cigar"] or ""):
@@ -86,11 +91,12 @@ def _align(reference: str, decode: str) -> tuple[dict[int, str], dict[int, list[
                 edits[index] = "D"
                 index += 1
             continue
-        for _ in range(length):  # ``=`` or ``X``: the reference character is in the decode
+        for offset in range(length):  # ``=`` or ``X``: the reference character is in the decode
             edits[index] = op
+            read[index] = decode[position + offset]
             index += 1
         position += length
-    return edits, inserts
+    return edits, inserts, read
 
 
 def _position(origins: Sequence[int], original: int) -> int | None:
@@ -137,7 +143,40 @@ def teacher_disagrees_here(item: Mapping) -> bool:
     the word's ``word_index``. Nothing else is read and nothing is written."""
     reference, origins = _normalised(item["reference"])
     decode, _ = _normalised(item["teacher"])
-    edits, inserts = _align(reference, decode)
+    edits, inserts, _ = _align(reference, decode)
     if item["kind"] == WORD:
         return _word_disagrees(item, origins, edits, inserts)
     return _site_disagrees(item, origins, edits, inserts)
+
+
+def teacher_reading(item: Mapping) -> str | None:
+    """What the base teacher's decode hears at the item's place, in the panel's answer words.
+
+    The same item shape :func:`teacher_disagrees_here` reads. A **site** reads the mark the
+    decode holds where the reference's prescribed haraka sits -- one of ``fatha``/``damma``/
+    ``kasra``/``sukun`` -- or the haraka it inserted on a prescribed sukun; ``"sukun"`` when the
+    decode drops the mark, and ``None`` when the carrier itself is missing or substituted, so
+    the place is not heard at all. A **word** reads ``"correct"`` when no substitution,
+    deletion or insertion touches it and ``"mistake"`` otherwise, i.e. the word rule's answer.
+    """
+    if item["kind"] == WORD:
+        return "mistake" if teacher_disagrees_here(item) else "correct"
+    reference, origins = _normalised(item["reference"])
+    decode, _ = _normalised(item["teacher"])
+    edits, inserts, read = _align(reference, decode)
+    carrier = _position(origins, item["reference_index"])
+    if carrier is None:
+        raise ValueError(f"the site's carrier {item['reference_index']} is not in its reference")
+    if edits.get(carrier, "=") in "XD":
+        return None
+    following = carrier + 1
+    if item["prescribed"] in HARAKA_CHARS:
+        char = read.get(following)
+        return "sukun" if char is None else _mark_name(char)
+    inserted = [char for char in inserts.get(following, ()) if char in _HARAKA]
+    return _mark_name(inserted[0]) if inserted else "sukun"
+
+
+def _mark_name(char: str | None) -> str | None:
+    """The panel's name for a haraka character, or ``None`` for anything else."""
+    return next((name for name, value in HARAKA_CHARS.items() if value == char), None)

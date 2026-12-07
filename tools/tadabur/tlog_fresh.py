@@ -259,7 +259,7 @@ def _require_decode_producer(decodes_dir: Path, roles: Sequence[str]) -> None:
                              "(docs/adr/0014-clean-lineage.md)")
 
 
-def _ident_producer(ident_dir: Path) -> tuple[list[dict], dict[str, str]]:
+def ident_producer(ident_dir: Path) -> tuple[list[dict], dict[str, str]]:
     """The identification run's checked producer record: its parents and label digests.
 
     Refuses a missing record, excluded lineage, a record that is not a ``tlog`` ``label`` run
@@ -446,7 +446,7 @@ def manifests(*, carve_dir: Path, ident_dir: Path, fresh_dir: Path, exposure_dir
         raise ValueError(
             f"the fresh slices hold {len(shared)} group(s) an old tlog role already reserves; "
             "a leakage group cannot be both a sealed old role's and a fresh slice's")
-    parents, digests = _ident_producer(Path(ident_dir))
+    parents, digests = ident_producer(Path(ident_dir))
     rows_by_role: dict[str, list[dict]] = {}
     split_counts = {}
     ident_files = []

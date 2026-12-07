@@ -105,7 +105,7 @@ def reference_alignment(reference: str, decode: str, offsets: Sequence[int] = ()
     result = edlib.align(norm_reference, norm_decode, mode="HW", task="locations")
     start, end = result["locations"][0]
     length = len(norm_decode)
-    edits, _inserts = _align(reference, decode)
+    edits, _inserts, _read = _align(reference, decode)
     words_missing = []
     for index, (low, high) in enumerate(zip(offsets, offsets[1:])):
         positions = [position for position, origin in enumerate(origins) if low <= origin < high]

@@ -505,7 +505,7 @@ def _checked_inputs(decodes_dir: Path, ident_dir: Path, role: str,
     digests; the identification run must bind the decode files it read; and the decode rows
     must be exactly the look manifest's rows, with the same clip digests."""
     tlog_fresh._require_decode_producer(Path(decodes_dir), (role,))
-    _, ident_digests = tlog_fresh._ident_producer(Path(ident_dir))
+    _, ident_digests = tlog_fresh.ident_producer(Path(ident_dir))
     ident_paths = sorted((Path(ident_dir) / role).glob("*.jsonl.gz"))
     if not ident_paths:
         raise ValueError(f"no {role} identification tree under {ident_dir}")

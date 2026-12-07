@@ -220,18 +220,18 @@ def render_plant_pairs(
 # --- the manifest ----------------------------------------------------------------------
 
 
-def opaque_id(item_id: str) -> str:
+def opaque_id(item_id: str, salt: str = SALT) -> str:
     """A name for an item that says nothing about it: what the blind check sees."""
-    return rank(item_id, SALT)[:20]
+    return rank(item_id, salt)[:20]
 
 
-def output_filename(item_id: str) -> str:
+def output_filename(item_id: str, salt: str = SALT) -> str:
     """The item's file name: the opaque id and a fixed extension.
 
     The extension is not the last letters of the digest, so a short source file name (a
     fixture's ``a.wav``) can never appear in it by coincidence: no name ending in ``.wav``
     is a substring of ``pe_<hash>.take.wav``."""
-    return f"pe_{opaque_id(item_id)}.take.wav"
+    return f"pe_{opaque_id(item_id, salt)}.take.wav"
 
 
 def item_record(
@@ -260,7 +260,7 @@ def item_record(
     }
 
 
-def _check_item(item: dict) -> None:
+def _check_item(item: dict, salt: str = SALT) -> None:
     """The invariants one row must hold on its own: its id, label and output follow its
     change and its source."""
     item_id, role, reference = item["item_id"], item["role"], item["reference"]
@@ -283,7 +283,7 @@ def _check_item(item: dict) -> None:
         raise ValueError(f"{item_id}: the change is not a crop inside its source")
     if output["num_samples"] != source["num_samples"] + item["length_change"]:
         raise ValueError(f"{item_id}: output length does not follow the crop")
-    if output["audio_filename"] != output_filename(item_id):
+    if output["audio_filename"] != output_filename(item_id, salt):
         raise ValueError(f"{item_id}: output is not opaquely named")
     if output["peak"] > PEAK_LIMIT:
         raise ValueError(f"{item_id}: output clips")
@@ -323,7 +323,7 @@ def _check_pair(pair_id: str, edit: dict, decoy: dict) -> None:
         raise ValueError(f"{pair_id}: the reference already prescribes sukun at C1")
 
 
-def check_manifest(items: list[dict]) -> None:
+def check_manifest(items: list[dict], salt: str = SALT) -> None:
     """Every pair invariant of the manifest, or ``ValueError``.
 
     One plant and one decoy per pair; the same source, reference and carrier; the same crop
@@ -337,18 +337,18 @@ def check_manifest(items: list[dict]) -> None:
         if item["role"] in pairs.setdefault(item["pair_id"], {}):
             raise ValueError(f"{item['item_id']}: duplicate role in its pair")
         pairs[item["pair_id"]][item["role"]] = item
-        _check_item(item)
+        _check_item(item, salt)
     for pair_id, roles in sorted(pairs.items()):
         if set(roles) != {EDIT, DECOY}:
             raise ValueError(f"{pair_id}: has {sorted(roles)}, not one plant and one decoy")
         _check_pair(pair_id, roles[EDIT], roles[DECOY])
 
 
-def read_items(path: Path | None = None) -> list[dict]:
+def read_items(path: Path | None = None, salt: str = SALT) -> list[dict]:
     """The committed plant manifest, checked."""
     with open(path if path is not None else PLANTS_PATH, encoding="utf-8") as f:
         items = [json.loads(raw) for raw in f if raw.strip()]
-    check_manifest(items)
+    check_manifest(items, salt)
     return items
 
 
@@ -495,13 +495,13 @@ def exposure_rows(items: list[dict]) -> dict[str, list[dict]]:
 # --- the blind check -------------------------------------------------------------------
 
 
-def _first_role(pair_id: str) -> str:
+def _first_role(pair_id: str, salt: str = SALT) -> str:
     """The role a pair's first item has: a salted hash of the pair id, which never reaches
     the page."""
-    return EDIT if int(rank(f"{pair_id}:role", SALT), 16) % 2 == 0 else DECOY
+    return EDIT if int(rank(f"{pair_id}:role", salt), 16) % 2 == 0 else DECOY
 
 
-def _blind_order(items: list[dict]) -> list[dict]:
+def _blind_order(items: list[dict], salt: str = SALT) -> list[dict]:
     """The worklist order: the pairs' first items in salted order, then their second items in
     the same order, so a plant and its decoy are ``len(pairs)`` items apart and never tellable
     apart by adjacency. Three pairs are the fewest that keep two items between a pair, so a
@@ -516,10 +516,10 @@ def _blind_order(items: list[dict]) -> list[dict]:
         raise ValueError(f"{len(by_pair)} pairs: a plant and its decoy would be "
                          f"{len(by_pair)} items apart, and three pairs is the fewest that "
                          "keeps two items between them")
-    ordered = sorted(by_pair, key=lambda pair_id: rank(pair_id, SALT))
+    ordered = sorted(by_pair, key=lambda pair_id: rank(pair_id, salt))
     halves = ([], [])
     for pair_id in ordered:
-        first = _first_role(pair_id)
+        first = _first_role(pair_id, salt)
         halves[0].append(by_pair[pair_id][first])
         halves[1].append(by_pair[pair_id][DECOY if first == EDIT else EDIT])
     return [*halves[0], *halves[1]]
@@ -530,7 +530,7 @@ def _mark(item: dict) -> str:
     return next(name for name, value in HARAKA_CHARS.items() if value == char)
 
 
-def blind_check(items: list[dict]) -> list[TruthSite]:
+def blind_check(items: list[dict], salt: str = SALT) -> list[TruthSite]:
     """The owner's blind listen: one truth-site skeleton per item, in :func:`_blind_order`.
 
     A row names the opaque output file and the source's reference, carrier, mark and
@@ -538,10 +538,10 @@ def blind_check(items: list[dict]) -> list[TruthSite]:
     answers. It never names the pair, the role or the source clip.
     """
     sites = []
-    for item in _blind_order(items):
+    for item in _blind_order(items, salt):
         mark = _mark(item)
         sites.append(TruthSite(
-            site_id=f"{SYNTHETIC_EDIT}:{opaque_id(item['item_id'])}",
+            site_id=f"{SYNTHETIC_EDIT}:{opaque_id(item['item_id'], salt)}",
             source=SYNTHETIC_EDIT,
             assumes_competent_reciter=False,
             audio_filename=item["output"]["audio_filename"],

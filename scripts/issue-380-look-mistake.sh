@@ -104,14 +104,31 @@ launch_hint() {
 }
 
 # The page through the box's own LAN address: the check the owner's browser makes, and the one
-# the loopback probe cannot make for it.
+# the loopback probe cannot make for it. The address is the box's first non-loopback one
+# (`hostname -I`), else the default route's source (`ip route get`): a hostname lookup answers
+# 127.0.1.1 on hosts whose /etc/hosts maps the name to loopback. LAN_IP overrides both.
 lan_probe() {
-  remote "python3 - <<'PY'
-import json, socket, urllib.request
-host = socket.gethostbyname(socket.gethostname())
-url = 'http://%s:$PORT/api/sites' % host
-sites = json.load(urllib.request.urlopen(url, timeout=5))['sites']
-print(len(sites), 'items via', url)
+  remote "LAN_IP='${LAN_IP:-}' python3 - <<'PY'
+import json, os, subprocess, urllib.request
+
+def lan_ip():
+    explicit = os.environ.get('LAN_IP')
+    if explicit:
+        return explicit
+    fixed = subprocess.run(['hostname', '-I'], capture_output=True, text=True).stdout.split()
+    if fixed:
+        return fixed[0]
+    route = subprocess.run(['ip', 'route', 'get', '1.1.1.1'],
+                           capture_output=True, text=True).stdout.split()
+    if 'src' not in route:
+        raise SystemExit('no LAN address: set LAN_IP')
+    return route[route.index('src') + 1]
+
+base = 'http://%s:$PORT' % lan_ip()
+sites = json.load(urllib.request.urlopen(base + '/api/sites', timeout=5))['sites']
+clip = urllib.request.urlopen(
+    base + '/api/audio?key=' + sites[0]['key'] + '&whole=0', timeout=10).read()
+print(len(sites), 'items;', sites[0]['key'], 'audio', len(clip), 'bytes via', base)
 PY"
 }
 

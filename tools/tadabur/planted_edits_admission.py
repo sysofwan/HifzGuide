@@ -178,7 +178,11 @@ def admission(
 ) -> dict:
     """The ``split`` half's admission: pair, plant and decoy counts and rates, each rejection
     reason, and the same per haraka (fatha/kasra/damma)."""
-    judged = judged_items(items, sites, verdicts, split)
+    return _admission(judged_items(items, sites, verdicts, split))
+
+
+def _admission(judged: list[Judged]) -> dict:
+    """The counts of an already validated ``judged`` sitting."""
     pairs: dict[str, dict[str, Judged]] = {}
     for item in judged:
         roles = pairs.setdefault(item.item["pair_id"], {})
@@ -220,11 +224,32 @@ def read_admission(
     verdicts file's checksum. ``split`` and ``salt`` select the manifest half and the work
     whose item ids and opaque file names it uses (v1's by default; #379's pilot passes
     ``TRAIN`` and its own salt)."""
+    return read_admission_and_judged(verdicts_path, worklist_path, plants_path,
+                                     split, salt)[0]
+
+
+def read_admission_and_judged(
+    verdicts_path: Path = VERDICTS_PATH, worklist_path: Path = WORKLIST_PATH,
+    plants_path: Path = PLANTS_PATH, split: str = EVAL, salt: str = SALT,
+) -> tuple[dict, list[Judged]]:
+    """:func:`read_admission` and the validated judged items it counted, so a caller can ask
+    a question the admission's first-rejection buckets do not answer (naturalness, #379)."""
+    items = read_items(plants_path, salt)
+    sites = load_truth_sites(worklist_path)
+    verdicts = read_verdicts(verdicts_path)
+    judged = judged_items(items, sites, verdicts, split)
     return {
         "verdicts_sha256": hashlib.sha256(verdicts_path.read_bytes()).hexdigest(),
-        **admission(read_items(plants_path, salt), load_truth_sites(worklist_path),
-                    read_verdicts(verdicts_path), split),
-    }
+        **_admission(judged),
+    }, judged
+
+
+def unnatural_count(judged: Iterable[Judged]) -> int:
+    """Answered items the owner heard as unnatural, whatever mark was heard.
+
+    Orthogonal to admission: :meth:`Judged.rejection` reports ``unclear`` or ``wrong_mark``
+    first, so an unnatural answer with either would vanish from its buckets."""
+    return sum(item.answered and item.verdict.natural == UNNATURAL for item in judged)
 
 
 def main() -> None:

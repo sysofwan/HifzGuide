@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
-from tadabur import plant_v2
+from tadabur import plant_v2, plant_v2_redecode
 from tadabur.listening_session import NATURAL, UNNATURAL, Verdict, write_verdicts
 from tadabur.plant_sites import plan_plants
 from tadabur.planted_edits import TRAIN
@@ -33,8 +34,11 @@ from tadabur.test_plant_v2 import (
     _walk,
 )
 from tadabur.truth_sites import SUKUN, load_truth_sites
+from training import lineage
 
 VOWEL = 3
+#: The repo root, for the committed provenance's repo-relative input paths.
+REPO = Path(__file__).resolve().parents[2]
 
 
 def _roles(out: Path) -> dict[str, str]:
@@ -175,3 +179,36 @@ def test_the_residual_reads_zero_below_its_frame_and_the_whole_frame_above_it():
     assert plant_v2.residual_voiced_samples(v.samples, onset, onset + 320) == 0
     assert plant_v2.residual_voiced_samples(
         v.samples, onset, onset + plant_v2.WINDOW) == plant_v2.WINDOW
+
+
+# --- the committed run's provenance and re-decode ---------------------------------------
+
+
+def test_the_redecode_answers_whether_the_vowel_was_heard_or_is_unanchored():
+    # Carrier X at index 2, its vowel v at 3; the plant's label drops the vowel.
+    plant = {"reference": "abXvcd", "labelled_reference": "abXcd", "reference_index": 2}
+    assert plant_v2_redecode.vowel_heard(plant, "abXcd") is False
+    decoy = {"reference": "abXvcd", "labelled_reference": "abXvcd", "reference_index": 2}
+    assert plant_v2_redecode.vowel_heard(decoy, "abXvcd") is True
+    # The join moved the carrier out of any run with two characters either side.
+    assert plant_v2_redecode.vowel_heard(plant, "abYcd") is None
+
+
+def test_the_committed_provenance_pins_the_inputs_outputs_and_lineage():
+    root = Path(__file__).parent / "plant_v2"
+    record = json.loads((root / "provenance.json").read_text(encoding="utf-8"))
+    lineage.require_clean(record)
+    (teacher,) = record["parents"]
+    assert teacher == lineage.base_parent(teacher["hub_revision"])
+    outputs = record["outputs"]
+    for name, digest in outputs.items():
+        if name != "audio":
+            assert lineage.sha256_file(root / name) == digest
+    assert lineage.sha256_file(root / "SHA256SUMS") == outputs["audio"]["sha256sums"]
+    for spec in record["inputs"].values():
+        assert lineage.sha256_file(REPO / spec["path"]) == spec["sha256"]
+    summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+    assert record["exclusions"]["reciters"] == summary["excluded_reciters"]
+    assert record["exclusions"]["unresolved_not_hafs_ids"] == summary["unresolved_not_hafs_ids"]
+    teacher_check = json.loads((root / "teacher_check.json").read_text(encoding="utf-8"))
+    assert record["teacher_check"]["decode_fingerprint"] == teacher_check["decode_fingerprint"]

@@ -91,9 +91,11 @@ own salt, so no item id or opaque file name collides with v1's.
   in `samples` and `periods`. It is the same 456-sample-frame finder, so a residual shorter
   than 28.5 ms reads 0: the number is a floor, not a sample-exact count. The decoy keeps about
   half the vowel. Reported, never a gate.
-- **The base teacher's re-decode.** On `cuda-dev` the rendered `audio/` can be timed whole
-  with the base teacher (`synthetic_edits.timed_frames`, the run's own timing path); its
-  decoded steps are quoted in `run-note.md`. Reported, never a gate.
+- **The base teacher's re-decode.** `python -m tadabur.plant_v2_redecode --run-dir <run dir>
+  --out tools/tadabur/plant_v2/teacher_check.json` decodes every render with the base teacher
+  and asks whether the dropped vowel is still decoded after the carrier; a carrier the join
+  moved out of its aligned run is reported `null`, not guessed. Its counts are quoted in
+  `run-note.md`. Reported, never a gate.
 
 ## The run
 
@@ -128,7 +130,8 @@ every rendered WAV must be byte-identical. `generate` refuses a source that is n
 `synthetic_edit` and runs v1's `check_split` and `check_disjoint`, so a wrong `--timed` file
 cannot turn unseen-shard or another use's audio into "train" plants. Copy the committed
 artifacts into `tools/tadabur/plant_v2/` (`plants.jsonl`, `blind_check.jsonl`, `words.json`,
-`summary.json`; audio stays in scratch).
+`summary.json`, `provenance.json`, `teacher_check.json`, `SHA256SUMS`; audio stays in
+scratch).
 
 **Backups.** Both are verified against the committed `SHA256SUMS`; the cuda-dev copy is
 scratch, not a backup:

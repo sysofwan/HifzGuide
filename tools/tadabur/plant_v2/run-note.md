@@ -58,20 +58,44 @@ the two runs' listings is empty). The committed manifests:
 `SHA256SUMS` (44 lines, paths relative to the run dir) pins the audio and the manifests; the
 audio stays in scratch and in the two backups below.
 
+## Provenance
+
+`provenance.json` records the run's identities, in the `training.lineage` scheme: the allowed
+base parent at the hub revision that decoded, the phonetizer, the input files and the output
+checksums, the frozen exclusions and the generator commit.
+
+- generator: `tools/tadabur/plant_v2.py` at `1c96cbf6e90f5e3b1cd5968850f1f26faa9fae0b`
+  (`main`, the #386 merge), same command as above.
+- parent: `obadx/muaalem-model-v3_2` at hub revision
+  `01a1ef9fbe40d144ef845101e89ff924aed3fef5` (`lineage.base_parent`).
+- phonetizer: `quran-transcript` 0.5.2, `tools/hafs_phonetizer.py` revision `1`.
+- inputs: `synthetic_edits/base_frames.json` `581fed64...`, `staged_audio/clips.jsonl`
+  `8c3c9651...` (4,899 rows; the frame's clips there carry use `synthetic_edit`),
+  `listening_session/verdicts.jsonl` `447ffc05...`.
+- outputs: the four manifests, `teacher_check.json`, and `SHA256SUMS` for the 40 WAVs.
+- exclusions: the 12 reciters and the one unresolved `not_hafs` id from `summary.json`.
+
+`test_the_committed_provenance_pins_the_inputs_outputs_and_lineage` re-reads the record,
+checks `lineage.require_clean`, and recomputes every input, output and exclusion set, so the
+committed file cannot drift from the artifacts it describes.
+
 ## Instruments (reported, never gates)
 
 **Residual voicing** (`summary.json` `residual_voiced`; periods at each render's own period
 estimate, floor 456 samples = 28.5 ms, so 0 means "below the finder's floor"):
 
-- plants: median **6.97 periods** (min 0, max 27.48); 2 of 20 read 0.
+- plants: median **6.98 periods** (6.9766 before rounding; min 0, max 27.48); 2 of 20 read 0.
 - decoys: median **14.13 periods** (min 3.68, max 33.12); none read 0.
 
 So the plant leaves a median of about half the decoy's residual, not the ≤ 1 period target.
 
-**The base teacher's re-decode** (`teacher_check.json`, `obadx/muaalem-model-v3_2`, CUDA bf16,
-whole-span; fingerprint `policy fp32-features-v1, weights bf16, batch 1`). Decoding each render
-and asking whether the dropped vowel is decoded right after the carrier (the carrier anchored
-against the item's labelled reference, 2 characters of equal context either side):
+**The base teacher's re-decode** (`tools/tadabur/plant_v2_redecode.py`, run on the box:
+`python -m tadabur.plant_v2_redecode --run-dir /root/scratch/issue-379/stage/plants1 --out
+tools/tadabur/plant_v2/teacher_check.json` — `obadx/muaalem-model-v3_2` at hub revision
+`01a1ef9fbe40d144ef845101e89ff924aed3fef5`, CUDA bf16, whole-span; fingerprint `policy
+fp32-features-v1, weights bf16, batch 1`). Decoding each render and asking whether the
+dropped vowel is decoded right after the carrier (the carrier anchored against the item's
+labelled reference, 2 characters of equal context either side):
 
 - plants: vowel absent **12/20**, carrier **unanchored 8/20** (the join moved the decoded
   neighbourhood, so the haraka is neither confirmed nor excluded; the vowel is not decoded

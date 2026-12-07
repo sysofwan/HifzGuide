@@ -148,10 +148,12 @@ What the sitting heard: 18 of 20 plants lost their haraka (14 natural, 4 unnatur
 had it; of the 20 decoys, 12 were admitted (right haraka, natural), 2 were heard with another
 mark and 7 were unnatural. So the plant edit itself worked in 18/20, but the pair rule — both
 items admitted — left 7, and the naturalness rule failed on its own: 11 items were heard
-unnatural, far over 2. Seven of those 11 are decoys, whose half-vowel cut is the harsher
-edit; on the same clips the v1 19–40 ms cut was heard unnatural only 3/232 (1 plant, 2
-decoys), so the reciter material is fine and the larger cut is what sounds edited. Six of the
-13 rejected pairs failed only on the decoy.
+unnatural, far over 2 (7 decoys, 4 plants). V1 is not a same-material control — its eval
+cohort (100 recordings, 79 reciters) and this train cohort (20 recordings, 14 reciters) share
+no recording or reciter — and its raw naturalness was 6/232 (4 plants, 2 decoys) against
+11/40 here, so the counts do not say which cut caused the difference. Seven of the 13
+rejected pairs failed only on the decoy (six on an unnatural decoy, one on a wrong-mark
+decoy).
 
 The pre-listen instrument compared with the sitting: the base teacher's re-decode had cleared
 the vowel in 12/20 plants and left 8 unanchored. The owner heard all 12 cleared plants as

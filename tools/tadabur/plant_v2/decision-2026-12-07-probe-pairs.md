@@ -2,8 +2,8 @@
 
 **Status: owner decision, 2026-12-07.** It changes no gate, no frozen document and no prior
 use ruling. It records the one use the owner kept out of the #379 pilot after principal r2
-(`.orch/topics/plant-edits/principal-r2-report.md`) showed the naturalness failures were the
-bigger cut, not the reciter material.
+(`.orch/topics/plant-edits/principal-r2-report.md`) weighed the naturalness failures against
+the FAIL and the small within-pair diagnostic.
 
 ## What is decided
 
@@ -27,9 +27,14 @@ bigger cut, not the reciter material.
   short vowel" renders that a listener hears as sukun, not silence.
 - The base teacher's decode could not place the carrier on 3 of those 14 plants (and on 8 of
   all 20), direct evidence that a splice at the site changes what the model does there.
-- Naturalness was heard on the larger cut, not on the reciter material: on the same clips and
-  reciters v1's 19–40 ms cut was heard unnatural 3/232 (1 plant, 2 decoys); v2's whole/half
-  cut 11/40 (4 plants, 7 decoys). Six of the 13 rejected pairs failed only on the decoy.
+- Naturalness is high in both pilots, but they are not a same-material comparison: v1 judged
+  100 recordings from 79 reciters (all eval) and v2 judged 20 recordings from 14 reciters (all
+  train), with **no recording and no reciter in common**. Raw owner answers: v1 heard **6/232**
+  items unnatural (4 plants, 2 decoys; judged crops span 40–80 ms for plants and 14.125–40.5 ms
+  for decoys), v2 heard **11/40** (4 plants, 7 decoys; whole-vowel and half-vowel cuts). This
+  decision records the counts and does not claim which cut caused the difference.
+- **Seven** of the 13 rejected v2 pairs failed only on the decoy: six on an unnatural decoy,
+  one on a wrong-mark decoy.
 
 ## The pre-registered gate this decision follows
 

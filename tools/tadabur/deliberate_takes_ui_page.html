@@ -120,6 +120,7 @@ let recording = null;      // { entry, handle } while the microphone records
 let opening = false;       // the microphone is being opened
 let stopping = false;      // stop() is resolving (resample + encode)
 let saving = false;        // a keep/redo request is in flight
+let discarding = false;    // a discard is reconciling the worklist with the log
 let status = { text: "", kind: "" };
 let device = localStorage.getItem("deliberate-device") || "";
 
@@ -131,7 +132,7 @@ function nextOpen() {
 }
 
 function canRecord() {
-  return !recording && !pending && !opening && !stopping && !saving
+  return !recording && !pending && !opening && !stopping && !saving && !discarding
     && index === nextOpen();
 }
 
@@ -141,6 +142,7 @@ function canRecord() {
    one definition.                                                           */
 
 async function toggleRecording() {
+  if (discarding) { setStatus("wait for the log to refresh", "err"); return; }
   if (opening || stopping || saving) return;
   if (recording) {
     const active = recording;            // the take keeps the entry it started on
@@ -229,14 +231,24 @@ async function submit(kept) {
 
 /* A take the server refused can never be kept or redone: both re-post the same bytes.
    Discarding drops the blob and keeps the scheduled slot. The log is re-read first, so a
-   keep whose response was lost surfaces as the complete take it already is. */
+   keep whose response was lost surfaces as the complete take it already is. Capture and
+   navigation stay blocked until the refreshed worklist is installed; a failed refresh
+   leaves the page locked with a reload instruction rather than recording into a stale slot. */
 async function discardPending() {
-  if (!pending) return;
+  if (!pending || discarding) return;
+  discarding = true;
   URL.revokeObjectURL(pending.url);
   pending = null;
   rejected = false;
-  await refresh();
-  status = { text: "the rejected recording was discarded — record this take again", kind: "" };
+  status = { text: "discarding the take…", kind: "" };
+  render();
+  try {
+    await refresh();
+    status = { text: "the rejected recording was discarded — record this take again", kind: "" };
+    discarding = false;
+  } catch (err) {
+    status = { text: "could not re-read the log: " + err + " — reload the page", kind: "err" };
+  }
   render();
 }
 
@@ -257,6 +269,7 @@ function go(next) {
   if (recording) { setStatus("stop the recording before moving to another take", "err"); return; }
   if (opening || stopping) { setStatus("wait for the recorder to finish", "err"); return; }
   if (saving) { setStatus("saving — wait for the take to land", "err"); return; }
+  if (discarding) { setStatus("wait for the log to refresh", "err"); return; }
   if (pending) { setStatus("keep or redo this take before moving on", "err"); return; }
   if (next < 0 || next >= state.worklist.length) { render(); return; }
   index = next;
@@ -265,7 +278,7 @@ function go(next) {
 }
 
 function navigable() {
-  return !recording && !opening && !stopping && !saving && !pending;
+  return !recording && !opening && !stopping && !saving && !pending && !discarding;
 }
 
 function setStatus(text, kind) { status = { text, kind }; render(); }
@@ -334,7 +347,7 @@ function render() {
         : `<div class="status ${status.kind}">${status.text}</div>
            <div class="btns">
              <button class="rec ${recording ? "on" : ""}" onclick="toggleRecording()"
-                     ${opening || stopping || saving ? "disabled" : ""}>
+                     ${opening || stopping || saving || discarding ? "disabled" : ""}>
                ${recording ? "■ stop" : (opening ? "opening mic…" : "● record")}</button>
            </div>`;
   card.innerHTML = `

@@ -75,6 +75,8 @@ let postResolver = null;
 let deferPost = false;
 let refusePost = null;     // { status, error } the next POST is answered with
 let forceKeptRow = false;  // the server persisted keep even though redo was requested
+let deferState = false;    // hold the next GET /api/state until stateResolver()
+let stateResolver = null;
 globalThis.URL = { createObjectURL: () => "blob:take", revokeObjectURL: () => {} };
 globalThis.Recorder = {
   micAvailable: () => true,
@@ -110,7 +112,14 @@ globalThis.fetch = async (url, options) => {
     return { ok: true,
              json: async () => ({ row: { kept: persisted }, progress: payload.progress }) };
   }
-  return { ok: true, json: async () => payload };
+  if (deferState) {
+    deferState = false;
+    await new Promise((resolve) => { stateResolver = resolve; });
+  }
+  // A real GET parses a fresh JSON body; returning the stub's live payload would let the
+  // simulated server mutate the page's state before any refresh, hiding stale-state windows.
+  const snapshot = JSON.parse(JSON.stringify(payload));
+  return { ok: true, json: async () => snapshot };
 };
 """
 
@@ -281,6 +290,50 @@ await (async () => {
 """
 
 
+DRIVER_DISCARD_REFRESH = r"""
+await (async () => {
+  const out = {};
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    for (let i = 0; i < 100 && state.worklist.length === 0; i++) await settle();
+    // The keep landed on the server but the page never saw it; the redo is refused.
+    await toggleRecording();
+    const stopping = toggleRecording();
+    await settle();
+    stopWaiters.shift()({ blob: { tag: "audio-A" }, seconds: 1 });
+    await stopping;
+    refusePost = { status: 400, kept: true,
+                   error: "mid_word:3:77:144 correct is already kept; a redo is no longer offered" };
+    await submit(false);
+    out.doneBeforeDiscard = state.worklist[0].done;
+    out.rejected = rejected;
+
+    // Discard reconciles against the log; hold that response to probe the transition guard.
+    deferState = true;
+    const discarded = discardPending();
+    await settle();
+    out.busyStatus = status.text;
+    out.recordDisabled = /class="rec[^>]*disabled[^>]*>\s*● record/.test(
+      document.getElementById("card").innerHTML);
+    await toggleRecording();          // the documented r shortcut's action
+    out.recordingDuringDiscard = recording !== null;
+    go(1);
+    out.indexDuringDiscard = index;
+    stateResolver();
+    await discarded;
+    out.doneAfterRefresh = state.worklist[0].done;
+    out.pendingAfterRefresh = pending;
+    out.recordingAfterRefresh = recording !== null;
+    out.canRecordAfterRefresh = canRecord();
+    out.finished = "ok";
+  } catch (err) {
+    out.error = String(err);
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+
+
 def _page_script() -> str:
     text = PAGE.read_text(encoding="utf-8")
     match = re.search(r"<script>\n(.*?)\n</script>", text, re.S)
@@ -356,4 +409,20 @@ def test_discarding_after_a_lost_keep_response_follows_the_log():
     # Discarding re-reads the log: the slot is complete, so there is nothing to re-record.
     assert result["pending"] is None and result["done"] is True
     assert result["canRecord"] is False
+    assert result["finished"] == "ok"
+
+
+def test_discard_blocks_capture_and_navigation_until_the_log_arrives():
+    result = _run(DRIVER_DISCARD_REFRESH)
+    assert "error" not in result, result.get("error")
+    assert result["doneBeforeDiscard"] is False and result["rejected"] is True
+    assert result["busyStatus"] == "discarding the take…"
+    assert result["recordDisabled"] is True
+    # The stale slot is open in the page's state, so only the guard can refuse these.
+    assert result["recordingDuringDiscard"] is False
+    assert result["indexDuringDiscard"] == 0
+    assert result["doneAfterRefresh"] is True
+    assert result["pendingAfterRefresh"] is None
+    assert result["recordingAfterRefresh"] is False
+    assert result["canRecordAfterRefresh"] is False
     assert result["finished"] == "ok"

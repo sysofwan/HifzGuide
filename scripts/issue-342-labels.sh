@@ -13,7 +13,8 @@
 # threshold) and CAP (max sukun frames); `check` and `fetch` take none. Every shard's finished
 # group lives per commit outside the staged clone, so a killed run resumes where it stopped.
 # A finished run's `check` reads `$ROOT/subops.json` and fails loudly when the mapping loss
-# (uncovered + neighbour lost sub ops) is non-zero; blank and third-class losses are reported.
+# (uncovered + neighbour lost sub ops) is non-zero: exit 2, the run CLI's rail code; a missing
+# or unparseable summary is exit 1. Blank and third-class losses are reported, never failed on.
 # Fetch brings back the gate report or the label set's shards, manifest, provenance, ident
 # facts (`ident.jsonl.gz`) and the sub-op summary (`subops.json`).
 set -euo pipefail
@@ -122,7 +123,7 @@ print(causes["uncovered"], causes["neighbour"], causes["blank"],
   echo "sub ops: uncovered=$uncovered neighbour=$neighbour (blank=$blank third_class=$third)"
   if [ "$mapping" -gt 0 ]; then
     echo "FAIL: mapping loss $mapping (uncovered+neighbour) -- the owner-approved stop" >&2
-    return 1
+    return 2
   fi
 }
 
@@ -136,7 +137,7 @@ case "$action" in
     check_numbers
     stage_repo
     write_runner
-    remote "rm -f '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$LOGS/$job.out'
+    remote "rm -f '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$LOGS/$job.out' '$ROOT/subops.json'
             setsid bash '$ROOT/run-$job.sh' </dev/null >'$LOGS/$job.out' 2>&1 &
             echo \$! > '$LOGS/$job.pid'"
     echo "job started on $HOST"

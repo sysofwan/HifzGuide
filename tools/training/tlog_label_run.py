@@ -451,7 +451,13 @@ def run_labels(
                        "edge-words-excluded",
         "window_agreement": {"seconds": WINDOW_SECONDS, "hop_samples": config.hop_samples},
     }
-    manifest = tlog_labels.write_label_set(
+    if subops_report is not None:
+        # Written from the finished groups before publication: a kill or ENOSPC between the
+        # two would otherwise leave a valid set whose stop evidence a rerun can never rebuild
+        # (the published set refuses a second write). A stale summary from a failed publish is
+        # harmless -- the launcher clears it on the next launch.
+        write_json(_subops_summary(sub_ops), Path(subops_report))
+    return tlog_labels.write_label_set(
         Path(out_dir),
         {relative: _group_records(path) for relative, path in groups.items()},
         parents=[lineage.base_parent(tlog_ident.BASE_REVISION)],
@@ -462,9 +468,6 @@ def run_labels(
         # transaction, so a failed write cannot leave a manifest without its evidence.
         extra_files={IDENT_NAME: ident_bytes},
     )
-    if subops_report is not None:
-        write_json(_subops_summary(sub_ops), Path(subops_report))
-    return manifest
 
 
 def _subops_summary(counts: Mapping) -> dict:

@@ -172,6 +172,30 @@ def test_a_good_copy_verifies(tmp_path):
     keeper_export.verify_keeper(destination)
 
 
+def test_a_short_copy_is_refused_against_the_source_digest(tmp_path, monkeypatch):
+    run = _run_dir(tmp_path)
+    copy_atomic = keeper_export._copy_atomic
+
+    def short_copy(source, destination):
+        copy_atomic(source, destination)
+        if Path(destination).name == "run_config.json":
+            Path(destination).write_bytes(b"{}")
+
+    monkeypatch.setattr(keeper_export, "_copy_atomic", short_copy)
+
+    with pytest.raises(SystemExit, match="run_config.json"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "control")
+
+
+def test_an_unreachable_nas_root_is_a_named_refusal(tmp_path):
+    run = _run_dir(tmp_path)
+    blocked = tmp_path / "not-a-directory"
+    blocked.write_text("", encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="NAS"):
+        keeper_export.export_keeper(run, blocked / "checkpoints", "control")
+
+
 @pytest.mark.parametrize("name", KEEPER_FILES)
 def test_a_copy_that_differs_by_one_byte_names_the_file(tmp_path, name):
     _, destination = _export(tmp_path)

@@ -62,6 +62,19 @@ def _check_arm(arm: str) -> str:
     return arm
 
 
+def _make_destination(nas_root: Path, arm: str) -> Path:
+    """``<nas_root>/<arm>``, created, or a named refusal when the root is unreachable."""
+    destination = Path(nas_root) / arm
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise SystemExit(
+            f"cannot create {destination}: {error}: is the NAS mounted at {nas_root}? "
+            "Mount it, or pass --nas-root"
+        ) from None
+    return destination
+
+
 def _copy_atomic(source: Path, destination: Path) -> None:
     temporary = destination.with_name(destination.name + ".tmp")
     try:
@@ -81,7 +94,13 @@ def export_keeper(run_dir: Path, nas_root: Path, arm: str) -> Path:
     file is missing, the run's config records another arm, the run's provenance names excluded
     lineage, or the destination already holds a different keeper. The arm binding matters
     because the NAS tree is what the readout compares: the control's weights must not be filed
-    under the labels arm's name. Re-exporting the same keeper is idempotent.
+    under the labels arm's name. An unreachable NAS root is a refusal naming it, not an
+    ``OSError`` from ``mkdir``. Re-exporting the same keeper is idempotent.
+
+    The ``SHA256SUMS`` is written from the digests taken on the run directory **before** the
+    copy, and the copy is re-hashed against them, so a short or altered copy cannot vouch for
+    itself: the listing proves the NAS file equals the source, not merely that it equals
+    whatever the copy ended up as.
     """
     arm = _check_arm(arm)
     run_dir = Path(run_dir)
@@ -101,23 +120,21 @@ def export_keeper(run_dir: Path, nas_root: Path, arm: str) -> Path:
     manifest = json.loads((run_dir / lineage.FILENAME).read_text(encoding="utf-8"))
     lineage.require_clean(manifest)
 
-    destination = Path(nas_root) / arm
-    if destination.exists():
-        for name in KEEPER_FILES:
-            copied = destination / name
-            if copied.is_file() and _sha256_file(copied) != _sha256_file(run_dir / name):
-                raise SystemExit(
-                    f"{copied} is a different keeper: the NAS copy of {name} does not match "
-                    f"{run_dir / name}; move the old copy aside before exporting this run"
-                )
-    destination.mkdir(parents=True, exist_ok=True)
+    source_digests = {name: _sha256_file(run_dir / name) for name in KEEPER_FILES}
+    destination = _make_destination(Path(nas_root), arm)
+    for name in KEEPER_FILES:
+        copied = destination / name
+        if copied.is_file() and _sha256_file(copied) != source_digests[name]:
+            raise SystemExit(
+                f"{copied} is a different keeper: the NAS copy of {name} does not match "
+                f"{run_dir / name}; move the old copy aside before exporting this run"
+            )
     for name in KEEPER_FILES:
         if not (destination / name).is_file():
             _copy_atomic(run_dir / name, destination / name)
-    listing = "".join(
-        f"{_sha256_file(destination / name)}  {name}\n" for name in KEEPER_FILES
-    )
+    listing = "".join(f"{source_digests[name]}  {name}\n" for name in KEEPER_FILES)
     _copy_atomic_text(listing, destination / "SHA256SUMS")
+    verify_keeper(destination)
     return destination
 
 
@@ -131,7 +148,11 @@ def _copy_atomic_text(text: str, path: Path) -> None:
 
 
 def verify_keeper(destination: Path) -> None:
-    """Re-hash every file ``SHA256SUMS`` lists, refusing a missing one or a changed digest."""
+    """Re-hash every file ``SHA256SUMS`` lists, refusing a missing one or a changed digest.
+
+    The listing ``export_keeper`` writes holds the source run's digests, so a passing check
+    says the NAS copy equals the run that trained the keeper.
+    """
     destination = Path(destination)
     listing = destination / "SHA256SUMS"
     if not listing.is_file():

@@ -105,6 +105,10 @@ CHECKPOINT_FILENAME = "checkpoint.pt"
 CONFIG_FILENAME = "run_config.json"
 # A `--time-steps` run's report: measured rate and the wall time it projects for the run.
 TIMING_FILENAME = "timing.json"
+#: Written only after the final save: the step the run reached and the keeper's digest. An
+#: interrupted run has no such record, so its last periodic checkpoint cannot be exported as
+#: the final-step keeper (#346, architect r12 Q3).
+COMPLETION_FILENAME = "completion.json"
 #: The periodic saves kept beside ``checkpoint.pt`` for crash or diagnostic use. The final
 #: step's checkpoint is the keeper and is never a snapshot; "best" is not chosen, because a
 #: metric fixed after the fact turns the verdict into a forking path (#346, architect r12 Q3).
@@ -1093,6 +1097,23 @@ def keep_snapshot(checkpoint_path: Path, step: int) -> Path:
     return snapshot
 
 
+def write_completion(out_dir: Path, step: int, checkpoint: Path) -> None:
+    """Record that the run reached its registered final step, with the keeper's digest.
+
+    Written atomically and only after the final save: a run killed earlier leaves no record,
+    and :mod:`training.keeper_export` refuses its latest periodic checkpoint as the keeper.
+    The digest costs one read of the finished checkpoint and binds the record to those bytes,
+    so a later save or a swapped file cannot inherit the completion.
+    """
+    path = Path(out_dir) / COMPLETION_FILENAME
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps({"step": step, "checkpoint_sha256": sha256_file(Path(checkpoint))}, indent=2),
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
 def load_student_weights(
     checkpoint_path: Path, student, projector, device, use_ema: bool = False
 ) -> int:
@@ -1443,6 +1464,7 @@ def train(
     save_checkpoint(
         checkpoint_path, step, student, projector, optimizer, scheduler, config, averager
     )
+    write_completion(out_dir, step, checkpoint_path)
     val = evaluate(val_loader, teacher, student, device, config.eval_batches)
     log({"step": step, "split": "val", "final": True, **val})
     print(f"[done] {step} steps in {(time.time() - started) / 3600:.2f}h -- final {val}")

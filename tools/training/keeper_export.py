@@ -1,9 +1,12 @@
 """Back up a run's keeper checkpoint to the NAS and verify the copy (#346, architect r12 Q3).
 
 The keeper is the **final step's** ``checkpoint.pt``: no "best" checkpoint is chosen, because a
-metric fixed after the fact is a forking path the verdict did not pre-register. Beside it the
-run's ``run_config.json`` and ``provenance.json`` are copied, and a ``SHA256SUMS`` listing binds
-the three. The copy is re-hashed after writing; only then are the run's rolling
+metric fixed after the fact is a forking path the verdict did not pre-register. The trainer
+writes ``completion.json`` atomically after its final save, and the exporter refuses a run
+without one or with a record naming another step or checkpoint bytes -- an interrupted run's
+last periodic save sits at the same filename. Beside the checkpoint the run's
+``run_config.json`` and ``provenance.json`` are copied, and a ``SHA256SUMS`` listing binds the
+three. The copy is re-hashed against the source digests; only then are the run's rolling
 ``checkpoint.step<N>.pt`` snapshots deleted.
 
 The NAS layout is ``<root>/<arm>/`` with the arm one of the committed arm files in
@@ -22,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -32,6 +36,12 @@ NAS_CHECKPOINTS = Path("/Volumes/NetBackup/HifzGuide/checkpoints")
 
 #: What the keeper is, sorted as ``SHA256SUMS`` lists it.
 KEEPER_FILES = ("checkpoint.pt", "provenance.json", "run_config.json")
+
+#: ``distill_train`` writes this only after the final save (step and checkpoint digest). It
+#: stays in the run directory: the keeper copy is named by these three files alone.
+COMPLETION_FILENAME = "completion.json"
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 #: The committed arm files: the same set ``training.arm_run.ARM_NAMES`` reads, resolved here
 #: without importing the trainer (which needs torch).
@@ -60,6 +70,37 @@ def _check_arm(arm: str) -> str:
             "a checkpoint folder"
         )
     return arm
+
+
+def _check_completion(run_dir: Path, registered_steps: object,
+                      checkpoint_sha256: str) -> None:
+    """Refuse a run whose record does not prove it reached its registered final step.
+
+    The trainer writes ``completion.json`` atomically only after the final save. An
+    interrupted run's latest periodic checkpoint behaves like any other file here, so without
+    the record an undertrained checkpoint would be filed as the keeper and its snapshots
+    dropped.
+    """
+    path = Path(run_dir) / COMPLETION_FILENAME
+    if not path.is_file():
+        raise SystemExit(
+            f"{run_dir} has no {COMPLETION_FILENAME}: the run never reached its final step, "
+            "and a periodic save from an interrupted run is not the keeper"
+        )
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise SystemExit(f"{path}: {error}") from None
+    if record.get("step") != registered_steps:
+        raise SystemExit(
+            f"{path} records step {record.get('step')!r}, not the run's registered "
+            f"{registered_steps!r}: an interrupted run's last periodic save is not the keeper"
+        )
+    if record.get("checkpoint_sha256") != checkpoint_sha256:
+        raise SystemExit(
+            f"{path} records a different checkpoint digest: {run_dir / 'checkpoint.pt'} is "
+            "not the final save that record names"
+        )
 
 
 def _make_destination(nas_root: Path, arm: str) -> Path:
@@ -91,11 +132,13 @@ def export_keeper(run_dir: Path, nas_root: Path, arm: str) -> Path:
     """Copy a run's keeper to ``<nas_root>/<arm>/`` and write its ``SHA256SUMS``.
 
     Refuses before copying anything when the arm is not one of the committed arms, a keeper
-    file is missing, the run's config records another arm, the run's provenance names excluded
-    lineage, or the destination already holds a different keeper. The arm binding matters
-    because the NAS tree is what the readout compares: the control's weights must not be filed
-    under the labels arm's name. An unreachable NAS root is a refusal naming it, not an
-    ``OSError`` from ``mkdir``. Re-exporting the same keeper is idempotent.
+    file is missing, the run's config records another arm, the run never completed at its
+    registered step, the run's provenance names excluded lineage, or the destination already
+    holds a different keeper. The completion record is what makes the checkpoint the
+    **final-step** keeper: an interrupted run leaves its last periodic save at the same
+    filename, and either way the arm and step bindings matter because the NAS tree is what
+    the readout compares. An unreachable NAS root is a refusal naming it, not an ``OSError``
+    from ``mkdir``. Re-exporting the same keeper is idempotent.
 
     The ``SHA256SUMS`` is written from the digests taken on the run directory **before** the
     copy, and the copy is re-hashed against them, so a short or altered copy cannot vouch for
@@ -109,9 +152,10 @@ def export_keeper(run_dir: Path, nas_root: Path, arm: str) -> Path:
             raise SystemExit(f"{run_dir} has no {name}: a run without it has no keeper to keep")
     config_path = run_dir / "run_config.json"
     try:
-        recorded = json.loads(config_path.read_text(encoding="utf-8")).get("arm")
+        config_record = json.loads(config_path.read_text(encoding="utf-8"))
     except ValueError as error:
         raise SystemExit(f"{config_path}: {error}") from None
+    recorded = config_record.get("arm")
     if recorded != arm:
         raise SystemExit(
             f"{config_path} records arm {recorded!r}, not {arm!r}: a keeper is filed under "
@@ -121,6 +165,9 @@ def export_keeper(run_dir: Path, nas_root: Path, arm: str) -> Path:
     lineage.require_clean(manifest)
 
     source_digests = {name: _sha256_file(run_dir / name) for name in KEEPER_FILES}
+    _check_completion(
+        run_dir, config_record.get("steps"), source_digests["checkpoint.pt"]
+    )
     destination = _make_destination(Path(nas_root), arm)
     for name in KEEPER_FILES:
         copied = destination / name
@@ -147,20 +194,47 @@ def _copy_atomic_text(text: str, path: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _listed_digests(listing: Path) -> dict[str, str]:
+    """The listing's digest per keeper file, refusing anything but the complete set.
+
+    A truncated listing would otherwise verify whatever lines survived -- including an empty
+    one verifying everything -- so a backup that lost ``provenance.json`` and its checksum
+    line would pass and let ``drop_snapshots`` delete the only other copy.
+    """
+    digests: dict[str, str] = {}
+    for line in listing.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, separator, name = line.partition("  ")
+        if not separator or _SHA256.fullmatch(digest) is None:
+            raise SystemExit(f"{listing}: {line!r} is not a sha256sum line")
+        if name in digests:
+            raise SystemExit(f"{listing} lists {name!r} twice")
+        digests[name] = digest
+    missing = [name for name in KEEPER_FILES if name not in digests]
+    if missing:
+        raise SystemExit(
+            f"{listing} does not list {', '.join(missing)}: an incomplete listing verifies "
+            "nothing"
+        )
+    unexpected = sorted(set(digests) - set(KEEPER_FILES))
+    if unexpected:
+        raise SystemExit(f"{listing} lists files that are not the keeper's: {unexpected}")
+    return digests
+
+
 def verify_keeper(destination: Path) -> None:
-    """Re-hash every file ``SHA256SUMS`` lists, refusing a missing one or a changed digest.
+    """Re-hash every keeper file against ``SHA256SUMS``, the complete set and nothing else.
 
     The listing ``export_keeper`` writes holds the source run's digests, so a passing check
-    says the NAS copy equals the run that trained the keeper.
+    says the NAS copy equals the run that trained the keeper. A listing that omits one of
+    :data:`KEEPER_FILES` is a refusal, not a partial pass.
     """
     destination = Path(destination)
     listing = destination / "SHA256SUMS"
     if not listing.is_file():
         raise SystemExit(f"{destination} has no SHA256SUMS: nothing verifies this copy")
-    for line in listing.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        digest, _, name = line.partition("  ")
+    for name, digest in _listed_digests(listing).items():
         path = destination / name
         if not path.is_file():
             raise SystemExit(f"{path} is listed in SHA256SUMS but missing from the copy")

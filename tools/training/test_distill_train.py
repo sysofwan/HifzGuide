@@ -593,6 +593,41 @@ def test_a_resume_keeps_the_warm_start_the_run_recorded(tmp_path):
     assert again["initialisation"] == first["initialisation"]
 
 
+def test_a_completed_run_records_the_final_step_and_keeper_digest(tmp_path):
+    """An interrupted run has no such record, so its periodic save is not a keeper (#346)."""
+    import json
+
+    checkpoint = tmp_path / dt.CHECKPOINT_FILENAME
+    checkpoint.write_bytes(b"the final step's weights")
+
+    dt.write_completion(tmp_path, 20_000, checkpoint)
+
+    record = json.loads((tmp_path / dt.COMPLETION_FILENAME).read_text(encoding="utf-8"))
+    assert record == {"step": 20_000,
+                      "checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest()}
+    assert not (tmp_path / f"{dt.COMPLETION_FILENAME}.tmp").exists()
+
+
+def test_the_keeper_exporter_accepts_the_completion_the_trainer_writes(tmp_path):
+    """The record's filename and keys are a contract between the trainer and the exporter."""
+    import json
+
+    from training import keeper_export
+
+    checkpoint = tmp_path / dt.CHECKPOINT_FILENAME
+    checkpoint.write_bytes(b"the final step's weights")
+    dt.write_completion(tmp_path, 20_000, checkpoint)
+    (tmp_path / "run_config.json").write_text(
+        json.dumps({"arm": "control", "steps": 20_000}), encoding="utf-8")
+    (tmp_path / "provenance.json").write_text(
+        json.dumps({"kind": "train", "parents": [
+            {"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2"}]}), encoding="utf-8")
+
+    destination = keeper_export.export_keeper(tmp_path, tmp_path / "nas", "control")
+
+    assert (destination / "checkpoint.pt").read_bytes() == checkpoint.read_bytes()
+
+
 #: #174's frozen teacher commit (`obadx/muaalem-model-v3_2` @ 01a1ef9).
 TEACHER_REVISION = "01a1ef9fbe40d144ef845101e89ff924aed3fef5"
 

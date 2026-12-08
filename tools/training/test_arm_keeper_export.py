@@ -45,11 +45,15 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _run_dir(tmp_path, *, provenance=None, arm="control") -> Path:
+def _run_dir(tmp_path, *, provenance=None, arm="control", steps=20_000) -> Path:
     run = tmp_path / "run"
     run.mkdir()
-    (run / "checkpoint.pt").write_bytes(b"final step weights" * 100)
-    (run / "run_config.json").write_text(json.dumps({"arm": arm}), encoding="utf-8")
+    checkpoint = run / "checkpoint.pt"
+    checkpoint.write_bytes(b"final step weights" * 100)
+    (run / "run_config.json").write_text(
+        json.dumps({"arm": arm, "steps": steps}), encoding="utf-8")
+    (run / "completion.json").write_text(
+        json.dumps({"step": steps, "checkpoint_sha256": _sha(checkpoint)}), encoding="utf-8")
     (run / "provenance.json").write_text(
         json.dumps(provenance or {"kind": "train", "parents": [
             {"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2"}]}), encoding="utf-8")
@@ -96,6 +100,40 @@ def test_a_run_config_with_no_arm_cannot_be_filed(tmp_path):
         keeper_export.export_keeper(run, tmp_path / "nas", "control")
 
     assert not (tmp_path / "nas").exists()
+
+
+def test_a_run_that_never_completed_is_not_a_keeper(tmp_path):
+    run = _run_dir(tmp_path, steps=20_000)
+    (run / "completion.json").unlink()
+
+    with pytest.raises(SystemExit, match="completion.json"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "control")
+
+    assert not (tmp_path / "nas" / "control").exists()
+    assert sorted(path.name for path in run.glob("checkpoint.step*.pt")) == [
+        "checkpoint.step0000006.pt", "checkpoint.step0000008.pt"]
+
+
+def test_a_completion_record_short_of_the_registered_step_is_refused(tmp_path):
+    run = _run_dir(tmp_path, steps=20_000)
+    (run / "completion.json").write_text(
+        json.dumps({"step": 2_000, "checkpoint_sha256": _sha(run / "checkpoint.pt")}),
+        encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="2000|2,000"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "control")
+
+    assert not (tmp_path / "nas" / "control").exists()
+
+
+def test_a_completion_record_for_other_checkpoint_bytes_is_refused(tmp_path):
+    run = _run_dir(tmp_path, steps=20_000)
+    (run / "checkpoint.pt").write_bytes(b"a later save replaced the weights")
+
+    with pytest.raises(SystemExit, match="digest"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "control")
+
+    assert not (tmp_path / "nas" / "control").exists()
 
 
 def test_every_copied_file_has_its_digest_in_a_sha256sum_listing(tmp_path):
@@ -224,6 +262,35 @@ def test_a_copy_with_no_listing_does_not_verify(tmp_path):
         keeper_export.verify_keeper(destination)
 
 
+@pytest.mark.parametrize("omitted", KEEPER_FILES)
+def test_a_listing_that_omits_a_keeper_file_does_not_verify(tmp_path, omitted):
+    _, destination = _export(tmp_path)
+    lines = (destination / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    kept = [line for line in lines if not line.endswith(f"  {omitted}")]
+    (destination / "SHA256SUMS").write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit, match=omitted):
+        keeper_export.verify_keeper(destination)
+
+
+def test_an_empty_listing_does_not_verify(tmp_path):
+    _, destination = _export(tmp_path)
+    (destination / "SHA256SUMS").write_text("", encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="does not list"):
+        keeper_export.verify_keeper(destination)
+
+
+def test_a_listing_line_that_is_not_a_digest_does_not_verify(tmp_path):
+    _, destination = _export(tmp_path)
+    lines = (destination / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    lines[0] = "not-a-digest  checkpoint.pt"
+    (destination / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="sha256sum"):
+        keeper_export.verify_keeper(destination)
+
+
 # --- the snapshots go only after the keeper is safe --------------------------------------------
 
 
@@ -246,6 +313,19 @@ def test_the_snapshots_stay_when_the_copy_does_not_verify(tmp_path):
     (destination / "checkpoint.pt").write_bytes(b"truncated")
 
     with pytest.raises(SystemExit):
+        keeper_export.drop_snapshots(run, destination)
+
+    assert len(_snapshots(run)) == 2 and (run / "checkpoint.pt").is_file()
+
+
+def test_the_snapshots_stay_when_the_listing_is_incomplete(tmp_path):
+    run, destination = _export(tmp_path)
+    (destination / "provenance.json").unlink()
+    lines = (destination / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    kept = [line for line in lines if not line.endswith("  provenance.json")]
+    (destination / "SHA256SUMS").write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="provenance.json"):
         keeper_export.drop_snapshots(run, destination)
 
     assert len(_snapshots(run)) == 2 and (run / "checkpoint.pt").is_file()

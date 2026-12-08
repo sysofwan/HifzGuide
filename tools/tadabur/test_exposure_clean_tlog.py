@@ -92,6 +92,11 @@ def test_the_committed_registry_records_the_use_over_h448s_own_shards():
     assert len(use.shards) == 345
     assert use.membership == "exact"
     assert not use.shared_baseline
+    # "the same exclusions as aug.training" is the acceptance's claim: pin the admitted rows,
+    # not only that no excluded reciter is among them.
+    aug = registry.shard_uses[AUG_TRAINING]
+    assert use.shards == aug.shards
+    assert use.rows_per_reciter == aug.rows_per_reciter
     assert CLEAN_TLOG_TRAINING not in registry.recordings
     exposure.require_complete(registry)
 

@@ -45,11 +45,11 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _run_dir(tmp_path, *, provenance=None) -> Path:
+def _run_dir(tmp_path, *, provenance=None, arm="control") -> Path:
     run = tmp_path / "run"
     run.mkdir()
     (run / "checkpoint.pt").write_bytes(b"final step weights" * 100)
-    (run / "run_config.json").write_text('{"arm": "control"}', encoding="utf-8")
+    (run / "run_config.json").write_text(json.dumps({"arm": arm}), encoding="utf-8")
     (run / "provenance.json").write_text(
         json.dumps(provenance or {"kind": "train", "parents": [
             {"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2"}]}), encoding="utf-8")
@@ -60,7 +60,7 @@ def _run_dir(tmp_path, *, provenance=None) -> Path:
 
 
 def _export(tmp_path, arm="control") -> tuple[Path, Path]:
-    run = _run_dir(tmp_path)
+    run = _run_dir(tmp_path, arm=arm)
     return run, keeper_export.export_keeper(run, tmp_path / "nas", arm)
 
 
@@ -75,6 +75,27 @@ def test_the_keeper_lands_in_a_folder_named_for_its_arm(tmp_path, arm):
     assert destination == tmp_path / "nas" / arm
     for name in KEEPER_FILES:
         assert (destination / name).read_bytes() == (run / name).read_bytes()
+
+
+def test_a_run_cannot_be_filed_under_another_arms_folder(tmp_path):
+    run = _run_dir(tmp_path, arm="control")
+
+    with pytest.raises(SystemExit, match="labels_sukun"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "labels_sukun")
+
+    assert not (tmp_path / "nas" / "labels_sukun").exists()
+    assert sorted(path.name for path in run.glob("checkpoint.step*.pt")) == [
+        "checkpoint.step0000006.pt", "checkpoint.step0000008.pt"]
+
+
+def test_a_run_config_with_no_arm_cannot_be_filed(tmp_path):
+    run = _run_dir(tmp_path)
+    (run / "run_config.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="arm"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "control")
+
+    assert not (tmp_path / "nas").exists()
 
 
 def test_every_copied_file_has_its_digest_in_a_sha256sum_listing(tmp_path):
@@ -217,7 +238,7 @@ def test_the_snapshots_stay_when_the_verified_copy_is_not_this_runs_keeper(tmp_p
 
 
 def test_the_command_exports_verifies_and_drops(tmp_path):
-    run = _run_dir(tmp_path)
+    run = _run_dir(tmp_path, arm="labels_sukun")
 
     keeper_export.main(["export", str(run), "--arm", "labels_sukun",
                         "--nas-root", str(tmp_path / "nas")])

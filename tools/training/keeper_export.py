@@ -27,7 +27,7 @@ from pathlib import Path
 
 from training import lineage
 
-#: The NAS's checkpoint tree, one folder per arm (``checkpoints/README.md``).
+#: The NAS's checkpoint tree: one folder per arm.
 NAS_CHECKPOINTS = Path("/Volumes/NetBackup/HifzGuide/checkpoints")
 
 #: What the keeper is, sorted as ``SHA256SUMS`` lists it.
@@ -78,14 +78,26 @@ def export_keeper(run_dir: Path, nas_root: Path, arm: str) -> Path:
     """Copy a run's keeper to ``<nas_root>/<arm>/`` and write its ``SHA256SUMS``.
 
     Refuses before copying anything when the arm is not one of the committed arms, a keeper
-    file is missing, the run's provenance names excluded lineage, or the destination already
-    holds a different keeper. Re-exporting the same keeper is idempotent.
+    file is missing, the run's config records another arm, the run's provenance names excluded
+    lineage, or the destination already holds a different keeper. The arm binding matters
+    because the NAS tree is what the readout compares: the control's weights must not be filed
+    under the labels arm's name. Re-exporting the same keeper is idempotent.
     """
     arm = _check_arm(arm)
     run_dir = Path(run_dir)
     for name in KEEPER_FILES:
         if not (run_dir / name).is_file():
             raise SystemExit(f"{run_dir} has no {name}: a run without it has no keeper to keep")
+    config_path = run_dir / "run_config.json"
+    try:
+        recorded = json.loads(config_path.read_text(encoding="utf-8")).get("arm")
+    except ValueError as error:
+        raise SystemExit(f"{config_path}: {error}") from None
+    if recorded != arm:
+        raise SystemExit(
+            f"{config_path} records arm {recorded!r}, not {arm!r}: a keeper is filed under "
+            "the arm that trained it"
+        )
     manifest = json.loads((run_dir / lineage.FILENAME).read_text(encoding="utf-8"))
     lineage.require_clean(manifest)
 

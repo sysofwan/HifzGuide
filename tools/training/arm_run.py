@@ -150,7 +150,10 @@ def build_config(
                 "required, so the run names the #342 set and the run that wrote it"
             )
         label_set = Path(label_set)
-        manifest = tl.read_label_manifest(label_set)
+        try:
+            manifest = tl.read_label_manifest(label_set)
+        except ValueError as error:
+            raise SystemExit(f"{label_set}: {error}") from None
         hop_samples = int(round(record["hop_seconds"] * tl.SAMPLE_RATE))
         recorded_hop = _label_hop_samples(manifest)
         if recorded_hop is None:
@@ -356,14 +359,12 @@ def main(argv: list[str] | None = None) -> None:
             "(--time-steps); a full launch reads the pre-registered values from the arm file"
         )
     tlog_rows_per_step = None
-    if args.time_steps:
-        pass
-    elif args.timing is None:
-        raise SystemExit(
-            "a full launch needs --timing: the report a timed run wrote, with the tlog rows "
-            "per step it measured"
-        )
-    else:
+    if not args.time_steps:
+        if args.timing is None:
+            raise SystemExit(
+                "a full launch needs --timing: the report a timed run wrote, with the tlog "
+                "rows per step it measured"
+            )
         tlog_rows_per_step = _timing_rate(args.timing)
 
     config = build_config(

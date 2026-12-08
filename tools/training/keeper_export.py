@@ -144,7 +144,10 @@ def drop_snapshots(run_dir: Path, destination: Path) -> None:
     run_dir, destination = Path(run_dir), Path(destination)
     verify_keeper(destination)
     keeper = destination / "checkpoint.pt"
-    if _sha256_file(keeper) != _sha256_file(run_dir / "checkpoint.pt"):
+    run_keeper = run_dir / "checkpoint.pt"
+    if not run_keeper.is_file():
+        raise SystemExit(f"{run_keeper} is missing: there is no keeper these snapshots continue")
+    if _sha256_file(keeper) != _sha256_file(run_keeper):
         raise SystemExit(
             f"{keeper} is not {run_dir / 'checkpoint.pt'}: the verified copy is another run's "
             "keeper, so this run's snapshots stay"

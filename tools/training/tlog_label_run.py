@@ -6,17 +6,22 @@ Two commands, from ``tools/`` on the GPU box::
         --unsure-margin T --max-sukun-frames C --out <report.json>
 
     python -m training.tlog_label_run run --rows N --unsure-margin T --max-sukun-frames C \
-        --out-dir <scratch/labels> --groups-dir <scratch/groups> --cache-dir <scratch/cache>
+        --out-dir <scratch/labels> --groups-dir <scratch/groups> --cache-dir <scratch/cache> \
+        --subops-report <scratch/subops.json>
 
 ``run`` labels exactly the first ``N`` rows of the frozen walk (architect r9 R1: an exact
 prefix, never whole shards, and never a fresh-slice row), one shard at a time. Each shard's
-records and identification facts are kept in ``groups_dir`` before the next shard is read; a
-rerun reuses a finished group only when its recorded inputs -- the config, the row digests,
-the audio digests, the phonetizer version and the teacher's decode fingerprint -- are this
-run's. The label set is one all-or-nothing :func:`training.tlog_labels.write_label_set` at the
-end, from the group files, with the identification facts it hashes written inside the same
-transaction as ``ident.jsonl.gz`` (prefix order), so the manifest's ``identification_sha256``
-recomputes and a failed publication leaves nothing behind.
+records, identification facts and (h2) sub-op counts are kept in ``groups_dir`` before the
+next shard is read; a rerun reuses a finished group only when its recorded inputs -- the
+config, the row digests, the audio digests, the phonetizer version and the teacher's decode
+fingerprint -- are this run's. The label set is one all-or-nothing
+:func:`training.tlog_labels.write_label_set` at the end, from the group files, with the
+identification facts it hashes written inside the same transaction as ``ident.jsonl.gz``
+(prefix order), so the manifest's ``identification_sha256`` recomputes and a failed
+publication leaves nothing behind. After the set is written, the run sums its shards' sub-op
+counts into ``--subops-report`` and exits 2 when the mapping loss (``uncovered`` +
+``neighbour`` lost ops) is non-zero -- the owner-approved stop, checked once at the end, never
+mid-run. The counts are diagnostics: they are not in the label records or the manifest.
 
 ``label_clip`` turns one clip into a ``tlog-labels/1`` record, labelled or skipped, never
 raising for a bad clip. The window passes are the trainer's own in both directions: the same
@@ -365,12 +370,15 @@ def run_labels(
     phonetizer_version: str,
     code_commit: str,
     window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
+    subops_report: Path | None = None,
 ) -> Path:
     """Label the walk prefix shard by shard and write the label set; returns its manifest path.
 
     ``window_posteriors`` is the trainer's teacher path for the clips' training windows (the
     real CLI passes :meth:`_TrainerTeacher.log_posteriors`). Without it the decoder's masked
     span pass is used, which is the synthetic test seam and not the trainer's input path.
+    ``subops_report`` is where the run's (h2) sub-op counts -- each shard's own counts, summed
+    -- and its mapping loss are written; the label set never reads them.
     """
     prefix = walk_prefix(v2_rows, schedule, n)
     require_label_rows(prefix, v2_rows=v2_rows, sealed_keys=sealed_keys)
@@ -410,6 +418,7 @@ def run_labels(
 
     idents: dict[tuple[str, str, int], Mapping] = {}
     groups: dict[str, Path] = {}
+    sub_ops = _sub_op_counts(())
     for shard, rows in by_shard.items():
         path = _group_path(groups_dir, shard)
         if not path.is_file():
@@ -422,6 +431,8 @@ def run_labels(
         else:
             group = _validated_group(path, stamp)
         _collect_idents(idents, group)
+        # A resumed shard carries its counts in the group head, so they are never recomputed.
+        sub_ops = _merge_sub_op_counts(sub_ops, group["sub_ops"])
         groups[tlog_labels.label_shard_path(*shard)] = path
 
     lines = "".join(
@@ -440,6 +451,12 @@ def run_labels(
                        "edge-words-excluded",
         "window_agreement": {"seconds": WINDOW_SECONDS, "hop_samples": config.hop_samples},
     }
+    if subops_report is not None:
+        # Written from the finished groups before publication: a kill or ENOSPC between the
+        # two would otherwise leave a valid set whose stop evidence a rerun can never rebuild
+        # (the published set refuses a second write). A stale summary from a failed publish is
+        # harmless -- the launcher clears it on the next launch.
+        write_json(_subops_summary(sub_ops), Path(subops_report))
     return tlog_labels.write_label_set(
         Path(out_dir),
         {relative: _group_records(path) for relative, path in groups.items()},
@@ -451,6 +468,11 @@ def run_labels(
         # transaction, so a failed write cannot leave a manifest without its evidence.
         extra_files={IDENT_NAME: ident_bytes},
     )
+
+
+def _subops_summary(counts: Mapping) -> dict:
+    """The run's finished statistics for the (h2) stop: the counts plus their mapping loss."""
+    return {**counts, "mapping_loss": _mapping_loss(counts)}
 
 
 def _ident_bytes(prefix: Sequence[Mapping],
@@ -478,10 +500,16 @@ def _produce_shard(
     cache_dir: Path,
     window_posteriors: Callable[[Sequence[np.ndarray]], Sequence[np.ndarray]] | None = None,
 ) -> dict:
-    """One shard's prefix rows labelled, with the identification facts the manifest hashes."""
+    """One shard's prefix rows labelled, with the ident facts and the (h2) sub-op counts.
+
+    ``collect_sub_ops`` is on here (the gate reports it too): the run must carry the
+    mapping-loss evidence its own stop condition reads, and the label records are built before
+    it, so neither the records nor the published label set changes.
+    """
     _, shard_file = shard
     records: list[dict] = []
     idents: list[dict] = []
+    outcomes: list = []
     for row, samples in tlog_pool.training_shard_rows(
         f"data/{shard_file}.parquet", rows,
         open_shard=lambda resource: stream(resource, cache_dir), load=load_audio,
@@ -489,11 +517,13 @@ def _produce_shard(
         key = tlog_pool.row_key(row)
         analysis = _analyse(row, samples, decoder=decoder, identify=identify,
                             reference_of=reference_of, config=config,
-                            window_posteriors=window_posteriors)
+                            window_posteriors=window_posteriors, collect_sub_ops=True)
         records.append(analysis.record)
+        outcomes.extend(analysis.sub_ops)
         if analysis.facts is not None:
             idents.append({"key": list(key), "facts": dict(analysis.facts)})
-    return {"stamp": dict(stamp), "records": records, "idents": idents}
+    return {"stamp": dict(stamp), "records": records, "idents": idents,
+            "sub_ops": _sub_op_counts(outcomes)}
 
 
 def _group_path(groups_dir: Path, shard: tuple[str, str]) -> Path:
@@ -501,12 +531,13 @@ def _group_path(groups_dir: Path, shard: tuple[str, str]) -> Path:
 
 
 def _write_group(group: Mapping, path: Path) -> None:
-    """Write one finished shard: a head line (stamp and ident facts), then one record per line.
+    """Write one finished shard: a head line (stamp, ident facts, sub-op counts), then records.
 
-    Splitting the head off lets a resume validate a group by reading one line, while the
-    records are parsed once, streaming into the label set.
+    Splitting the head off lets a resume validate a group and reuse its sub-op counts by
+    reading one line, while the records are parsed once, streaming into the label set.
     """
-    write_jsonl([{"stamp": group["stamp"], "idents": group["idents"]}, *group["records"]], path)
+    write_jsonl([{"stamp": group["stamp"], "idents": group["idents"],
+                  "sub_ops": group["sub_ops"]}, *group["records"]], path)
 
 
 def _validated_group(path: Path, stamp: Mapping) -> dict:
@@ -846,19 +877,8 @@ def _sample_measures(
 
     # (h2): every eligible sub op, whatever the word's margin -- the snap is a mapping
     # property, so the rail must not grow and shrink with the dial.
-    sub_all_ops = sub_all_lost = 0
-    sub_kinds: dict[str, dict[str, int]] = {}
-    sub_causes = {cause: 0 for cause in SUB_CAUSES}
-    for analysis in with_windows:
-        for outcome in analysis.sub_ops:
-            sub_all_ops += 1
-            kind = sub_kinds.setdefault(outcome.kind, {"ops": 0, "no_window_spike": 0})
-            kind["ops"] += 1
-            if outcome.frames:
-                continue
-            sub_all_lost += 1
-            kind["no_window_spike"] += 1
-            sub_causes[outcome.cause] += 1
+    sub_all = _sub_op_counts(
+        outcome for analysis in with_windows for outcome in analysis.sub_ops)
 
     flip_causes = {cause: 0 for cause in FLIP_CAUSES}
     flip_causes["flipped_words"] = 0
@@ -873,8 +893,8 @@ def _sample_measures(
     stop_reasons = rails_tripped(
         sukun_lost=sukun_lost, sukun_candidates=sukun_candidates,
         blank_lost=blank_lost, blank_candidates=blank_candidates,
-        sub_lost=sub_all_lost, sub_ops=sub_all_ops, flipped=flipped, words=words,
-        mismatched=parity["mismatched_frames"],
+        sub_lost=sub_all["no_window_spike"], sub_ops=sub_all["ops"],
+        flipped=flipped, words=words, mismatched=parity["mismatched_frames"],
     )
     return {
         "clips": {"labelled": sum(record["status"] == "labelled" for record in records)},
@@ -902,9 +922,8 @@ def _sample_measures(
         "flip_causes": flip_causes,
         "sub": {"ops": sub_ops, "no_window_spike": sub_lost,
                 "share": _share(sub_lost, sub_ops)},
-        "sub_all": {"ops": sub_all_ops, "no_window_spike": sub_all_lost,
-                    "share": _share(sub_all_lost, sub_all_ops),
-                    "by_kind": sub_kinds, "by_cause": sub_causes},
+        "sub_all": {**sub_all,
+                    "share": _share(sub_all["no_window_spike"], sub_all["ops"])},
         "parity": parity,
         "gap_lengths": _gap_lengths(analyses, config),
         "margins": _margins(records),
@@ -939,6 +958,48 @@ def rails_tripped(
     if mismatched:
         reasons.append("window_parity")
     return sorted(reasons)
+
+
+def _sub_op_counts(outcomes: Iterable) -> dict:
+    """The (h2) population's counts: every sub op, and the lost ones by kind and cause.
+
+    One definition for the gate's rail and the run's per-shard diagnostics, so the run's
+    mapping-loss stop reads exactly what the gate measured.
+    """
+    by_kind: dict[str, dict[str, int]] = {}
+    by_cause = {cause: 0 for cause in SUB_CAUSES}
+    ops = lost = 0
+    for outcome in outcomes:
+        ops += 1
+        kind = by_kind.setdefault(outcome.kind, {"ops": 0, "no_window_spike": 0})
+        kind["ops"] += 1
+        if outcome.frames:
+            continue
+        lost += 1
+        kind["no_window_spike"] += 1
+        by_cause[outcome.cause] += 1
+    return {"ops": ops, "no_window_spike": lost, "by_kind": by_kind, "by_cause": by_cause}
+
+
+def _merge_sub_op_counts(total: Mapping, shard: Mapping) -> dict:
+    """Add one shard's counts to the run's, keeping the gate's shape."""
+    by_kind = {kind: dict(counts) for kind, counts in total["by_kind"].items()}
+    for kind, counts in shard["by_kind"].items():
+        held = by_kind.setdefault(kind, {"ops": 0, "no_window_spike": 0})
+        held["ops"] += counts["ops"]
+        held["no_window_spike"] += counts["no_window_spike"]
+    return {
+        "ops": total["ops"] + shard["ops"],
+        "no_window_spike": total["no_window_spike"] + shard["no_window_spike"],
+        "by_kind": by_kind,
+        "by_cause": {cause: total["by_cause"][cause] + shard["by_cause"][cause]
+                     for cause in SUB_CAUSES},
+    }
+
+
+def _mapping_loss(counts: Mapping) -> int:
+    """The owner-approved stop: mapping loss is an ``uncovered`` or ``neighbour`` lost op."""
+    return counts["by_cause"]["uncovered"] + counts["by_cause"]["neighbour"]
 
 
 def _term_frames(record: Mapping | None, term: str) -> int:
@@ -1075,6 +1136,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--out-dir", type=Path, required=True)
     run.add_argument("--groups-dir", type=Path, required=True)
     run.add_argument("--cache-dir", type=Path, required=True)
+    run.add_argument("--subops-report", type=Path, default=None,
+                     help="where the run's sub-op counts and mapping loss are written; the "
+                          "launcher passes it, and the finished check fails on mapping loss")
     run.add_argument("--hop-samples", type=int, default=DEFAULT_HOP)
     run.add_argument("--d-max-seconds", type=float, default=None)
     run.add_argument("--phonetizer-version", default=None)
@@ -1087,8 +1151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "gate":
         return _run_gate(args)
-    _run_labels_cli(args)
-    return 0
+    return _run_labels_cli(args)
 
 
 def _run_gate(args: argparse.Namespace) -> int:
@@ -1169,7 +1232,7 @@ def _gate_rows(rows: Sequence[Mapping], sample: Sequence[Mapping],
     return picked
 
 
-def _run_labels_cli(args: argparse.Namespace) -> None:
+def _run_labels_cli(args: argparse.Namespace) -> int:
     from tadabur.tlog_pass1 import shard_rows
     from tadabur.truth_panel import reference_from_ident
 
@@ -1195,8 +1258,23 @@ def _run_labels_cli(args: argparse.Namespace) -> None:
         phonetizer_version=args.phonetizer_version or _phonetizer_version(),
         code_commit=args.code_commit or _head_commit(),
         window_posteriors=teacher.log_posteriors,
+        subops_report=Path(args.subops_report) if args.subops_report else None,
     )
     print(f"[labels] manifest {manifest}", flush=True)
+    if args.subops_report is None:
+        # No diagnostics requested: nothing to judge. The launcher always asks for them.
+        return 0
+    summary = json.loads(Path(args.subops_report).read_text(encoding="utf-8"))
+    print(f"[labels] sub ops {summary['ops']} lost {summary['no_window_spike']} "
+          f"by_kind {json.dumps(summary['by_kind'], sort_keys=True)} "
+          f"by_cause {json.dumps(summary['by_cause'], sort_keys=True)}", flush=True)
+    if summary["mapping_loss"]:
+        # The owner-approved stop: mapping loss is an `uncovered`/`neighbour` lost op. The set
+        # is written first (the labels are valid); the exit code is what makes the run fail.
+        print(f"[labels] FAIL mapping loss {summary['mapping_loss']} "
+              "(uncovered + neighbour) -- the owner-approved stop", flush=True)
+        return 2
+    return 0
 
 
 def _identifier() -> Callable[[Mapping, str], Mapping]:

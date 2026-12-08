@@ -1,0 +1,3347 @@
+{
+ "blank": {
+  "candidate_frames": 8417,
+  "ci": [
+   0.04308150695516877,
+   0.05555001596777861
+  ],
+  "kept_frames": 8002,
+  "lost_share": 0.04930497802067245
+ },
+ "clips": {
+  "labelled": 491
+ },
+ "cost": {
+  "analyse_seconds": 334.493,
+  "analyse_seconds_per_clip": 0.556,
+  "decoded_clips": 602,
+  "io_seconds": 1315.669,
+  "peak_vram_bytes": 5025159168,
+  "record_json_bytes": 1304805,
+  "wall_seconds": 1650.162,
+  "window_passes": 1909
+ },
+ "flip": {
+  "flipped": 1238,
+  "rate": 0.270541958041958,
+  "words": 4576
+ },
+ "flip_causes": {
+  "flipped_words": 1238,
+  "harakat_soft": 19,
+  "length": 228,
+  "other": 991
+ },
+ "gap_lengths": {
+  "1": 180,
+  "10": 6,
+  "103": 1,
+  "11": 5,
+  "110": 1,
+  "12": 3,
+  "123": 1,
+  "13": 3,
+  "14": 4,
+  "15": 4,
+  "153": 1,
+  "16": 1,
+  "17": 2,
+  "18": 1,
+  "19": 3,
+  "2": 377,
+  "20": 1,
+  "21": 2,
+  "22": 3,
+  "23": 1,
+  "24": 1,
+  "29": 2,
+  "3": 300,
+  "30": 1,
+  "31": 2,
+  "32": 1,
+  "34": 1,
+  "35": 1,
+  "36": 2,
+  "4": 151,
+  "40": 1,
+  "41": 1,
+  "47": 1,
+  "48": 1,
+  "5": 69,
+  "51": 1,
+  "6": 23,
+  "64": 1,
+  "7": 19,
+  "8": 17,
+  "84": 1,
+  "9": 4
+ },
+ "identify_parity": {
+  "fields": 3612,
+  "informational": true,
+  "mismatched_fields": 0
+ },
+ "inputs": {
+  "phonetizer_version": "0.5.2",
+  "posteriors": {
+   "autocast": true,
+   "batch_size": 1,
+   "device_type": "cuda",
+   "mode": "whole-spans",
+   "model": "obadx/muaalem-model-v3_2@01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+   "policy": "fp32-features-v1",
+   "weights_dtype": "bf16"
+  },
+  "trainer": {
+   "autocast": "bf16",
+   "features": "StreamingWindowDataset.extract (250 padded rows, no mask)",
+   "teacher": "obadx/muaalem-model-v3_2"
+  }
+ },
+ "margins": {
+  "quantiles": {
+   "max": 440.961569559559,
+   "median": 10.805899700494784,
+   "min": -2.254412204922458,
+   "p10": 0.44428504958334497,
+   "p90": 59.28797399044615
+  },
+  "words": 1785
+ },
+ "panel_margins": {
+  "agree": {
+   "teacher_right": {
+    "quantiles": {
+     "max": 0.0,
+     "median": -0.7766618012516063,
+     "min": -2.533326398443151,
+     "p10": -1.3213974707440654,
+     "p90": -0.14946189182943828
+    },
+    "words": 41
+   },
+   "teacher_wrong": {
+    "quantiles": {
+     "max": -0.2742080662696007,
+     "median": -0.2742080662696007,
+     "min": -0.2742080662696007,
+     "p10": -0.2742080662696007,
+     "p90": -0.2742080662696007
+    },
+    "words": 1
+   },
+   "unanswered": {
+    "quantiles": null,
+    "words": 0
+   },
+   "unclear": {
+    "quantiles": null,
+    "words": 0
+   }
+  },
+  "clips": {
+   "measured": 111,
+   "not_labelled": 9
+  },
+  "eligible_differing": {
+   "teacher_right": {
+    "quantiles": {
+     "max": 5.534408790822479,
+     "median": 5.534408790822479,
+     "min": 5.534408790822479,
+     "p10": 5.534408790822479,
+     "p90": 5.534408790822479
+    },
+    "words": 1
+   },
+   "teacher_wrong": {
+    "quantiles": null,
+    "words": 0
+   },
+   "unanswered": {
+    "quantiles": null,
+    "words": 0
+   },
+   "unclear": {
+    "quantiles": null,
+    "words": 0
+   }
+  },
+  "inputs": {
+   "draw_sha256": "bc8717453b51e0d1bfa0cd1d389a367fc976100312bedd99f35677537a907f20",
+   "items": 120,
+   "verdicts_sha256": "6b682d06ce927f896230c658e64c0f0cbadbebcc020e392239db500ba468b009",
+   "worklist_sha256": "7b8bb56b1d2f7313c12675411cf745d33990940c73c5f7d46f09f3656878f562"
+  },
+  "items": [
+   {
+    "item_id": "01db3a3141aa5473",
+    "margin": 71.9633949302271,
+    "ops": [
+     [
+      "other",
+      9,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      10,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      19,
+      "",
+      "ء"
+     ],
+     [
+      "other",
+      19,
+      "ا",
+      "ِ"
+     ],
+     [
+      "other",
+      20,
+      "ا",
+      "ل"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "02539cae7fe878f7",
+    "margin": 22.021497705966244,
+    "ops": [
+     [
+      "other",
+      11,
+      "م",
+      ""
+     ],
+     [
+      "other",
+      12,
+      "م",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "02558b030e2f4679",
+    "margin": -0.057460312780869965,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 5,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "03661c506f017b61",
+    "margin": 1.6507418605890298,
+    "ops": [
+     [
+      "other",
+      2,
+      "ا",
+      ""
+     ],
+     [
+      "omit_haraka",
+      7,
+      "ِ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "0528f25f3838f624",
+    "margin": 1.5637318473378627,
+    "ops": [
+     [
+      "other",
+      36,
+      "ل",
+      "د"
+     ],
+     [
+      "other",
+      37,
+      "ِ",
+      "ڇ"
+     ],
+     [
+      "other",
+      44,
+      "و",
+      "غ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "06dd7b04c88f6963",
+    "margin": -2.533326398443151,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "0891be81b2bcc717",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "091269db571ed5a9",
+    "margin": 1.4518270097627808,
+    "ops": [
+     [
+      "other",
+      24,
+      "ا",
+      ""
+     ],
+     [
+      "omit_haraka",
+      27,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "0b5ac160c9442cb3",
+    "margin": 18.64746382983809,
+    "ops": [
+     [
+      "other",
+      52,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      53,
+      "ں",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 5,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "0e2a034897170bb7",
+    "margin": 0.43024344543921333,
+    "ops": [
+     [
+      "omit_haraka",
+      209,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "omitted",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 28,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "117539b66dec73ef",
+    "margin": 36.13682208089534,
+    "ops": [
+     [
+      "other",
+      167,
+      "ر",
+      ""
+     ],
+     [
+      "omit_haraka",
+      169,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      170,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      171,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      172,
+      "ز",
+      ""
+     ],
+     [
+      "omit_haraka",
+      173,
+      "ِ",
+      ""
+     ],
+     [
+      "other",
+      174,
+      "ق",
+      ""
+     ],
+     [
+      "omit_haraka",
+      175,
+      "ِ",
+      ""
+     ],
+     [
+      "other",
+      176,
+      "ۦ",
+      ""
+     ],
+     [
+      "other",
+      177,
+      "ۦ",
+      ""
+     ],
+     [
+      "other",
+      178,
+      "ن",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 20,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "170e55f87f08f9c6",
+    "margin": 16.62882475576782,
+    "ops": [
+     [
+      "other",
+      0,
+      "و",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "omit_haraka",
+      3,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      4,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "ں",
+      ""
+     ],
+     [
+      "omit_haraka",
+      10,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "1bc1044357bb483c",
+    "margin": 121.72425332573177,
+    "ops": [
+     [
+      "omit_haraka",
+      278,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      279,
+      "ا",
+      ""
+     ],
+     [
+      "omit_haraka",
+      282,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      285,
+      "ۥ",
+      ""
+     ],
+     [
+      "other",
+      286,
+      "ۥ",
+      ""
+     ],
+     [
+      "other",
+      288,
+      "َ",
+      "ي"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 32,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "1dd964cc7b0aea6b",
+    "margin": -0.6505214942796238,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 23,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "20d59733a75e758f",
+    "margin": -1.1061083618209548,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "260a35df4ad594dd",
+    "margin": -1.1476780406844636,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 23,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "263cb226722e6f44",
+    "margin": 6.0795716118739245,
+    "ops": [
+     [
+      "other",
+      2,
+      "ه",
+      ""
+     ],
+     [
+      "other",
+      3,
+      "د",
+      ""
+     ],
+     [
+      "other",
+      4,
+      "ِ",
+      "ت"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "26ba7006a4bd4b14",
+    "margin": 124.310827047635,
+    "ops": [
+     [
+      "other",
+      34,
+      "",
+      "ِ"
+     ],
+     [
+      "other",
+      37,
+      "ء",
+      ""
+     ],
+     [
+      "omit_haraka",
+      38,
+      "ِ",
+      ""
+     ],
+     [
+      "sub_soft",
+      39,
+      "ح",
+      "ه"
+     ],
+     [
+      "other",
+      42,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      43,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      44,
+      "ن",
+      ""
+     ],
+     [
+      "omit_haraka",
+      45,
+      "ِ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "28ce628c75afe6c7",
+    "margin": -0.7523651456787268,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "2b7f3a05f80e394a",
+    "margin": 41.829286830860525,
+    "ops": [
+     [
+      "other",
+      0,
+      "ء",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "ِ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ن",
+      ""
+     ],
+     [
+      "other",
+      3,
+      "ن",
+      ""
+     ],
+     [
+      "other",
+      4,
+      "ن",
+      ""
+     ],
+     [
+      "omit_haraka",
+      6,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "2b945e9ad7bb80a5",
+    "margin": -0.8092327214482872,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 16,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "2bf658e93d63d063",
+    "margin": -1.146474134104891,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "2c0d8b898e4e7370",
+    "margin": 8.444295511740021,
+    "ops": [
+     [
+      "other",
+      25,
+      "ء",
+      ""
+     ],
+     [
+      "other",
+      26,
+      "َ",
+      "ع"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "31c15154f8605d16",
+    "margin": 0.4718051438846578,
+    "ops": [
+     [
+      "other",
+      92,
+      "ا",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 9,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "3619972ced107d02",
+    "margin": -0.7766618012516063,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 6,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "3a9e0b0bc83cf51b",
+    "margin": -0.7623467164363007,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 25,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "3ae871f90219beaa",
+    "margin": 7.534524292411307,
+    "ops": [
+     [
+      "other",
+      5,
+      "ا",
+      ""
+     ],
+     [
+      "omit_haraka",
+      8,
+      "ُ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "3af739668be7edc7",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "3e1254c5039bd7ed",
+    "margin": 28.595020159377825,
+    "ops": [
+     [
+      "other",
+      28,
+      "ء",
+      ""
+     ],
+     [
+      "omit_haraka",
+      29,
+      "ُ",
+      ""
+     ],
+     [
+      "other",
+      30,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      31,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      32,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      33,
+      "ز",
+      "د"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 3,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "3ea94b6726c63dd1",
+    "margin": 27.565720190541498,
+    "ops": [
+     [
+      "other",
+      75,
+      "ل",
+      "ذ"
+     ],
+     [
+      "omit_haraka",
+      79,
+      "ُ",
+      ""
+     ],
+     [
+      "other",
+      82,
+      "ت",
+      ""
+     ],
+     [
+      "other",
+      83,
+      "ِ",
+      "ه"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 8,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "4168c8dc43d5d9b4",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 19,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "436a9fff36beed30",
+    "margin": -0.576936949702096,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 11,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "451f952723dc17e4",
+    "margin": 5.3787642562967735,
+    "ops": [
+     [
+      "other",
+      0,
+      "ر",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ي",
+      "ۦ"
+     ],
+     [
+      "other",
+      4,
+      "َ",
+      "ڇ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "47921112ce644e00",
+    "margin": 12.966095295212899,
+    "ops": [
+     [
+      "other",
+      210,
+      "ع",
+      "ق"
+     ],
+     [
+      "other",
+      213,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      214,
+      "ا",
+      "ه"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 21,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "47fd89c83964a85e",
+    "margin": -0.9569443078857479,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "5536488c3b093536",
+    "margin": 34.403334147079,
+    "ops": [
+     [
+      "other",
+      75,
+      "م",
+      ""
+     ],
+     [
+      "other",
+      76,
+      "م",
+      "ِ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 8,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "55e5fff6ad5dc0da",
+    "margin": 13.288492447953727,
+    "ops": [
+     [
+      "other",
+      86,
+      "ن",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 9,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "56205ca00ac1511e",
+    "margin": 5.529223825091688,
+    "ops": [
+     [
+      "other",
+      46,
+      "غ",
+      "ع"
+     ],
+     [
+      "other",
+      47,
+      "ض",
+      "د"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 5,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "5a689e56ee279f4a",
+    "margin": 5.534408790822479,
+    "ops": [
+     [
+      "sub_haraka",
+      95,
+      "َ",
+      "ُ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "unsure",
+    "strata": [
+     "random"
+    ],
+    "target_word": 9,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "5aad4f8154bb924f",
+    "margin": 32.27441169855176,
+    "ops": [
+     [
+      "omit_haraka",
+      115,
+      "ِ",
+      ""
+     ],
+     [
+      "other",
+      116,
+      "ۦ",
+      ""
+     ],
+     [
+      "other",
+      117,
+      "ۦ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 13,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "5ac9dbf84f8773c6",
+    "margin": -0.12770322612821472,
+    "ops": [
+     [
+      "omit_haraka",
+      81,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "omitted",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 9,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "61415d2acd6ebc99",
+    "margin": 9.59019289691566,
+    "ops": [
+     [
+      "other",
+      0,
+      "ظ",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ل",
+      ""
+     ],
+     [
+      "omit_haraka",
+      3,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "62432dbb4fe2d113",
+    "margin": 15.289274107393249,
+    "ops": [
+     [
+      "other",
+      165,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      166,
+      "ں",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 16,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "64fea7549c789b2a",
+    "margin": -1.392801401996937,
+    "ops": [
+     [
+      "other",
+      97,
+      "ۦ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 10,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "6782db8eaa6e237a",
+    "margin": 49.93974865457539,
+    "ops": [
+     [
+      "other",
+      72,
+      "ۥ",
+      ""
+     ],
+     [
+      "other",
+      73,
+      "ۥ",
+      "ل"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 7,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "6a3dd4cf16ce2a51",
+    "margin": -0.6103179725306979,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "6d5f06c7ac5339c2",
+    "margin": -0.49445282566917415,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "6e8674883a5eb5a9",
+    "margin": 5.171215744977907,
+    "ops": [
+     [
+      "other",
+      37,
+      "ء",
+      "ع"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "6ec05d852d821818",
+    "margin": -1.223794470462059,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 11,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "6faf5360bd835b09",
+    "margin": -0.8241433794701192,
+    "ops": [
+     [
+      "omit_haraka",
+      3,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "omitted",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "6fe10ee8e9e8cba0",
+    "margin": 146.22665609515494,
+    "ops": [
+     [
+      "other",
+      9,
+      "",
+      "ا"
+     ],
+     [
+      "other",
+      9,
+      "",
+      "ا"
+     ],
+     [
+      "other",
+      9,
+      "",
+      "ي"
+     ],
+     [
+      "other",
+      9,
+      "",
+      "ُ"
+     ],
+     [
+      "other",
+      9,
+      "ف",
+      "ز"
+     ],
+     [
+      "other",
+      11,
+      "",
+      "ك"
+     ],
+     [
+      "other",
+      11,
+      "ر",
+      "ك"
+     ],
+     [
+      "other",
+      15,
+      "",
+      "ه"
+     ],
+     [
+      "other",
+      15,
+      "",
+      "ِ"
+     ],
+     [
+      "other",
+      15,
+      "",
+      "م"
+     ],
+     [
+      "other",
+      15,
+      "",
+      "و"
+     ],
+     [
+      "other",
+      15,
+      "",
+      "َ"
+     ],
+     [
+      "other",
+      15,
+      "ق",
+      "ل"
+     ],
+     [
+      "other",
+      17,
+      "",
+      "ه"
+     ],
+     [
+      "other",
+      17,
+      "",
+      "ُ"
+     ],
+     [
+      "other",
+      17,
+      "",
+      "م"
+     ],
+     [
+      "other",
+      17,
+      "ي",
+      "ع"
+     ],
+     [
+      "other",
+      18,
+      "ي",
+      "َ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 1,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "72e7ad715f7e639a",
+    "margin": -1.3213974707440654,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "757c6d2c3eb18124",
+    "margin": 76.97524579827505,
+    "ops": [
+     [
+      "other",
+      0,
+      "ف",
+      ""
+     ],
+     [
+      "other",
+      1,
+      "َ",
+      "ه"
+     ],
+     [
+      "other",
+      2,
+      "ك",
+      "ف"
+     ],
+     [
+      "other",
+      4,
+      "ذ",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "ذ",
+      "ن"
+     ],
+     [
+      "other",
+      7,
+      "ب",
+      ""
+     ],
+     [
+      "omit_haraka",
+      8,
+      "ُ",
+      ""
+     ],
+     [
+      "other",
+      9,
+      "ۥ",
+      ""
+     ],
+     [
+      "other",
+      10,
+      "ۥ",
+      ""
+     ],
+     [
+      "other",
+      11,
+      "ه",
+      ""
+     ],
+     [
+      "omit_haraka",
+      12,
+      "ُ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "759e973aeb033365",
+    "margin": -1.1289068988593411,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 22,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "79e3a4e025818c40",
+    "margin": -0.9454765039973095,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "7a955e0e78b10285",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 22,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "7ac665de22e307c9",
+    "margin": 3.2321752111884825,
+    "ops": [
+     [
+      "omit_haraka",
+      65,
+      "ِ",
+      ""
+     ],
+     [
+      "other",
+      69,
+      "",
+      "َ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 7,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "7d96ca3172974c12",
+    "margin": -1.648592979660325,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "7dc7f562b1bbb50a",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "random"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "80ee3b31752c2d44",
+    "margin": -0.9423194587657563,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "822cc8e46fe56154",
+    "margin": 11.561490844024677,
+    "ops": [
+     [
+      "other",
+      6,
+      "ۥ",
+      ""
+     ],
+     [
+      "omit_haraka",
+      9,
+      "ُ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "850b61dfc8cee207",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "872c9d58a6c9f821",
+    "margin": 34.07894450209761,
+    "ops": [
+     [
+      "other",
+      0,
+      "ء",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ل",
+      ""
+     ],
+     [
+      "other",
+      3,
+      "ء",
+      ""
+     ],
+     [
+      "omit_haraka",
+      4,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "ر",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "87624280cfd315d5",
+    "margin": 25.652967017101776,
+    "ops": [
+     [
+      "other",
+      184,
+      "م",
+      "ن"
+     ],
+     [
+      "other",
+      185,
+      "م",
+      "ُ"
+     ],
+     [
+      "other",
+      186,
+      "م",
+      "ن"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 18,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "877eb9531cea5e5e",
+    "margin": -0.22788175509858014,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "88382800786bdaa5",
+    "margin": 2.2152203586102024,
+    "ops": [
+     [
+      "other",
+      52,
+      "",
+      "ي"
+     ],
+     [
+      "other",
+      54,
+      "",
+      "َ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 6,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "8e5df117f01c3df9",
+    "margin": -0.09851888739428512,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "8f59d4462737ce9c",
+    "margin": 1.44065792032886,
+    "ops": [
+     [
+      "other",
+      33,
+      "",
+      "ۦ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "9231f356762a7f1a",
+    "margin": 10.829809086581145,
+    "ops": [
+     [
+      "other",
+      0,
+      "و",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "ڇ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "943fb215c15c4af4",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 6,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "96d3d23f020d4424",
+    "margin": -0.35894644073213855,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 19,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "9748f1571acd38c9",
+    "margin": -0.2742080662696007,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 7,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "97c02a15259d6fec",
+    "margin": -0.6756922067552987,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "9a4e2faaad6dc78a",
+    "margin": 2.7180942831651875,
+    "ops": [
+     [
+      "other",
+      34,
+      "ل",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "9ce4cd09fcd3ad7d",
+    "margin": 42.642577801831074,
+    "ops": [
+     [
+      "other",
+      0,
+      "ف",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ق",
+      ""
+     ],
+     [
+      "omit_haraka",
+      3,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      4,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "ا",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "9f64c4271bf216bc",
+    "margin": 10.000151120737518,
+    "ops": [
+     [
+      "other",
+      35,
+      "ع",
+      ""
+     ],
+     [
+      "omit_haraka",
+      36,
+      "ِ",
+      ""
+     ],
+     [
+      "other",
+      37,
+      "ۦ",
+      ""
+     ],
+     [
+      "other",
+      38,
+      "ۦ",
+      ""
+     ],
+     [
+      "other",
+      39,
+      "ن",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "a4a3f40ce402dd29",
+    "margin": -1.1849295160749715,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "a5bfcf59b9e8b9d9",
+    "margin": 24.04785558077612,
+    "ops": [
+     [
+      "other",
+      33,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      34,
+      "ں",
+      "ِ"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 5,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "a7186eeb36a0826d",
+    "margin": 40.83444376909191,
+    "ops": [
+     [
+      "sub_haraka",
+      18,
+      "ُ",
+      "َ"
+     ],
+     [
+      "sub_haraka",
+      22,
+      "َ",
+      "ُ"
+     ],
+     [
+      "other",
+      23,
+      "ل",
+      "ر"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "a7d9c9a8b96d7802",
+    "margin": 3.4222369583874652,
+    "ops": [
+     [
+      "omit_haraka",
+      5,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "omitted",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "a7ed72e5329d9c7e",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "random"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "abd0bf32317d7316",
+    "margin": 20.884039288462972,
+    "ops": [
+     [
+      "other",
+      0,
+      "ر",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ب",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "ac0b63f00b51469c",
+    "margin": 42.25716053619065,
+    "ops": [
+     [
+      "other",
+      0,
+      "س",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "ُ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ل",
+      ""
+     ],
+     [
+      "omit_haraka",
+      3,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      4,
+      "ي",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "م",
+      ""
+     ],
+     [
+      "omit_haraka",
+      6,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      7,
+      "ا",
+      ""
+     ],
+     [
+      "omit_haraka",
+      10,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "b07e8683cadeb62c",
+    "margin": 0.1922572038718835,
+    "ops": [
+     [
+      "other",
+      15,
+      "ل",
+      "ر"
+     ],
+     [
+      "other",
+      22,
+      "ه",
+      "ء"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "b206cd9591872829",
+    "margin": 11.498013386149129,
+    "ops": [
+     [
+      "omit_haraka",
+      76,
+      "َ",
+      ""
+     ],
+     [
+      "sub_soft",
+      77,
+      "ص",
+      "س"
+     ],
+     [
+      "sub_haraka",
+      78,
+      "َ",
+      "ُ"
+     ],
+     [
+      "other",
+      86,
+      "",
+      "و"
+     ],
+     [
+      "other",
+      86,
+      "م",
+      "و"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 8,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "b3bea4707df962b3",
+    "margin": 7.890694660576127,
+    "ops": [
+     [
+      "other",
+      0,
+      "ء",
+      "و"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 0,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "b4d5a3444c5d1741",
+    "margin": -0.4692848767562051,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "b5453a71ccaa3d23",
+    "margin": -0.5207050731670925,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 9,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "b772ce78208c1510",
+    "margin": 55.304687962168835,
+    "ops": [
+     [
+      "omit_haraka",
+      208,
+      "َ",
+      ""
+     ],
+     [
+      "omit_haraka",
+      210,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      211,
+      "ي",
+      ""
+     ],
+     [
+      "other",
+      212,
+      "ه",
+      ""
+     ],
+     [
+      "omit_haraka",
+      213,
+      "ِ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 24,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "b7c981f81196172d",
+    "margin": 0.0,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "b885407483ccc752",
+    "margin": -0.20766291057220782,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 9,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "b8cdae43d259e424",
+    "margin": null,
+    "ops": null,
+    "outcome": "not_labelled",
+    "rule": null,
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 30,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "b8ce74f45a6063b7",
+    "margin": 33.772512928334145,
+    "ops": [
+     [
+      "other",
+      16,
+      "",
+      "ِ"
+     ],
+     [
+      "other",
+      16,
+      "",
+      "م"
+     ],
+     [
+      "other",
+      16,
+      "",
+      "و"
+     ],
+     [
+      "other",
+      16,
+      "",
+      "َ"
+     ],
+     [
+      "other",
+      16,
+      "",
+      "م"
+     ],
+     [
+      "other",
+      17,
+      "",
+      "م"
+     ],
+     [
+      "other",
+      17,
+      "",
+      "م"
+     ],
+     [
+      "other",
+      17,
+      "",
+      "م"
+     ],
+     [
+      "other",
+      18,
+      "",
+      "َ"
+     ],
+     [
+      "other",
+      18,
+      "",
+      "ا"
+     ],
+     [
+      "other",
+      18,
+      "",
+      "ا"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "b9518c4cf0575bad",
+    "margin": 34.64062501944136,
+    "ops": [
+     [
+      "other",
+      9,
+      "ب",
+      ""
+     ],
+     [
+      "omit_haraka",
+      10,
+      "ِ",
+      ""
+     ],
+     [
+      "other",
+      11,
+      "ر",
+      "ع"
+     ],
+     [
+      "other",
+      13,
+      "ب",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 1,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "bb833620467fb4dd",
+    "margin": -1.3483935848202122,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "bbabd608a16af2b3",
+    "margin": -1.7868268820739037,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 11,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "bbb68403d6331816",
+    "margin": 19.220836365696606,
+    "ops": [
+     [
+      "other",
+      84,
+      "ض",
+      "د"
+     ],
+     [
+      "other",
+      85,
+      "ض",
+      "د"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 8,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "bbcb42f1b253956d",
+    "margin": 170.18396147571622,
+    "ops": [
+     [
+      "other",
+      21,
+      "ن",
+      ""
+     ],
+     [
+      "other",
+      22,
+      "ن",
+      ""
+     ],
+     [
+      "other",
+      23,
+      "ن",
+      "و"
+     ],
+     [
+      "other",
+      24,
+      "ن",
+      "َ"
+     ],
+     [
+      "other",
+      26,
+      "س",
+      "ذ"
+     ],
+     [
+      "other",
+      28,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      29,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      30,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      31,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      32,
+      "ء",
+      ""
+     ],
+     [
+      "other",
+      33,
+      "َ",
+      "ط"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "c2fd5ac885760550",
+    "margin": 1.073593712163869,
+    "ops": [
+     [
+      "other",
+      26,
+      "ق",
+      "ء"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "c9fa5c66affe5528",
+    "margin": 36.07410789733652,
+    "ops": [
+     [
+      "other",
+      87,
+      "۾",
+      ""
+     ],
+     [
+      "other",
+      89,
+      "۾",
+      "ب"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 10,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "cb02eefaa36bd4c1",
+    "margin": 41.64950350566202,
+    "ops": [
+     [
+      "other",
+      74,
+      "ں",
+      ""
+     ],
+     [
+      "other",
+      75,
+      "ں",
+      ""
+     ],
+     [
+      "sub_soft",
+      79,
+      "ق",
+      "ك"
+     ],
+     [
+      "other",
+      83,
+      "ن",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 6,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "cd08474b56748cf4",
+    "margin": -0.43200927675559736,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 8,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "d039678dd175dcac",
+    "margin": -0.9207907673008516,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "d2561cdb56d6bfec",
+    "margin": 14.371723934010207,
+    "ops": [
+     [
+      "other",
+      32,
+      "و",
+      ""
+     ],
+     [
+      "omit_haraka",
+      33,
+      "َ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "d4f5053a84315b8f",
+    "margin": 7.804284550607127,
+    "ops": [
+     [
+      "other",
+      4,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "ا",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "d57b91f4a7285704",
+    "margin": 57.675061052454254,
+    "ops": [
+     [
+      "other",
+      51,
+      "",
+      "ء"
+     ],
+     [
+      "other",
+      51,
+      "و",
+      "ِ"
+     ],
+     [
+      "other",
+      52,
+      "َ",
+      "ن"
+     ],
+     [
+      "other",
+      53,
+      "س",
+      "ن"
+     ],
+     [
+      "other",
+      57,
+      "",
+      "َ"
+     ],
+     [
+      "other",
+      57,
+      "ِ",
+      "ه"
+     ],
+     [
+      "sub_haraka",
+      59,
+      "ُ",
+      "َ"
+     ],
+     [
+      "other",
+      60,
+      "ۥ",
+      "ل"
+     ],
+     [
+      "other",
+      61,
+      "ۥ",
+      "ك"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 5,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "d6591b5cec749385",
+    "margin": 64.37018228888847,
+    "ops": [
+     [
+      "other",
+      20,
+      "ن",
+      ""
+     ],
+     [
+      "omit_haraka",
+      21,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      22,
+      "ف",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_flagged"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_wrong"
+   },
+   {
+    "item_id": "d9b22b300e783e93",
+    "margin": -1.0609937106042593,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "de7f320f9d691c1f",
+    "margin": -1.2666135234034652,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 14,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "df185a24d1e55780",
+    "margin": -0.9628117743957127,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 13,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "e13280793b9fe018",
+    "margin": -0.14946189182943828,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 9,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "e4d7d4b31d959bf5",
+    "margin": 29.71093687228858,
+    "ops": [
+     [
+      "other",
+      0,
+      "ق",
+      ""
+     ],
+     [
+      "omit_haraka",
+      1,
+      "َ",
+      ""
+     ],
+     [
+      "other",
+      2,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      3,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      5,
+      "َ",
+      "ي"
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 0,
+    "verdict_group": "unclear"
+   },
+   {
+    "item_id": "e52868a51fcf41e3",
+    "margin": 1.5471442085984197,
+    "ops": [
+     [
+      "other",
+      2,
+      "ا",
+      ""
+     ],
+     [
+      "other",
+      3,
+      "ا",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 0,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "e961e29674528a33",
+    "margin": -0.028671506212253093,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "ebf8f1257c012d8c",
+    "margin": -1.392801401996937,
+    "ops": [
+     [
+      "other",
+      97,
+      "ۦ",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 10,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "ef7e11e3aa8b7e06",
+    "margin": -1.1377229238730446,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "teacher_passed"
+    ],
+    "target_word": 4,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "f0e674730aa96338",
+    "margin": 0.595916187100523,
+    "ops": [
+     [
+      "other",
+      45,
+      "ن",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 5,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "f767b18ae583b393",
+    "margin": -0.6411515064397246,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 2,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "f9883030cac6baf0",
+    "margin": -0.7034570603247718,
+    "ops": [],
+    "outcome": "measured",
+    "rule": "agree",
+    "strata": [
+     "random"
+    ],
+    "target_word": 6,
+    "verdict_group": "teacher_right"
+   },
+   {
+    "item_id": "fa72c3d4e348f56f",
+    "margin": 7.1630202969282895,
+    "ops": [
+     [
+      "other",
+      39,
+      "ن",
+      ""
+     ]
+    ],
+    "outcome": "measured",
+    "rule": "ineligible",
+    "strata": [
+     "random"
+    ],
+    "target_word": 3,
+    "verdict_group": "teacher_right"
+   }
+  ],
+  "margins": {
+   "teacher_right": {
+    "quantiles": {
+     "max": 124.310827047635,
+     "median": -0.43200927675559736,
+     "min": -2.533326398443151,
+     "p10": -1.2666135234034652,
+     "p90": 18.64746382983809
+    },
+    "words": 71
+   },
+   "teacher_wrong": {
+    "quantiles": {
+     "max": 170.18396147571622,
+     "median": 19.220836365696606,
+     "min": -0.2742080662696007,
+     "p10": 0.944923658818938,
+     "p90": 57.11778682751276
+    },
+    "words": 29
+   },
+   "unanswered": {
+    "quantiles": null,
+    "words": 0
+   },
+   "unclear": {
+    "quantiles": {
+     "max": 146.22665609515494,
+     "median": 34.07894450209761,
+     "min": 5.3787642562967735,
+     "p10": 7.890694660576127,
+     "p90": 76.97524579827505
+    },
+    "words": 11
+   }
+  }
+ },
+ "parameters": {
+  "d_max_seconds": 90.0,
+  "hop_samples": 40960,
+  "max_sukun_frames": 2,
+  "unsure_margin": 1.0
+ },
+ "parity": {
+  "clips": 8,
+  "frames": 928,
+  "mismatched_frames": 0
+ },
+ "rule_counts": {
+  "frames": {
+   "blank": 8002,
+   "sub": 18,
+   "sukun": 2144
+  },
+  "sites": {
+   "geminate": {
+    "geminate": 937
+   },
+   "mid_word": {
+    "flipped": 153,
+    "labelled": 765,
+    "no_blank_frame": 3,
+    "no_window_agreement": 1,
+    "qalqala_by_teacher": 162,
+    "word_not_agree": 637
+   },
+   "sub": {
+    "labelled": 18,
+    "sub_no_window_spike": 6
+   },
+   "waqf_final": {
+    "flipped": 17,
+    "labelled": 90,
+    "no_blank_frame": 9,
+    "no_window_agreement": 1,
+    "qalqala_by_teacher": 40,
+    "word_not_agree": 210
+   },
+   "wasl_final": {
+    "flipped": 53,
+    "labelled": 343,
+    "no_blank_frame": 5,
+    "no_window_agreement": 1,
+    "qalqala_by_teacher": 26,
+    "word_not_agree": 158
+   }
+  },
+  "skipped": {
+   "phonetizer_fallback": 9
+  },
+  "words": {
+   "agree": 2791,
+   "confident": 29,
+   "ineligible": 1596,
+   "omitted": 138,
+   "unsure": 22
+  }
+ },
+ "sample": {
+  "clips": 500,
+  "look": "/root/scratch/issue-342-labels/2026-12-07-r2/repo/tools/tadabur/tlog/fresh/look.jsonl",
+  "look_sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e",
+  "requested": 500,
+  "salt": "tlog-fresh-2026-11:labeller-gate"
+ },
+ "short_clips": {
+  "clips": 0,
+  "sukun_candidate_frames": 0,
+  "sukun_kept_frames": 0
+ },
+ "stop_reasons": [
+  "sub_lost_share"
+ ],
+ "sub": {
+  "no_window_spike": 6,
+  "ops": 24,
+  "share": 0.25
+ },
+ "sub_all": {
+  "by_cause": {
+   "blank": 16,
+   "neighbour": 0,
+   "third_class": 1,
+   "uncovered": 0
+  },
+  "by_kind": {
+   "sub_haraka": {
+    "no_window_spike": 8,
+    "ops": 20
+   },
+   "sub_soft": {
+    "no_window_spike": 9,
+    "ops": 37
+   }
+  },
+  "no_window_spike": 17,
+  "ops": 57,
+  "share": 0.2982456140350877
+ },
+ "sukun": {
+  "candidate_frames": 2222,
+  "ci": [
+   0.026288451926572157,
+   0.04351717999014568
+  ],
+  "kept_frames": 2144,
+  "lost_share": 0.0351035103510351
+ }
+}

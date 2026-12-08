@@ -12,8 +12,15 @@
 # owner-approved numbers from the environment: ROWS (the walk prefix N), MARGIN (the unsure
 # threshold) and CAP (max sukun frames); `check` and `fetch` take none. Every shard's finished
 # group lives per commit outside the staged clone, so a killed run resumes where it stopped.
-# Fetch brings back the gate report or the label set's shards, manifest, provenance and the
-# identification facts (`ident.jsonl.gz`) the manifest's digest hashes.
+# A finished run's `check` first requires the runner's recorded exit status (`logs/run.exit`)
+# to be zero: a nonzero status is the runner's own failure (e.g. publication raised after the
+# sub-op summary was written) and is returned as-is, so clean diagnostics can never turn a
+# failed run into success. It then reads `$ROOT/subops.json` and fails loudly when the mapping
+# loss (uncovered + neighbour lost sub ops) is non-zero: exit 2, the run CLI's rail code; a
+# missing or unparseable summary is exit 1. Blank and third-class losses are reported, never
+# failed on.
+# Fetch brings back the gate report or the label set's shards, manifest, provenance, ident
+# facts (`ident.jsonl.gz`) and the sub-op summary (`subops.json`).
 set -euo pipefail
 
 HOST=${HOST:-root@cuda-dev}
@@ -81,7 +88,7 @@ echo \"\$code\" > '$LOGS/$job.exit'
 printf 'labels gate done %s exit %s\\n' \"\$(date -u +%FT%TZ)\" \"\$code\" > '$LOGS/$job.done'
 exit \$code" ;;
     run)
-      echo "flock /root/scratch/gpu.lock timeout 172800 python -u -m training.tlog_label_run run --rows '$ROWS' --unsure-margin '$MARGIN' --max-sukun-frames '$CAP' --out-dir '$ROOT/labels' --groups-dir '$ROOT/groups-$REVISION' --cache-dir '$CACHE'
+      echo "flock /root/scratch/gpu.lock timeout 172800 python -u -m training.tlog_label_run run --rows '$ROWS' --unsure-margin '$MARGIN' --max-sukun-frames '$CAP' --out-dir '$ROOT/labels' --groups-dir '$ROOT/groups-$REVISION' --cache-dir '$CACHE' --subops-report '$ROOT/subops.json'
 code=\$?
 echo \"\$code\" > '$LOGS/$job.exit'
 printf 'labels run done %s exit %s\\n' \"\$(date -u +%FT%TZ)\" \"\$code\" > '$LOGS/$job.done'
@@ -101,6 +108,50 @@ SH
 chmod +x '$ROOT/run-$job.sh'"
 }
 
+check_run_subops() {
+  # The owner-approved stop: mapping loss (uncovered + neighbour lost sub ops) must be zero.
+  # blank and third-class losses are reported, never failed on.
+  local json counts uncovered neighbour blank third mapping
+  if ! json=$(remote "cat '$ROOT/subops.json'" 2>/dev/null) || [ -z "$json" ]; then
+    echo "FAIL: $HOST:$ROOT/subops.json is missing; no sub-op counts to judge" >&2
+    return 1
+  fi
+  counts=$(printf '%s' "$json" | python3 -c '
+import json, sys
+summary = json.load(sys.stdin)
+causes = summary["by_cause"]
+print(causes["uncovered"], causes["neighbour"], causes["blank"],
+      causes["third_class"], summary["mapping_loss"])
+')
+  read -r uncovered neighbour blank third mapping <<< "$counts"
+  echo "sub ops: uncovered=$uncovered neighbour=$neighbour (blank=$blank third_class=$third)"
+  if [ "$mapping" -gt 0 ]; then
+    echo "FAIL: mapping loss $mapping (uncovered+neighbour) -- the owner-approved stop" >&2
+    return 2
+  fi
+}
+
+check_finished_run() {
+  # The runner's own exit status is authoritative: the summary is written before publication,
+  # so clean diagnostics do not prove the label set exists.
+  local status
+  if ! status=$(remote "cat '$LOGS/run.exit'" 2>/dev/null) || [ -z "$status" ]; then
+    echo "FAIL: $HOST:$LOGS/run.exit is missing; the runner's completion is unrecorded" >&2
+    return 1
+  fi
+  case "$status" in
+    ''|*[!0-9]*)
+      echo "FAIL: $HOST:$LOGS/run.exit holds '$status', not an exit status" >&2
+      return 1 ;;
+  esac
+  if [ "$status" -ne 0 ]; then
+    echo "FAIL: the runner exited $status; the label set was not published" >&2
+    check_run_subops || true
+    return "$status"
+  fi
+  check_run_subops
+}
+
 case "$job" in
   gate|run) ;;
   *) usage ;;
@@ -111,7 +162,7 @@ case "$action" in
     check_numbers
     stage_repo
     write_runner
-    remote "rm -f '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$LOGS/$job.out'
+    remote "rm -f '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$LOGS/$job.out' '$ROOT/subops.json'
             setsid bash '$ROOT/run-$job.sh' </dev/null >'$LOGS/$job.out' 2>&1 &
             echo \$! > '$LOGS/$job.pid'"
     echo "job started on $HOST"
@@ -122,6 +173,9 @@ case "$action" in
   check)
     if remote "test -f '$LOGS/$job.done'"; then
       echo "done: $(remote "cat '$LOGS/$job.done'")"
+      if [ "$job" = run ]; then
+        check_finished_run
+      fi
     else
       echo "running (pid $(remote "cat '$LOGS/$job.pid' 2>/dev/null || echo unknown"))"
       remote "tail -n 3 '$LOGS/$job.out' 2>/dev/null || true"
@@ -134,6 +188,7 @@ case "$action" in
     else
       mkdir -p "$destination/labels"
       rsync -a "$HOST:$ROOT/labels/" "$destination/labels/"
+      rsync -a "$HOST:$ROOT/subops.json" "$destination/"
     fi
     rsync -a "$HOST:$LOGS/$job.out" "$destination/$job.log"
     echo "fetched $job outputs into $destination" ;;

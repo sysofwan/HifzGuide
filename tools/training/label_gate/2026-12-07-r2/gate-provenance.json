@@ -1,0 +1,46 @@
+{
+  "kind": "gate-run",
+  "issue": "#342",
+  "report": {
+    "path": "gate-report.json",
+    "sha256": "9dc457c1dc3a6af7a5c59a5844c6f02a2659f14937bad9aad0986d64005dea39"
+  },
+  "log": {
+    "path": "gate.log",
+    "sha256": "97fc20bc3f2f89f2bbb0c62248acb18f1fde9be876ef46d54b1820bbf8a9839b"
+  },
+  "host": "cuda-dev",
+  "code_commit": "b9dbf329ca287386ae4e7d59610c6ac8177aa7d2",
+  "code_tree": "identical to origin/main 1407f50e (PR c #389): git diff origin/main HEAD is empty",
+  "pid": 26965,
+  "launch": {
+    "command": "HOST=root@10.0.1.195 ISSUE_ROOT=/root/scratch/issue-342-labels/2026-12-07-r2 MARGIN=1.0 CAP=2 scripts/issue-342-labels.sh gate launch",
+    "lock": "/root/scratch/gpu.lock",
+    "runner": "/root/scratch/issue-342-labels/2026-12-07-r2/run-gate.sh",
+    "out": "/root/scratch/issue-342-labels/2026-12-07-r2/gate-report.json"
+  },
+  "exit_code": 2,
+  "stop_reasons": ["sub_lost_share"],
+  "done_utc": "2026-12-07T17:31:32Z",
+  "wall_seconds": 1650.162,
+  "parameters": {
+    "unsure_margin": 1.0,
+    "max_sukun_frames": 2,
+    "hop_samples": 40960,
+    "d_max_seconds": 90.0
+  },
+  "sample": {
+    "look": "tools/tadabur/tlog/fresh/look.jsonl",
+    "look_sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e",
+    "salt": "tlog-fresh-2026-11:labeller-gate",
+    "requested": 500,
+    "selected": 500,
+    "decoded_clips": 602
+  },
+  "ident_tree": {
+    "box": "/root/scratch/issue-337-fresh/ident",
+    "nas": "/Volumes/NetBackup/HifzGuide/scratch/issue-337-fresh/ident",
+    "verified": "re-hashed in-run by _look_ident_facts against the committed producer record (measure (g) 0/3612 mismatched)"
+  },
+  "inputs": "gate-report.json .inputs (teacher/decode fingerprints, phonetizer 0.5.2, panel digests)"
+}

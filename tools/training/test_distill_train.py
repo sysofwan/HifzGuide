@@ -593,6 +593,53 @@ def test_a_resume_keeps_the_warm_start_the_run_recorded(tmp_path):
     assert again["initialisation"] == first["initialisation"]
 
 
+def test_a_completed_run_records_the_final_step_and_keeper_digest(tmp_path):
+    """An interrupted run has no such record, so its periodic save is not a keeper (#346)."""
+    import json
+
+    checkpoint = tmp_path / dt.CHECKPOINT_FILENAME
+    checkpoint.write_bytes(b"the final step's weights")
+
+    dt.write_completion(tmp_path, 20_000, checkpoint, 149_543)
+
+    record = json.loads((tmp_path / dt.COMPLETION_FILENAME).read_text(encoding="utf-8"))
+    assert record == {
+        "step": 20_000,
+        "checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+        "tlog_rows": 149_543,
+    }
+    assert not (tmp_path / f"{dt.COMPLETION_FILENAME}.tmp").exists()
+
+
+def test_the_keeper_exporter_accepts_the_completion_the_trainer_writes(tmp_path):
+    """Filenames and keys are contracts between the trainer and the stdlib-only exporter."""
+    import gzip
+    import json
+
+    from training import keeper_export
+
+    checkpoint = tmp_path / dt.CHECKPOINT_FILENAME
+    checkpoint.write_bytes(b"the final step's weights")
+    with gzip.open(tmp_path / "tlog_consumed.jsonl.gz", "wt", encoding="utf-8") as handle:
+        handle.write("{}\n")
+    dt.write_completion(tmp_path, 20_000, checkpoint, dt._consumed_tlog_rows(tmp_path))
+    (tmp_path / "run_config.json").write_text(
+        json.dumps({"arm": "control", "steps": 20_000}), encoding="utf-8")
+    (tmp_path / "provenance.json").write_text(
+        json.dumps({"kind": "train", "parents": [
+            {"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2"}]}), encoding="utf-8")
+    (tmp_path / "frame_manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / dt.METRICS_FILENAME).write_text("{}\n", encoding="utf-8")
+
+    destination = keeper_export.export_keeper(tmp_path, tmp_path / "nas", "control")
+
+    assert (destination / "checkpoint.pt").read_bytes() == checkpoint.read_bytes()
+    record = json.loads((tmp_path / dt.COMPLETION_FILENAME).read_text(encoding="utf-8"))
+    assert record["tlog_rows"] == 1
+    assert keeper_export.SNAPSHOT_PATTERN == dt.SNAPSHOT_PATTERN
+    assert keeper_export.COMPLETION_FILENAME == dt.COMPLETION_FILENAME
+
+
 #: #174's frozen teacher commit (`obadx/muaalem-model-v3_2` @ 01a1ef9).
 TEACHER_REVISION = "01a1ef9fbe40d144ef845101e89ff924aed3fef5"
 

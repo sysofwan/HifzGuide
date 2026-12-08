@@ -25,9 +25,10 @@ Contract this file pins (``training.distill_train``)
   <manifest>, "sha256": <the manifest's digest>}`` and refuses, before writing anything, a label
   set whose own ``provenance.json`` names excluded lineage.
 * ``main`` flags: ``--arm``, ``--label-set``, ``--label-ce-weight`` (no default) and
-  ``--time-steps`` (default off). A label arm needs ``--init-from`` (the h448 warm start),
-  ``--label-set``, ``--label-ce-weight`` and ``--mix``; ``--label-set`` without a label arm is
-  refused; all refusals are ``SystemExit``.
+  ``--time-steps`` (default off). ``main`` refuses a non-empty ``--arm`` and any
+  ``--label-set``/``--label-ce-weight``: arms launch through ``training.arm_run``, whose
+  committed arm file holds ``--init-from``, ``--mix`` and the labels. Refusals are
+  ``SystemExit``.
 """
 
 from __future__ import annotations
@@ -427,59 +428,22 @@ def test_the_arm_flag_takes_the_arms_of_ARM_TERMS_only():
 
 
 @pytest.mark.parametrize("arm", ARMS)
-def test_main_builds_the_arms_config_and_launches_the_run(tmp_path, monkeypatch, arm):
-    config, kwargs = _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path, arm))
-
-    assert config.arm == arm and config.hop_seconds == 2.56
-    assert kwargs["init_from"] == tmp_path / "h448.pt"
-    assert not kwargs.get("time_steps")
-    if tl.ARM_TERMS[arm]:
-        label_set = tmp_path / "set" / tl.MANIFEST_NAME
-        assert config.label_manifest == str(label_set)
-        assert config.label_manifest_sha256 == sha256_file(label_set)
-        assert config.label_ce_weight == 0.25
-    else:
-        assert (config.label_manifest, config.label_manifest_sha256) == ("", "")
+def test_main_refuses_an_arm_and_points_at_the_one_launch_path(tmp_path, monkeypatch, arm):
+    """The arm files and the driver's guards are the launch path (#346 integration r2)."""
+    with pytest.raises(SystemExit, match="arm_run"):
+        _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path, arm))
 
 
-def test_main_passes_time_steps_to_the_run(tmp_path, monkeypatch):
-    _, kwargs = _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path), "--time-steps", "200")
+def test_main_passes_time_steps_to_an_armless_run(tmp_path, monkeypatch):
+    _, kwargs = _run_main(tmp_path, monkeypatch, "--time-steps", "200")
 
     assert kwargs["time_steps"] == 200
 
 
-@pytest.mark.parametrize("omit", ["--label-set", "--label-ce-weight", "--init-from", "--mix"])
-def test_a_label_arm_without_what_it_needs_is_refused(tmp_path, monkeypatch, omit):
-    _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path))  # the complete command launches
-    # the mix's own flags would otherwise be refused for another reason
-    omitted = (omit, "--tlog-schedule", "--frame-manifest") if omit == "--mix" else (omit,)
-    with pytest.raises(SystemExit):
-        _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path, omit=omitted))
+def test_a_label_set_without_an_arm_is_refused(tmp_path, monkeypatch):
+    flags = ["--label-set", str(_write(tmp_path / "set"))]
 
-
-def test_a_label_set_without_a_label_arm_is_refused(tmp_path, monkeypatch):
-    _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path, "control"))
-    flags = _arm_flags(tmp_path, "control") + ["--label-set", str(_write(tmp_path / "set"))]
-
-    with pytest.raises(SystemExit):
-        _run_main(tmp_path, monkeypatch, *flags)
-
-
-def test_a_label_arm_at_the_default_hop_is_refused(tmp_path, monkeypatch):
-    _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path))
-    with pytest.raises(SystemExit):
-        _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path, omit=("--hop-seconds",)))
-
-
-def test_main_refuses_a_label_set_that_names_excluded_lineage(tmp_path, monkeypatch):
-    flags = _arm_flags(tmp_path)
-    _run_main(tmp_path, monkeypatch, *flags)  # the clean set launches
-    provenance = tmp_path / "set" / lineage.FILENAME
-    data = json.loads(provenance.read_text(encoding="utf-8"))
-    data["parents"].append({"name": "c95"})
-    provenance.write_text(json.dumps(data), encoding="utf-8")
-
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="arm"):
         _run_main(tmp_path, monkeypatch, *flags)
 
 
@@ -551,14 +515,6 @@ def test_a_label_manifest_that_names_excluded_lineage_refuses_the_run(tmp_path, 
         _train(tmp_path, monkeypatch, "labels", label_set=label_set)
 
     assert not (tmp_path / "run" / dt.CONFIG_FILENAME).exists()
-
-
-def test_the_control_arm_without_the_mixed_stream_is_refused(tmp_path, monkeypatch):
-    _run_main(tmp_path, monkeypatch, *_arm_flags(tmp_path, "control"))
-
-    with pytest.raises(SystemExit):
-        _run_main(tmp_path, monkeypatch, *_arm_flags(
-            tmp_path, "control", omit=("--mix", "--tlog-schedule", "--frame-manifest")))
 
 
 # --- reviewer r2: the arm's schedule is bound to the v2 use, not only to its row keys ----------

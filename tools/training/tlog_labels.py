@@ -24,6 +24,7 @@ in-memory view :func:`window_labels` returns for the trainer.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -580,6 +581,20 @@ def load_label_shard(manifest_path: Path, split: str, shard_file: str) -> dict[i
     if sha256_file(path) != entry["sha256"]:
         raise ValueError(f"{path} no longer matches the manifest's digest")
     return {record["key"]["row"]: record for record in read_label_shard(path)}
+
+
+def shard_listing_digest(manifest_path: Path) -> str:
+    """SHA-256 of a label set's shard listing: every shard's path and digest, order-free.
+
+    The manifest's digest already pins the set, but it also covers the statistics and the code
+    commit; this digest names only the shards a run trained on, so a provenance slice can say
+    which label files the run read without depending on how the manifest happens to list them.
+    """
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    listing = sorted((str(shard["path"]), str(shard["sha256"]))
+                     for shard in manifest["shards"])
+    canonical = json.dumps(listing, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def read_label_manifest(manifest_path: Path) -> dict:

@@ -50,8 +50,10 @@ Linux + CUDA only (see ``tools/environment.yml``).
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
+import os
 import random
 import time
 from dataclasses import asdict, dataclass, field
@@ -104,6 +106,15 @@ CHECKPOINT_FILENAME = "checkpoint.pt"
 CONFIG_FILENAME = "run_config.json"
 # A `--time-steps` run's report: measured rate and the wall time it projects for the run.
 TIMING_FILENAME = "timing.json"
+#: Written only after the final save: the step the run reached and the keeper's digest. An
+#: interrupted run has no such record, so its last periodic checkpoint cannot be exported as
+#: the final-step keeper (#346, architect r12 Q3).
+COMPLETION_FILENAME = "completion.json"
+#: The periodic saves kept beside ``checkpoint.pt`` for crash or diagnostic use. The final
+#: step's checkpoint is the keeper and is never a snapshot; "best" is not chosen, because a
+#: metric fixed after the fact turns the verdict into a forking path (#346, architect r12 Q3).
+SNAPSHOT_KEEP = 2
+SNAPSHOT_PATTERN = "checkpoint.step*.pt"
 
 
 @dataclass
@@ -193,6 +204,10 @@ class TrainConfig:
     # digest is not: it is what a resume and the provenance certify.
     label_manifest: str = ""
     label_manifest_sha256: str = ""
+    # The #342 run directory the label set came from, recorded in the provenance beside a
+    # digest of the set's shard listing: the manifest alone says which shards, not which run
+    # wrote them.
+    label_run_id: str = ""
     # The weight on the labeller's frame CE. No default for an arm that trains labels -- #345
     # pre-registers it -- so a missing one is refused rather than guessed.
     label_ce_weight: float | None = None
@@ -298,6 +313,7 @@ RESUME_CRITICAL_FIELDS = (
     # objective, or a second label set's targets, onto one optimiser state.
     "arm",
     "label_manifest_sha256",
+    "label_run_id",
     "label_ce_weight",
 )
 
@@ -322,6 +338,7 @@ LEGACY_FIELD_VALUES = {
     # Every run before #346 had no arm, read no label set and trained no frame CE.
     "arm": "",
     "label_manifest_sha256": "",
+    "label_run_id": "",
     "label_ce_weight": None,
 }
 
@@ -918,6 +935,12 @@ def _run_data_slices(config: TrainConfig) -> list[dict]:
     if config.label_manifest:
         slices.append({"name": "label_set", "path": config.label_manifest,
                        "sha256": config.label_manifest_sha256})
+        if config.label_run_id:
+            # The set's run, and a digest over only its shard listing: the manifest also
+            # covers statistics and its code commit, which the trained labels do not depend on.
+            slices.append({"name": "label_run", "run_id": config.label_run_id,
+                           "shards_sha256": tl.shard_listing_digest(
+                               Path(config.label_manifest))})
     return slices
 
 
@@ -1057,6 +1080,71 @@ def save_checkpoint(
         payload["ema_state"] = averager.state_dict()
     torch.save(payload, tmp)
     tmp.replace(path)
+
+
+def keep_snapshot(checkpoint_path: Path, step: int) -> Path:
+    """Link the checkpoint just saved as ``checkpoint.step<N>.pt`` and prune to the last two.
+
+    A hardlink costs no bytes while ``checkpoint.pt`` still names the same inode; once a later
+    save replaces it, the snapshot holds that step's weights alone. Only a periodic save gets
+    one: the final step's ``checkpoint.pt`` is the keeper (bounds: ``SNAPSHOT_KEEP``).
+    """
+    checkpoint_path = Path(checkpoint_path)
+    snapshot = checkpoint_path.with_name(f"checkpoint.step{step:07d}.pt")
+    snapshot.unlink(missing_ok=True)
+    os.link(checkpoint_path, snapshot)
+    for stale in sorted(checkpoint_path.parent.glob(SNAPSHOT_PATTERN))[:-SNAPSHOT_KEEP]:
+        stale.unlink(missing_ok=True)
+    return snapshot
+
+
+def _consumed_tlog_rows(out_dir: Path) -> int | None:
+    """The tlog rows the run consumed, or ``None`` for a run with no mixed stream.
+
+    The caller drops ``train_loader`` first: persistent workers keep the dataset's log open,
+    and a reader racing its writer would see a truncated member. The count can lead the model
+    by the prefetch depth, which the walk margin absorbs.
+    """
+    from training import distill_mixed
+
+    path = Path(out_dir) / distill_mixed.TLOG_RUN_LOG_NAME
+    if not path.is_file():
+        return None
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            return sum(1 for line in handle if line.strip())
+    except (OSError, EOFError) as error:
+        raise SystemExit(
+            f"cannot read the consumed-keys log {path}: {error}: a stream still writing it "
+            "cannot bound the run"
+        ) from None
+
+
+def write_completion(out_dir: Path, step: int, checkpoint: Path,
+                     tlog_rows: int | None) -> None:
+    """Record that the run reached its registered final step, with the keeper's digest.
+
+    Written atomically and only after the final save: a run killed earlier leaves no record,
+    and :mod:`training.keeper_export` refuses its latest periodic checkpoint as the keeper.
+    The digest costs one read of the finished checkpoint and binds the record to those bytes,
+    so a later save or a swapped file cannot inherit the completion. ``tlog_rows`` is the
+    post-run walk bound: the exporter refuses a keeper that read past its arm's ``walk_rows``
+    even if the pre-run projection was low (#346 integration r2).
+    """
+    path = Path(out_dir) / COMPLETION_FILENAME
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(
+            {
+                "step": step,
+                "checkpoint_sha256": sha256_file(Path(checkpoint)),
+                "tlog_rows": tlog_rows,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
 
 
 def load_student_weights(
@@ -1390,6 +1478,8 @@ def train(
                     checkpoint_path, step, student, projector, optimizer, scheduler,
                     config, averager,
                 )
+                if step < config.steps:
+                    keep_snapshot(checkpoint_path, step)
         if timed_out:
             break
 
@@ -1404,9 +1494,14 @@ def train(
         )
         return
 
+    # Persistent workers keep the dataset -- and the consumed-keys log it appends to -- alive
+    # across epochs. Drop the loader so its workers shut down and flush before the completion
+    # record counts the rows.
+    del train_loader
     save_checkpoint(
         checkpoint_path, step, student, projector, optimizer, scheduler, config, averager
     )
+    write_completion(out_dir, step, checkpoint_path, _consumed_tlog_rows(out_dir))
     val = evaluate(val_loader, teacher, student, device, config.eval_batches)
     log({"step": step, "split": "val", "final": True, **val})
     print(f"[done] {step} steps in {(time.time() - started) / 3600:.2f}h -- final {val}")
@@ -1575,20 +1670,24 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="the S4 arm (#346): control (folded KL only), labels (43-class head, the "
         "labeller's sub frames) or labels_sukun (44-class head, sub + sukun + blank). The "
-        "arm's terms come from training.tlog_labels.ARM_TERMS; the default is no arm.",
+        "arm's terms come from training.tlog_labels.ARM_TERMS; `main` refuses a non-empty "
+        "--arm: launch arms with `python -m training.arm_run <arm>` so their committed file "
+        "and guards apply. The flag stays for the config's own provenance.",
     )
     parser.add_argument(
         "--label-set",
         default="",
         help="the tlog-labels/1 set's manifest (training.tlog_labels) whose frame labels "
-        "the label arms train on. Needs a label-training --arm; its SHA-256 is recorded.",
+        "the label arms train on. Belongs to an arm: `main` refuses it, and "
+        "`python -m training.arm_run labels_sukun` takes it with --label-run-id.",
     )
     parser.add_argument(
         "--label-ce-weight",
         type=float,
         default=None,
         help="weight on the labeller's frame CE (#346). No default: #345 pre-registers it, "
-        "and a label arm without one is refused.",
+        "and a label arm without one is refused. Belongs to an arm: `main` refuses it; "
+        "`python -m training.arm_run labels_sukun` reads it from the arm file.",
     )
     parser.add_argument(
         "--time-steps",
@@ -1637,6 +1736,14 @@ def require_frame_manifest(path: Path, shards: list[int], seed: int) -> str:
 def main() -> None:
     args = build_parser().parse_args()
 
+    if args.arm:
+        # One launch path, so the guards cannot be skipped: the committed arm file holds the
+        # run's mechanics and `arm_run` enforces its null steps/weight, hop, row cap, warm
+        # start SHA and noise-pool SHA before anything touches the GPU (#346 integration r2).
+        raise SystemExit(
+            f"the {args.arm!r} arm is launched by `python -m training.arm_run {args.arm}`: "
+            "the arm files carry the mechanics and the driver enforces its guards"
+        )
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is required")
     if args.augment and (args.noise_pool is None or not args.stream_shards):
@@ -1652,32 +1759,11 @@ def main() -> None:
 
         augment = recipe_record()
 
-    label_terms = tl.ARM_TERMS.get(args.arm, ())
-    if args.arm and args.init_from is None:
+    if args.label_set or args.label_ce_weight is not None:
+        # The label arms live in `training/arms/`; `main` runs no arm at all.
         raise SystemExit(
-            f"--arm {args.arm} is warm-started from h448 and needs --init-from: an arm "
-            "trained from scratch is a different experiment"
-        )
-    if args.arm and not args.mix:
-        raise SystemExit(
-            f"--arm {args.arm} is a mixed tlog:Tadabur run and needs --mix"
-        )
-    if label_terms:
-        missing = []
-        if not args.label_set:
-            missing.append("--label-set")
-        if args.label_ce_weight is None:
-            missing.append("--label-ce-weight")
-        if missing:
-            raise SystemExit(
-                f"--arm {args.arm} trains the labeller's frame labels and needs "
-                f"{', '.join(missing)}"
-            )
-    elif args.label_set or args.label_ce_weight is not None:
-        label_arms = ", ".join(arm for arm, terms in tl.ARM_TERMS.items() if terms)
-        raise SystemExit(
-            f"--label-set and --label-ce-weight need a label-training --arm ({label_arms}); "
-            f"--arm {args.arm or 'none'} trains no label CE"
+            "--label-set and --label-ce-weight belong to an arm: launch it with "
+            "`python -m training.arm_run <arm>`"
         )
 
     tlog_schedule = frame_manifest = ""

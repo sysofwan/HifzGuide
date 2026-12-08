@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import time
 from dataclasses import asdict, dataclass, field
@@ -104,6 +105,11 @@ CHECKPOINT_FILENAME = "checkpoint.pt"
 CONFIG_FILENAME = "run_config.json"
 # A `--time-steps` run's report: measured rate and the wall time it projects for the run.
 TIMING_FILENAME = "timing.json"
+#: The periodic saves kept beside ``checkpoint.pt`` for crash or diagnostic use. The final
+#: step's checkpoint is the keeper and is never a snapshot; "best" is not chosen, because a
+#: metric fixed after the fact turns the verdict into a forking path (#346, architect r12 Q3).
+SNAPSHOT_KEEP = 2
+SNAPSHOT_PATTERN = "checkpoint.step*.pt"
 
 
 @dataclass
@@ -193,6 +199,10 @@ class TrainConfig:
     # digest is not: it is what a resume and the provenance certify.
     label_manifest: str = ""
     label_manifest_sha256: str = ""
+    # The #342 run directory the label set came from, recorded in the provenance beside a
+    # digest of the set's shard listing: the manifest alone says which shards, not which run
+    # wrote them.
+    label_run_id: str = ""
     # The weight on the labeller's frame CE. No default for an arm that trains labels -- #345
     # pre-registers it -- so a missing one is refused rather than guessed.
     label_ce_weight: float | None = None
@@ -298,6 +308,7 @@ RESUME_CRITICAL_FIELDS = (
     # objective, or a second label set's targets, onto one optimiser state.
     "arm",
     "label_manifest_sha256",
+    "label_run_id",
     "label_ce_weight",
 )
 
@@ -322,6 +333,7 @@ LEGACY_FIELD_VALUES = {
     # Every run before #346 had no arm, read no label set and trained no frame CE.
     "arm": "",
     "label_manifest_sha256": "",
+    "label_run_id": "",
     "label_ce_weight": None,
 }
 
@@ -918,6 +930,12 @@ def _run_data_slices(config: TrainConfig) -> list[dict]:
     if config.label_manifest:
         slices.append({"name": "label_set", "path": config.label_manifest,
                        "sha256": config.label_manifest_sha256})
+        if config.label_run_id:
+            # The set's run, and a digest over only its shard listing: the manifest also
+            # covers statistics and its code commit, which the trained labels do not depend on.
+            slices.append({"name": "label_run", "run_id": config.label_run_id,
+                           "shards_sha256": tl.shard_listing_digest(
+                               Path(config.label_manifest))})
     return slices
 
 
@@ -1057,6 +1075,22 @@ def save_checkpoint(
         payload["ema_state"] = averager.state_dict()
     torch.save(payload, tmp)
     tmp.replace(path)
+
+
+def keep_snapshot(checkpoint_path: Path, step: int) -> Path:
+    """Link the checkpoint just saved as ``checkpoint.step<N>.pt`` and prune to the last two.
+
+    A hardlink costs no bytes while ``checkpoint.pt`` still names the same inode; once a later
+    save replaces it, the snapshot holds that step's weights alone. Only a periodic save gets
+    one: the final step's ``checkpoint.pt`` is the keeper (bounds: ``SNAPSHOT_KEEP``).
+    """
+    checkpoint_path = Path(checkpoint_path)
+    snapshot = checkpoint_path.with_name(f"checkpoint.step{step:07d}.pt")
+    snapshot.unlink(missing_ok=True)
+    os.link(checkpoint_path, snapshot)
+    for stale in sorted(checkpoint_path.parent.glob(SNAPSHOT_PATTERN))[:-SNAPSHOT_KEEP]:
+        stale.unlink(missing_ok=True)
+    return snapshot
 
 
 def load_student_weights(
@@ -1390,6 +1424,8 @@ def train(
                     checkpoint_path, step, student, projector, optimizer, scheduler,
                     config, averager,
                 )
+                if step < config.steps:
+                    keep_snapshot(checkpoint_path, step)
         if timed_out:
             break
 

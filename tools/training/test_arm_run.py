@@ -174,15 +174,19 @@ def _label_set(tmp_path, *, walk_rows=1_000, hop_samples=HOP_SAMPLES) -> Path:
     return _write(tmp_path / "set", inputs=inputs)
 
 
-def _build(tmp_path, arm="control", *, steps=100, ce=0.25, file_overrides=None, label_set=None,
-           run="run", **kwargs) -> dt.TrainConfig:
+_NO_SET = object()  # an omitted label set gets one; an explicit None means the run has none
+
+
+def _build(tmp_path, arm="control", *, steps=100, ce=0.25, file_overrides=None,
+           label_set=_NO_SET, run="run", **kwargs) -> dt.TrainConfig:
     arms, h448 = _arm_files(tmp_path, steps=steps, label_ce_weight=ce, **(file_overrides or {}))
     (tmp_path / "val").mkdir(exist_ok=True)
     call = dict(out_dir=tmp_path / run, audio_root=tmp_path / "val",
                 noise_pool=tmp_path / "pool.npz", init_from=h448, tlog_rows_per_step=6.0,
                 arms_dir=arms)
     if arm == "labels_sukun":
-        call.update(label_set=label_set or _label_set(tmp_path), label_run_id=RUN_ID)
+        call.update(label_set=_label_set(tmp_path) if label_set is _NO_SET else label_set,
+                    label_run_id=RUN_ID)
     call.update(kwargs)
     return arm_run.build_config(arm, **call)
 

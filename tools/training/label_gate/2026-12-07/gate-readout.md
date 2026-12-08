@@ -20,7 +20,7 @@ D_max 90 s. Analysis only; no rerun.
 
 | # | measure | numbers |
 |---|---|---|
-| a | sukun supervision lost to the window-agreement rule | candidates **2 222** frames, kept **2 144**, lost **58** → **3.51 %**, item-clustered 95 % CI **[2.63 %, 4.35 %]**. Rail >20 % not tripped. Below Fable's ~5 % materiality. |
+| a | sukun supervision lost to the window-agreement rule | candidates **2 222** frames, kept **2 144**, lost **78** → **3.51 %**, item-clustered 95 % CI **[2.63 %, 4.35 %]**. Rail >20 % not tripped. Below Fable's ~5 % materiality. |
 | b | blank-CE frames lost to the rule | candidates **8 417**, kept **8 002**, lost **415** → **4.93 %**, CI **[4.31 %, 5.56 %]**. Rail >20 % not tripped; borderline at the 5 % figure. |
 | c | gap-length histogram after each sukun carrier (all-agree pass, uncapped) | **1 201** runs: median **3** frames, p75 **4**, p90 **6**, p95 **10**, p99 **36**, max **153**. Share fully inside cap 2 = 46.4 %, cap 3 = 71.4 %, cap 4 = 83.9 %. Σ min(gap, 2) = **2 222**, exactly the (a) candidate count. |
 | d | sample word margins (words with edit ops) | **1 785** words: min **−2.254**, p10 **0.444**, median **10.806**, p90 **59.288**, max **440.96**. Margin = free-decode log-likelihood − reference-word CTC log-likelihood; larger = teacher more confident in its own reading. |

@@ -12,9 +12,13 @@
 # owner-approved numbers from the environment: ROWS (the walk prefix N), MARGIN (the unsure
 # threshold) and CAP (max sukun frames); `check` and `fetch` take none. Every shard's finished
 # group lives per commit outside the staged clone, so a killed run resumes where it stopped.
-# A finished run's `check` reads `$ROOT/subops.json` and fails loudly when the mapping loss
-# (uncovered + neighbour lost sub ops) is non-zero: exit 2, the run CLI's rail code; a missing
-# or unparseable summary is exit 1. Blank and third-class losses are reported, never failed on.
+# A finished run's `check` first requires the runner's recorded exit status (`logs/run.exit`)
+# to be zero: a nonzero status is the runner's own failure (e.g. publication raised after the
+# sub-op summary was written) and is returned as-is, so clean diagnostics can never turn a
+# failed run into success. It then reads `$ROOT/subops.json` and fails loudly when the mapping
+# loss (uncovered + neighbour lost sub ops) is non-zero: exit 2, the run CLI's rail code; a
+# missing or unparseable summary is exit 1. Blank and third-class losses are reported, never
+# failed on.
 # Fetch brings back the gate report or the label set's shards, manifest, provenance, ident
 # facts (`ident.jsonl.gz`) and the sub-op summary (`subops.json`).
 set -euo pipefail
@@ -127,6 +131,27 @@ print(causes["uncovered"], causes["neighbour"], causes["blank"],
   fi
 }
 
+check_finished_run() {
+  # The runner's own exit status is authoritative: the summary is written before publication,
+  # so clean diagnostics do not prove the label set exists.
+  local status
+  if ! status=$(remote "cat '$LOGS/run.exit'" 2>/dev/null) || [ -z "$status" ]; then
+    echo "FAIL: $HOST:$LOGS/run.exit is missing; the runner's completion is unrecorded" >&2
+    return 1
+  fi
+  case "$status" in
+    ''|*[!0-9]*)
+      echo "FAIL: $HOST:$LOGS/run.exit holds '$status', not an exit status" >&2
+      return 1 ;;
+  esac
+  if [ "$status" -ne 0 ]; then
+    echo "FAIL: the runner exited $status; the label set was not published" >&2
+    check_run_subops || true
+    return "$status"
+  fi
+  check_run_subops
+}
+
 case "$job" in
   gate|run) ;;
   *) usage ;;
@@ -149,7 +174,7 @@ case "$action" in
     if remote "test -f '$LOGS/$job.done'"; then
       echo "done: $(remote "cat '$LOGS/$job.done'")"
       if [ "$job" = run ]; then
-        check_run_subops
+        check_finished_run
       fi
     else
       echo "running (pid $(remote "cat '$LOGS/$job.pid' 2>/dev/null || echo unknown"))"

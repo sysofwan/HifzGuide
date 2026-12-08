@@ -36,7 +36,7 @@ r1's artifacts are untouched. Exit **2**, stop rail `["sub_lost_share"]`, done
 | skipped | 9, all `phonetizer_fallback` | 9, all `phonetizer_fallback` |
 | short clips (<1 s) | 0 | 0 |
 | words | 4 576 | 4 576 |
-| (a) sukun lost | 58 / 2 222 = **3.51 %**, CI [2.63 %, 4.35 %] | identical |
+| (a) sukun lost | 78 / 2 222 = **3.51 %**, CI [2.63 %, 4.35 %] | identical |
 | (b) blank lost | 415 / 8 417 = **4.93 %**, CI [4.31 %, 5.56 %] | identical |
 | (c) gaps | 1 201 runs: median 3, p75 4, p90 6, p95 10, p99 36, max 153; cap 2 covers 46.4 %, cap 3 71.4 %, cap 4 83.9 %; Σmin(gap,2) = 2 222 | identical |
 | (d) sample margins | 1 785 words: min −2.254, p10 0.444, median 10.806, p90 59.288, max 440.96 | identical |

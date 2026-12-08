@@ -493,6 +493,16 @@ def test_main_refuses_provisional_values_without_a_timed_run(tmp_path, monkeypat
     assert not launch.calls
 
 
+def test_main_lets_the_control_take_a_label_set_only_for_its_cap(tmp_path, monkeypatch,
+                                                                launch):
+    manifest = _label_set(tmp_path, walk_rows=1_000)
+
+    _main(tmp_path, monkeypatch, "control", "--label-set", str(manifest))
+
+    (config, _), = launch.calls
+    assert not config.label_manifest and not config.label_run_id
+
+
 def test_main_times_a_populated_arm_without_provisional_flags(tmp_path, monkeypatch, launch):
     _main(tmp_path, monkeypatch, "labels_sukun", "--time-steps", "200",
           steps=6_000, ce=0.25, timing_rate=None)

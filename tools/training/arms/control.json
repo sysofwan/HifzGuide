@@ -1,0 +1,23 @@
+{
+  "arm": "control",
+  "preset": "h448",
+  "batch_size": 32,
+  "mix": "tlog=24,tadabur=8",
+  "hop_seconds": 2.56,
+  "learning_rate": 5e-05,
+  "warmup_steps": 500,
+  "cooldown_steps": 3000,
+  "ema_decay": 0.999,
+  "temperature": 2.0,
+  "nonblank_weight": 3.0,
+  "confirm_weight": 2.0,
+  "augment": "aug94-mixture-v2",
+  "seed": 9494,
+  "teacher_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+  "init_sha256": "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a",
+  "exposure_use": "clean_tlog.training",
+  "tlog_schedule_sha256": "8669ceca5ec67215a5c0147e97c0f74c97e5b20d29c8b1446cd8212feb8e134d",
+  "walk_rows": 149543,
+  "steps": null,
+  "label_ce_weight": null
+}

@@ -110,6 +110,7 @@ def build_config(
     label_set: Path | None = None,
     label_run_id: str = "",
     tlog_rows_per_step: float | None = None,
+    timing: bool = False,
     provisional_steps: int | None = None,
     provisional_label_ce_weight: float | None = None,
     arms_dir: Path | None = None,
@@ -117,9 +118,10 @@ def build_config(
     """An arm file plus this machine's paths, with every guard a launch must pass.
 
     The arm's own file is authoritative: a value #345 pre-registers stays null and the launch
-    refuses until it is filled (or a timing run stands a provisional value in). The frame
-    manifest is written into ``out_dir`` here, so the run it certifies and the file it replays
-    are the same object.
+    refuses until it is filled (or a timing run stands a provisional value in). A full launch
+    (``timing=False``) also needs the row rate its timing run measured; a timing run measures
+    one, so the projection is checked only for a full launch. The frame manifest is written
+    into ``out_dir`` here, so the run it certifies and the file it replays are the same object.
     """
     record = load_arm(arm, arms_dir)
     labels_arm = bool(tl.ARM_TERMS.get(arm))
@@ -167,11 +169,19 @@ def build_config(
                 f"{label_set} was cut at {recorded_hop}: the labels and the windows are "
                 "different lattices"
             )
-    elif label_set or label_run_id:
+    elif label_run_id:
         raise SystemExit(
-            f"the {arm!r} arm trains no label set; --label-set and --label-run-id would "
-            "record labels it never reads"
+            f"the {arm!r} arm trains no label set, so --label-run-id would record a label "
+            "source it never reads (pass --label-set alone for its row cap)"
         )
+    elif label_set:
+        # A non-label arm reads the set's walk only to cap its rows at the label arm's, so the
+        # contrast changes labels and not data. Nothing about it enters the run's provenance.
+        label_set = Path(label_set)
+        try:
+            manifest = tl.read_label_manifest(label_set)
+        except ValueError as error:
+            raise SystemExit(f"{label_set}: {error}") from None
 
     walk_rows = record["walk_rows"]
     if walk_rows > LABELLED_WALK_ROWS:
@@ -190,7 +200,7 @@ def build_config(
         walk_rows = min(walk_rows, labelled)
 
     provisional = provisional_steps is not None or provisional_label_ce_weight is not None
-    if not provisional:
+    if not timing and not provisional:
         if tlog_rows_per_step is None:
             raise SystemExit(
                 "a full launch needs the tlog rows per step a timing run measured (--timing); "
@@ -273,10 +283,9 @@ def build_config(
             frame_manifest=str(manifest_path),
             frame_manifest_sha256=sha256_file(manifest_path),
             arm=arm,
-            label_manifest="" if label_set is None else str(label_set),
-            label_manifest_sha256="" if label_set is None
-            else dt.label_set_digest(Path(label_set)),
-            label_run_id=label_run_id,
+            label_manifest=str(label_set) if labels_arm else "",
+            label_manifest_sha256=dt.label_set_digest(Path(label_set)) if labels_arm else "",
+            label_run_id=label_run_id if labels_arm else "",
             label_ce_weight=weight,
         )
     except ValueError as error:
@@ -311,14 +320,24 @@ def _measured_rows(out_dir: Path) -> int:
 
 
 def _record_timing(out_dir: Path, args: argparse.Namespace, config: dt.TrainConfig) -> dict:
-    """Add the measured row rate and the walk it projects to the run's ``timing.json``."""
+    """Add the measured row rate and the walk it projects to the run's ``timing.json``.
+
+    The divisor is the step count ``train`` reports, not ``--time-steps``: a prefix stops at
+    ``config.steps`` when that is smaller, and dividing by the flag would understate the rate
+    and let a later full launch pass the row-coverage guard reading past the labelled walk.
+    """
     rows_read = _measured_rows(out_dir)
-    projection = walk_projection(rows_read, args.time_steps, config.steps)
     path = Path(out_dir) / dt.TIMING_FILENAME
     report = json.loads(path.read_text(encoding="utf-8"))
-    report.update(projection)
-    report["provisional"] = {"steps": args.provisional_steps,
-                             "label_ce_weight": args.provisional_label_ce_weight}
+    ran = report.get("steps")
+    if not isinstance(ran, int) or isinstance(ran, bool) or ran <= 0:
+        raise SystemExit(
+            f"{path} records no positive step count, so its measured row rate has no divisor"
+        )
+    report.update(walk_projection(rows_read, ran, config.steps))
+    if args.provisional_steps is not None or args.provisional_label_ce_weight is not None:
+        report["provisional"] = {"steps": args.provisional_steps,
+                                 "label_ce_weight": args.provisional_label_ce_weight}
     path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
@@ -334,7 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--init-from", type=Path, required=True,
                         help="h448's checkpoint: every arm continues it")
     parser.add_argument("--label-set", type=Path,
-                        help="the #342 label set's manifest (label arms)")
+                        help="the #342 label set's manifest; a label arm trains it, and the "
+                             "control passes it alone only to cap its walk at the same rows")
     parser.add_argument("--label-run-id", default="",
                         help="the #342 run directory the label set came from")
     parser.add_argument("--time-steps", type=int, default=0,
@@ -376,6 +396,7 @@ def main(argv: list[str] | None = None) -> None:
         label_set=args.label_set,
         label_run_id=args.label_run_id,
         tlog_rows_per_step=tlog_rows_per_step,
+        timing=bool(args.time_steps),
         provisional_steps=args.provisional_steps,
         provisional_label_ce_weight=args.provisional_label_ce_weight,
     )

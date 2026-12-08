@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -187,6 +188,8 @@ def _build(tmp_path, arm="control", *, steps=100, ce=0.25, file_overrides=None,
     if arm == "labels_sukun":
         call.update(label_set=_label_set(tmp_path) if label_set is _NO_SET else label_set,
                     label_run_id=RUN_ID)
+    elif label_set is not _NO_SET:
+        call.update(label_set=label_set)
     call.update(kwargs)
     return arm_run.build_config(arm, **call)
 
@@ -364,6 +367,48 @@ def test_a_full_launch_without_a_measured_row_rate_is_refused(tmp_path, noise_po
         _build(tmp_path, "control", tlog_rows_per_step=None)
 
 
+@pytest.mark.parametrize("arm", ARMS)
+def test_a_timing_run_with_a_populated_arm_needs_no_provisional_values(
+        tmp_path, noise_pool, arm):
+    config = _build(tmp_path, arm, steps=6_000, ce=0.25, tlog_rows_per_step=None,
+                    timing=True)
+
+    assert config.steps == 6_000
+
+
+def test_the_control_caps_its_walk_at_the_label_sets_rows(tmp_path, noise_pool):
+    manifest = _label_set(tmp_path, walk_rows=100)
+
+    config = _build(tmp_path, "control", steps=10, tlog_rows_per_step=10.0,
+                    label_set=manifest)
+    assert config.steps == 10 and not config.label_manifest and config.label_run_id == ""
+    with pytest.raises(SystemExit, match="walk_rows"):
+        _build(tmp_path, "control", steps=11, tlog_rows_per_step=10.0, label_set=manifest,
+               run="over")
+
+
+def test_the_control_records_no_label_run(tmp_path, noise_pool):
+    with pytest.raises(SystemExit, match="label"):
+        _build(tmp_path, "control", label_run_id=RUN_ID)
+
+
+def test_the_row_rate_divides_by_the_steps_the_trainer_ran(tmp_path):
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / dt.TIMING_FILENAME).write_text(json.dumps({"steps": 100, "steps_per_s": 1.0}),
+                                          encoding="utf-8")
+    with gzip.open(out / dm.TLOG_RUN_LOG_NAME, "wt", encoding="utf-8") as handle:
+        for row in range(300):
+            handle.write(json.dumps({"row": row}) + "\n")
+
+    report = arm_run._record_timing(
+        out, Namespace(time_steps=200, provisional_steps=None,
+                       provisional_label_ce_weight=None), Namespace(steps=1_000))
+
+    assert report["tlog_rows_per_step"] == 3.0  # 300 rows over the 100 steps actually run
+    assert report["projected_walk_rows"] == 3_000
+
+
 # --- main --------------------------------------------------------------------------------------
 
 
@@ -446,6 +491,16 @@ def test_main_refuses_provisional_values_without_a_timed_run(tmp_path, monkeypat
         _main(tmp_path, monkeypatch, "control", "--provisional-steps", "1000")
 
     assert not launch.calls
+
+
+def test_main_times_a_populated_arm_without_provisional_flags(tmp_path, monkeypatch, launch):
+    _main(tmp_path, monkeypatch, "labels_sukun", "--time-steps", "200",
+          steps=6_000, ce=0.25, timing_rate=None)
+
+    (config, kwargs), = launch.calls
+    assert kwargs["time_steps"] == 200 and config.steps == 6_000
+    report = json.loads((tmp_path / "run" / dt.TIMING_FILENAME).read_text(encoding="utf-8"))
+    assert report["tlog_rows_per_step"] == 1.5 and "provisional" not in report
 
 
 @pytest.mark.parametrize("arm, weight", [("control", None), ("labels_sukun", 0.25)])

@@ -394,22 +394,28 @@ number this work is accountable for. See ADR-0010.
 - **The S4 arms (#346)** — `python -m training.arm_run control|labels_sukun` runs an arm by
   name; its mechanics live in the committed `training/arms/<arm>.json` (preset, batch 32 =
   tlog 24 + Tadabur 8, 2.56 s hop, lr/warmup/cooldown, EMA, `aug94-mixture-v2`, seed, teacher
-  pin `01a1ef9`, h448 warm start, `clean_tlog.training`), not in flags. `steps` and
-  `label_ce_weight` are null there until #345 pre-registers them, and a launch refuses while
-  either is null. The owner dropped the 43-class labels-only arm: the driver refuses `labels`
-  by name. Each arm warm-starts h448 with the full-weight folded KL and, on the label arm,
-  the labeller's frame CE over the tlog windows' `tlog-labels/1` records (`--label-set`,
+  pin `01a1ef9`, h448 warm start, `clean_tlog.training`), not in flags. `distill_train.main`
+  refuses a non-empty `--arm`: `arm_run` is the only launch path, so the arm file and its
+  guards cannot be bypassed. `steps` and `label_ce_weight` are null there until #345
+  pre-registers them, and a launch refuses while either is null. The owner dropped the
+  43-class labels-only arm: the driver refuses `labels` by name. Each arm warm-starts h448
+  with the full-weight folded KL and, on the label arm, the labeller's frame CE over the tlog
+  windows' `tlog-labels/1` records (`--label-set`,
   `--label-run-id`; no default weight). What each arm trains is one table,
   `tlog_labels.ARM_TERMS`: control none, labels_sukun `sub`+`sukun`+`blank` on a 44-class
   head. A label arm refuses a hop differing from the label set's (a label frame must map onto
-  exactly one window frame) and a projected walk past the set's `walk_rows` (149,543); the
+  exactly one window frame) and a projected walk past nine tenths of the set's `walk_rows`
+  (149,543); the tenth held back absorbs the 200-step extrapolation (architect r12). The
   control caps its walk at the same rows by passing `--label-set` alone, so the contrast
   changes labels and not data. The noise pool is verified against its committed SHAs
   (`training.augmentation.load_training_pool`); a missing one refuses with
   `python -m training.augmentation noise-pool`, the rebuild path.
-  Run `--time-steps 200` first: it writes `timing.json` (`steps`, `steps_per_s`, and the
-  projected wall time over the arm's steps) and no checkpoint. A full launch passes that
-  report with `--timing` and refuses a projected walk past the labelled rows. Give the gate
+  Run `--time-steps 200` first: it writes `timing.json` (`steps`, `steps_per_s`, the projected
+  wall time, the arm and its `mechanics_sha256`, tlog rows/step, the projected walk, and the
+  mean per-step KL/CE `loss_magnitudes` #345 reads for the `label_ce_weight` proposal) and no
+  checkpoint. A full launch passes that report with `--timing` and refuses one measured for
+  another arm, other mechanics, or under provisional values, and a projected walk past the
+  labelled rows. Give the gate
   its own scratch `--out-dir` — the timed prefix also writes the run's provenance,
   `run_config.json` and `metrics.jsonl`, which a real run must not share. A 44-class
   checkpoint decodes through `Decoder.load(..., tau_s=...)`, the sukun gate the arm chose.
@@ -417,11 +423,13 @@ number this work is accountable for. See ADR-0010.
   `checkpoint.step<N>.pt` snapshots stay, and
   `python -m training.keeper_export export RUN_DIR --arm ARM` copies the keeper to
   `<NAS_CHECKPOINTS>/<arm>/`, refusing a `run_config.json` that names another arm, a run with
-  no `completion.json` (the final step and checkpoint digest the trainer writes after its
-  final save — an interrupted run's last periodic save is refused), or a provenance naming
-  excluded lineage. It writes `SHA256SUMS` from the source digests, re-hashes the copy
-  against them, and only then drops the run's snapshots. An unreachable NAS root is a
-  refusal naming it.
+  no `completion.json` (the final step, checkpoint digest and consumed tlog rows the trainer
+  writes after its final save — an interrupted run's last periodic save, or a run that read
+  past its arm's `walk_rows`, is refused), or a provenance naming excluded lineage. It copies
+  the weights with the evidence that bounds them (`completion.json`, `frame_manifest.json`,
+  `metrics.jsonl`, `tlog_consumed.jsonl.gz`), writes `SHA256SUMS` from the source digests,
+  re-hashes the copy against them, and only then drops the run's snapshots. An unreachable
+  NAS root is a refusal naming it.
 
 - **`distill_train`** — frozen bf16 teacher online, the `whole_clip_phoneme` VRAM preflight,
   and a resume guard that refuses a config differing from the checkpoint's. Defaults are

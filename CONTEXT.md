@@ -585,3 +585,25 @@ for the natural re-reads its follow-along tuning needs. Nothing here is a traini
 **Asset release**
 : A versioned GitHub release bundling `quran.db`, `models.zip`, `fonts.zip`, `mel_filters.bin`,
   `window.bin`, and `manifest.json` for client apps to download.
+
+**Arm**
+: One of the clean-tlog S4 training arms (#346), defined by a committed
+  `tools/training/arms/<arm>.json` holding its preset, batch and mix, hop, schedule, seed,
+  teacher pin, h448 warm start and exposure use, plus guards. Two ship: **control** (43-class,
+  folded KL only) and **labels_sukun** (44-class, folded KL plus the labeller's frame CE and
+  the omission rule). The 43-class **labels** arm is dropped (owner 2026-12-07) and refused by
+  name. `python -m training.arm_run <arm>` is the only launch path; `distill_train --arm` is
+  refused so its guards cannot be bypassed.
+
+**Keeper**
+: An arm run's final-step `checkpoint.pt` backed up to the NAS; no "best" checkpoint is
+  chosen. The run's `completion.json` records the registered step, the checkpoint digest and
+  the consumed tlog rows; only a run that completed at its registered step and within its
+  arm's `walk_rows` can be exported, and only after the copy verifies are the rolling
+  snapshots dropped.
+
+**clean_tlog.training**
+: The exposure use over h448's own 345 Tadabur shards, admitted with the same exclusions and
+  the same rows as `aug.training` (C95's record). It is a separate use so the #346 arms'
+  registry names the population they stream; the committed registry lives in
+  `tools/tadabur/exposure/`.

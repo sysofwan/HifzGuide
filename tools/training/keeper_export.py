@@ -34,12 +34,27 @@ from training import lineage
 #: The NAS's checkpoint tree: one folder per arm.
 NAS_CHECKPOINTS = Path("/Volumes/NetBackup/HifzGuide/checkpoints")
 
-#: What the keeper is, sorted as ``SHA256SUMS`` lists it.
-KEEPER_FILES = ("checkpoint.pt", "provenance.json", "run_config.json")
+#: What the keeper is, sorted as ``SHA256SUMS`` lists it: the weights plus the evidence that
+#: defines and bounds them. The run directory is scratch, and the consumed-rows log is the only
+#: per-row record of the tlog walk an ADR-0013 audit or the #345 row-coverage claim would read.
+#: ``timing.json`` is absent on purpose: a timing prefix must use its own scratch ``--out-dir``,
+#: so a completed run has none.
+KEEPER_FILES = (
+    "checkpoint.pt",
+    "completion.json",
+    "frame_manifest.json",
+    "metrics.jsonl",
+    "provenance.json",
+    "run_config.json",
+    "tlog_consumed.jsonl.gz",
+)
 
-#: ``distill_train`` writes this only after the final save (step and checkpoint digest). It
-#: stays in the run directory: the keeper copy is named by these three files alone.
+#: ``distill_train`` writes this only after the final save (step, checkpoint digest, consumed
+#: tlog rows).
 COMPLETION_FILENAME = "completion.json"
+
+#: The writer's periodic-save names (``distill_train.SNAPSHOT_PATTERN``), pinned by a test.
+SNAPSHOT_PATTERN = "checkpoint.step*.pt"
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -73,13 +88,14 @@ def _check_arm(arm: str) -> str:
 
 
 def _check_completion(run_dir: Path, registered_steps: object,
-                      checkpoint_sha256: str) -> None:
-    """Refuse a run whose record does not prove it reached its registered final step.
+                      checkpoint_sha256: str, walk_rows: int) -> None:
+    """Refuse a run whose record does not prove it reached its registered final step in bounds.
 
     The trainer writes ``completion.json`` atomically only after the final save. An
     interrupted run's latest periodic checkpoint behaves like any other file here, so without
     the record an undertrained checkpoint would be filed as the keeper and its snapshots
-    dropped.
+    dropped. The record's consumed tlog rows are the post-run bound: a control that overran
+    the labelled walk never knew it, because its projection looked fine (#346 integration r2).
     """
     path = Path(run_dir) / COMPLETION_FILENAME
     if not path.is_file():
@@ -101,6 +117,28 @@ def _check_completion(run_dir: Path, registered_steps: object,
             f"{path} records a different checkpoint digest: {run_dir / 'checkpoint.pt'} is "
             "not the final save that record names"
         )
+    rows = record.get("tlog_rows")
+    if not isinstance(rows, int) or isinstance(rows, bool) or rows < 0:
+        raise SystemExit(
+            f"{path} records no consumed tlog rows: the walk this keeper read is unknown"
+        )
+    if rows > walk_rows:
+        raise SystemExit(
+            f"{path} records {rows:,} consumed tlog rows, past the arm's walk_rows "
+            f"{walk_rows:,}: this run's data is not the arm the labels cover"
+        )
+
+
+def _arm_walk_rows(arm: str) -> int:
+    """The arm file's row cap, which the committed guard also checks before a launch."""
+    path = ARMS_DIR / f"{arm}.json"
+    try:
+        walk_rows = json.loads(path.read_text(encoding="utf-8")).get("walk_rows")
+    except ValueError as error:
+        raise SystemExit(f"{path}: {error}") from None
+    if not isinstance(walk_rows, int) or isinstance(walk_rows, bool):
+        raise SystemExit(f"{path} records no integer walk_rows: there is no bound to check")
+    return walk_rows
 
 
 def _make_destination(nas_root: Path, arm: str) -> Path:
@@ -166,7 +204,8 @@ def export_keeper(run_dir: Path, nas_root: Path, arm: str) -> Path:
 
     source_digests = {name: _sha256_file(run_dir / name) for name in KEEPER_FILES}
     _check_completion(
-        run_dir, config_record.get("steps"), source_digests["checkpoint.pt"]
+        run_dir, config_record.get("steps"), source_digests["checkpoint.pt"],
+        _arm_walk_rows(arm),
     )
     destination = _make_destination(Path(nas_root), arm)
     for name in KEEPER_FILES:
@@ -259,7 +298,7 @@ def drop_snapshots(run_dir: Path, destination: Path) -> None:
             f"{keeper} is not {run_dir / 'checkpoint.pt'}: the verified copy is another run's "
             "keeper, so this run's snapshots stay"
         )
-    for snapshot in sorted(run_dir.glob("checkpoint.step*.pt")):
+    for snapshot in sorted(run_dir.glob(SNAPSHOT_PATTERN)):
         snapshot.unlink()
 
 

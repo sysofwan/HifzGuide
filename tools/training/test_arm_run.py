@@ -22,29 +22,31 @@ files ``training/arms/control.json`` and ``training/arms/labels_sukun.json``:
   ``tlog_schedule_sha256`` (the committed schedule's) and ``walk_rows`` 149,543. ``steps`` and
   ``label_ce_weight`` are ``null``: #345 pre-registers them.
 * ``build_config(arm, *, out_dir, audio_root, noise_pool, init_from, label_set=None,
-  label_run_id="", tlog_rows_per_step=None, provisional_steps=None,
+  label_run_id="", tlog_rows_per_step=None, timing=False, provisional_steps=None,
   provisional_label_ce_weight=None, arms_dir=None) -> training.distill_train.TrainConfig``
   turns an arm file plus this machine's paths into the run's config. It writes the run's
   ``frame_manifest.json`` into ``out_dir`` (h448's 345 shards under ``clean_tlog.training``) and
   records it in the config. It refuses (``SystemExit``) when: ``steps`` or, for a label arm,
-  ``label_ce_weight`` is null (unless provisional values are given, which are for a timing run);
-  ``init_from`` is not h448 (by SHA-256); the noise pool does not match its committed record
-  (the message names ``python -m training.augmentation noise-pool``, the rebuild); a label arm
-  has no label set or run id; a label arm's hop is not the label set's recorded
-  ``inputs.window.hop_samples`` (or the set records none); the file's ``walk_rows`` is past
-  149,543; or the projected tlog walk rows, ``steps * tlog_rows_per_step``, pass the cap -- the
-  file's ``walk_rows``, and for a label arm also the label set's ``inputs.walk_rows``. A full
-  launch needs ``tlog_rows_per_step`` (the timing run measures it) and is refused without it;
-  provisional values skip the coverage check.
-* ``walk_projection(rows_read, steps_timed, total_steps)``.
+  ``label_ce_weight`` is null (a timing run may stand provisional values in); provisional
+  values are given without ``timing=True``; ``init_from`` is not h448 (by SHA-256); the noise
+  pool does not match its committed record (the message names ``python -m
+  training.augmentation noise-pool``, the rebuild); a label arm has no label set or run id; a
+  label arm's hop is not the label set's recorded ``inputs.window.hop_samples`` (or the set
+  records none); the file's ``walk_rows`` is past 149,543; or the projected tlog walk rows,
+  ``steps * tlog_rows_per_step``, pass ``WALK_MARGIN`` (0.9) of the cap -- the file's
+  ``walk_rows``, and for a label arm also the label set's ``inputs.walk_rows``. A full launch
+  needs ``tlog_rows_per_step`` (the timing run measures it) and is refused without it.
+* ``walk_projection(rows_read, steps_timed, total_steps)``; ``mechanics_digest(record)``.
 * ``main(argv=None)``: ``<arm> --out-dir --audio-root --noise-pool --init-from [--label-set
   --label-run-id] [--time-steps N --provisional-steps S --provisional-label-ce-weight W]
   [--timing PATH]``. It calls ``distill_train.preflight`` and ``distill_train.train`` through
-  that module. A timed run (``--time-steps``) appends the measured ``tlog_rows_per_step``
-  (consumed rows in the run's ``tlog_consumed.jsonl.gz`` over the steps timed), the
-  ``projected_walk_rows`` and the ``provisional`` values it ran with to ``timing.json``. The
-  provisional flags are refused without ``--time-steps``, so a full launch cannot carry them. A
-  full launch reads ``tlog_rows_per_step`` from ``--timing``.
+  that module. A timed run (``--time-steps``) appends the arm, its
+  ``mechanics_sha256``, the measured ``tlog_rows_per_step`` (consumed rows in the run's
+  ``tlog_consumed.jsonl.gz`` over the steps timed), the ``projected_walk_rows``, the mean
+  ``loss_magnitudes`` (#345 reads the KL/CE magnitudes) and the ``provisional`` values it ran
+  with to ``timing.json``. The provisional flags are refused without ``--time-steps``, so a
+  full launch cannot carry them. A full launch reads ``tlog_rows_per_step`` from ``--timing``,
+  refusing a report for another arm, another mechanics digest, or a provisional one.
 """
 
 from __future__ import annotations
@@ -115,7 +117,7 @@ def test_the_files_hold_the_shared_mechanics(arm):
     assert record["init_sha256"] == H448_SHA
     assert record["exposure_use"] == exposure.CLEAN_TLOG_TRAINING
     assert record["tlog_schedule_sha256"] == sha256_file(SCHEDULE_PATH)
-    assert record["walk_rows"] == WALK_CAP
+    assert record["walk_rows"] == WALK_CAP == arm_run.LABELLED_WALK_ROWS
     assert isinstance(record["seed"], int)
     assert record["learning_rate"] > 0 and record["warmup_steps"] > 0
     assert record["cooldown_steps"] >= 0
@@ -269,7 +271,8 @@ def test_a_label_arm_with_a_null_label_weight_is_refused_and_the_control_is_not(
 
 def test_provisional_values_stand_in_for_the_null_ones_of_a_timing_run(tmp_path, noise_pool):
     config = _build(tmp_path, "labels_sukun", steps=None, ce=None, tlog_rows_per_step=None,
-                    provisional_steps=1_000, provisional_label_ce_weight=0.5)
+                    timing=True, provisional_steps=1_000,
+                    provisional_label_ce_weight=0.5)
 
     assert config.steps == 1_000 and config.label_ce_weight == 0.5
 
@@ -340,13 +343,15 @@ def test_the_projection_rounds_the_rows_the_full_run_reads_up():
     assert arm_run.walk_projection(7, 3, 10)["projected_walk_rows"] == 24
 
 
-def test_a_run_may_read_exactly_the_label_sets_rows_and_no_more(tmp_path, noise_pool):
+def test_a_run_may_read_ninety_percent_of_the_label_sets_rows_and_no_more(
+        tmp_path, noise_pool):
+    """The measured rate is extrapolated with a tenth of the walk held back (architect r12)."""
     manifest = _label_set(tmp_path, walk_rows=1_000)
 
-    assert _build(tmp_path, "labels_sukun", steps=100, tlog_rows_per_step=10.0,
-                  label_set=manifest).steps == 100
+    assert _build(tmp_path, "labels_sukun", steps=90, tlog_rows_per_step=10.0,
+                  label_set=manifest).steps == 90
     with pytest.raises(SystemExit, match="walk_rows"):
-        _build(tmp_path, "labels_sukun", steps=101, tlog_rows_per_step=10.0,
+        _build(tmp_path, "labels_sukun", steps=91, tlog_rows_per_step=10.0,
                label_set=manifest, run="over")
 
 
@@ -379,11 +384,11 @@ def test_a_timing_run_with_a_populated_arm_needs_no_provisional_values(
 def test_the_control_caps_its_walk_at_the_label_sets_rows(tmp_path, noise_pool):
     manifest = _label_set(tmp_path, walk_rows=100)
 
-    config = _build(tmp_path, "control", steps=10, tlog_rows_per_step=10.0,
+    config = _build(tmp_path, "control", steps=9, tlog_rows_per_step=10.0,
                     label_set=manifest)
-    assert config.steps == 10 and not config.label_manifest and config.label_run_id == ""
+    assert config.steps == 9 and not config.label_manifest and config.label_run_id == ""
     with pytest.raises(SystemExit, match="walk_rows"):
-        _build(tmp_path, "control", steps=11, tlog_rows_per_step=10.0, label_set=manifest,
+        _build(tmp_path, "control", steps=10, tlog_rows_per_step=10.0, label_set=manifest,
                run="over")
 
 
@@ -397,16 +402,71 @@ def test_the_row_rate_divides_by_the_steps_the_trainer_ran(tmp_path):
     out.mkdir()
     (out / dt.TIMING_FILENAME).write_text(json.dumps({"steps": 100, "steps_per_s": 1.0}),
                                           encoding="utf-8")
+    (out / dt.METRICS_FILENAME).write_text(
+        "\n".join(json.dumps(record) for record in (
+            {"step": 50, "total": 3.0, "logit_loss": 2.0, "sukun_ce_loss": 1.0},
+            {"step": 100, "total": 5.0, "logit_loss": 4.0, "sukun_ce_loss": 3.0},
+        )) + "\n", encoding="utf-8")
     with gzip.open(out / dm.TLOG_RUN_LOG_NAME, "wt", encoding="utf-8") as handle:
         for row in range(300):
             handle.write(json.dumps({"row": row}) + "\n")
 
     report = arm_run._record_timing(
-        out, Namespace(time_steps=200, provisional_steps=None,
+        out, Namespace(arm="control", time_steps=200, provisional_steps=None,
                        provisional_label_ce_weight=None), Namespace(steps=1_000))
 
     assert report["tlog_rows_per_step"] == 3.0  # 300 rows over the 100 steps actually run
     assert report["projected_walk_rows"] == 3_000
+    assert report["arm"] == "control"
+    assert report["mechanics_sha256"] == arm_run.mechanics_digest(arm_run.load_arm("control"))
+    # #345's label_ce_weight proposal reads the magnitudes the prefix actually optimised.
+    assert report["loss_magnitudes"] == {
+        "n_steps": 2, "logit_loss": 3.0, "sukun_ce_loss": 2.0}
+
+
+def _timing_report(tmp_path, **fields) -> Path:
+    path = tmp_path / "reported-timing.json"
+    path.write_text(json.dumps({"tlog_rows_per_step": 6.0, **fields}), encoding="utf-8")
+    return path
+
+
+def test_a_timing_report_for_another_arm_cannot_authorize_this_launch(tmp_path):
+    path = _timing_report(
+        tmp_path, arm="control",
+        mechanics_sha256=arm_run.mechanics_digest(arm_run.load_arm("control")))
+
+    with pytest.raises(SystemExit, match="arm"):
+        arm_run._timing_rate(path, "labels_sukun")
+
+
+def test_a_timing_report_measured_on_other_mechanics_is_refused(tmp_path):
+    path = _timing_report(tmp_path, arm="control", mechanics_sha256="0" * 64)
+
+    with pytest.raises(SystemExit, match="mechanics"):
+        arm_run._timing_rate(path, "control")
+
+
+def test_a_timing_report_measured_under_provisional_values_is_refused(tmp_path):
+    path = _timing_report(
+        tmp_path, arm="control",
+        mechanics_sha256=arm_run.mechanics_digest(arm_run.load_arm("control")),
+        provisional={"steps": 1_000, "label_ce_weight": None})
+
+    with pytest.raises(SystemExit, match="provisional"):
+        arm_run._timing_rate(path, "control")
+
+
+def test_a_bound_timing_report_supplies_the_rate(tmp_path):
+    path = _timing_report(
+        tmp_path, arm="control",
+        mechanics_sha256=arm_run.mechanics_digest(arm_run.load_arm("control")))
+
+    assert arm_run._timing_rate(path, "control") == 6.0
+
+
+def test_build_config_refuses_provisional_values_outside_a_timing_run(tmp_path, noise_pool):
+    with pytest.raises(SystemExit, match="timing"):
+        _build(tmp_path, "control", provisional_steps=1_000)
 
 
 # --- main --------------------------------------------------------------------------------------
@@ -429,6 +489,9 @@ def launch(tmp_path, monkeypatch, noise_pool) -> _Launch:
             out = Path(config.out_dir)
             report = dt.timing_report(kwargs["time_steps"], 100.0, config.steps)
             (out / dt.TIMING_FILENAME).write_text(json.dumps(report), encoding="utf-8")
+            (out / dt.METRICS_FILENAME).write_text(
+                json.dumps({"step": 200, "total": 1.0, "logit_loss": 2.0,
+                            "sukun_ce_loss": 0.5}) + "\n", encoding="utf-8")
             with gzip.open(out / dm.TLOG_RUN_LOG_NAME, "wt", encoding="utf-8") as handle:
                 for row in range(300):
                     handle.write(json.dumps({"split": "clean",
@@ -441,7 +504,8 @@ def launch(tmp_path, monkeypatch, noise_pool) -> _Launch:
     return run
 
 
-def _main(tmp_path, monkeypatch, arm, *extra, steps=100, ce=0.25, timing_rate=6.0):
+def _main(tmp_path, monkeypatch, arm, *extra, steps=100, ce=0.25, timing_rate=6.0,
+          timing_extra=None):
     arms, h448 = _arm_files(tmp_path, steps=steps, label_ce_weight=ce)
     monkeypatch.setattr(arm_run, "ARMS_DIR", arms)
     (tmp_path / "val").mkdir(exist_ok=True)
@@ -451,7 +515,14 @@ def _main(tmp_path, monkeypatch, arm, *extra, steps=100, ce=0.25, timing_rate=6.
         flags += ["--label-set", str(_label_set(tmp_path)), "--label-run-id", RUN_ID]
     if timing_rate is not None:
         timing = tmp_path / "timing.json"
-        timing.write_text(json.dumps({"tlog_rows_per_step": timing_rate}), encoding="utf-8")
+        report = {"tlog_rows_per_step": timing_rate}
+        if timing_extra is not None:
+            report.update(timing_extra)
+        else:
+            # A full launch only adopts a report measured on this arm's mechanics.
+            report.update(arm=arm,
+                          mechanics_sha256=arm_run.mechanics_digest(arm_run.load_arm(arm, arms)))
+        timing.write_text(json.dumps(report), encoding="utf-8")
         flags += ["--timing", str(timing)]
     arm_run.main([arm, *flags, *extra])
 
@@ -511,6 +582,9 @@ def test_main_times_a_populated_arm_without_provisional_flags(tmp_path, monkeypa
     assert kwargs["time_steps"] == 200 and config.steps == 6_000
     report = json.loads((tmp_path / "run" / dt.TIMING_FILENAME).read_text(encoding="utf-8"))
     assert report["tlog_rows_per_step"] == 1.5 and "provisional" not in report
+    assert report["arm"] == "labels_sukun" and report["mechanics_sha256"]
+    assert report["loss_magnitudes"] == {
+        "n_steps": 1, "logit_loss": 2.0, "sukun_ce_loss": 0.5}
 
 
 @pytest.mark.parametrize("arm, weight", [("control", None), ("labels_sukun", 0.25)])

@@ -10,9 +10,12 @@ the format's locked tests.
 
 ``steps`` and ``label_ce_weight`` are null in the files: #345 pre-registers them. A timing run
 (``--time-steps``) may stand provisional values in for a null one, and its report carries the
-measured tlog rows per step and the walk it projects. A full launch reads that rate from its
-``--timing`` report and refuses a projection past the walk the labels cover (149,543 rows), so
-the control reads the same rows as the label arm.
+arm, a digest of the shared mechanics, the measured tlog rows per step, the walk it projects
+and the mean per-step KL/CE magnitudes #345 reads. A full launch reads that rate from its
+``--timing`` report, refusing one measured for another arm, another mechanics digest or under
+provisional values, and refuses a projection past nine tenths of the walk the labels cover
+(architect r12's margin), so the control reads the same rows as the label arm. The keeper
+export separately checks the consumed rows the completed run recorded against that walk.
 
 Usage::
 
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -57,6 +61,20 @@ ARM_NAMES = tuple(sorted(path.stem for path in ARMS_DIR.glob("*.json")))
 #: these rows: the control's data must match the label arm's for the contrast to be the labels.
 LABELLED_WALK_ROWS = 149_543
 
+#: The headroom a projected walk leaves below the labelled walk (architect r12). The rate is
+#: measured over 200 steps and extrapolated, so a projection that exactly fills the walk can
+#: still overrun it; a tenth of the walk absorbs that.
+WALK_MARGIN = 0.9
+
+#: The arm-file fields a timing report's row rate is only valid for. The report records their
+#: digest, and a full launch refuses a report measured under different mechanics.
+TIMING_MECHANICS = (
+    "preset", "batch_size", "mix", "hop_seconds", "tlog_schedule_sha256", "seed", "augment",
+)
+
+#: The metrics terms the timing report summarises for #345's `label_ce_weight` proposal.
+LOSS_TERMS = ("logit_loss", "sukun_ce_loss", "kl_tlog", "kl_tadabur")
+
 #: The arms the owner dropped. ``labels`` stays in ``tlog_labels.ARM_TERMS`` because the
 #: format's locked tests read the table, but no arm file ships for it.
 DROPPED_ARMS = {
@@ -79,6 +97,13 @@ def load_arm(name: str, arms_dir: Path | None = None) -> dict:
     if record.get("arm") != name:
         raise SystemExit(f"{path} names the arm {record.get('arm')!r}, not {name!r}")
     return record
+
+
+def mechanics_digest(record: dict) -> str:
+    """SHA-256 over the arm-file fields a measured tlog row rate is bound to."""
+    canonical = json.dumps({key: record[key] for key in TIMING_MECHANICS},
+                           sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def walk_projection(rows_read: int, steps_timed: int, total_steps: int) -> dict:
@@ -118,13 +143,21 @@ def build_config(
     """An arm file plus this machine's paths, with every guard a launch must pass.
 
     The arm's own file is authoritative: a value #345 pre-registers stays null and the launch
-    refuses until it is filled (or a timing run stands a provisional value in). A full launch
-    (``timing=False``) also needs the row rate its timing run measured; a timing run measures
-    one, so the projection is checked only for a full launch. The frame manifest is written
-    into ``out_dir`` here, so the run it certifies and the file it replays are the same object.
+    refuses until it is filled (or a timing run stands a provisional value in, which
+    ``timing=False`` refuses). A full launch also needs the row rate its timing run measured
+    and refuses a projection past :data:`WALK_MARGIN` of the walk; a timing run measures one,
+    so the projection is checked only for a full launch. The frame manifest is written into
+    ``out_dir`` here, so the run it certifies and the file it replays are the same object.
     """
     record = load_arm(arm, arms_dir)
     labels_arm = bool(tl.ARM_TERMS.get(arm))
+
+    if not timing and (provisional_steps is not None
+                       or provisional_label_ce_weight is not None):
+        raise SystemExit(
+            "provisional steps and label_ce_weight belong to a timing run (--time-steps): "
+            "a full launch reads the values #345 registers in the arm file"
+        )
 
     steps = record["steps"]
     if steps is None:
@@ -199,18 +232,18 @@ def build_config(
             )
         walk_rows = min(walk_rows, labelled)
 
-    provisional = provisional_steps is not None or provisional_label_ce_weight is not None
-    if not timing and not provisional:
+    if not timing:
         if tlog_rows_per_step is None:
             raise SystemExit(
                 "a full launch needs the tlog rows per step a timing run measured (--timing); "
                 "without it the walk this run reads cannot be projected"
             )
         projected = walk_projection(tlog_rows_per_step, 1, steps)["projected_walk_rows"]
-        if projected > walk_rows:
+        if projected > walk_rows * WALK_MARGIN:
             raise SystemExit(
                 f"the {arm!r} arm projects {projected:,} tlog walk rows over {steps:,} steps, "
-                f"past its walk_rows {walk_rows:,}: shorten the run or lower the row rate"
+                f"past {WALK_MARGIN:.0%} of its walk_rows {walk_rows:,} ({walk_rows * WALK_MARGIN:,.0f}): "
+                "shorten the run or lower the row rate"
             )
 
     pool = Path(noise_pool)
@@ -292,12 +325,31 @@ def build_config(
         raise SystemExit(str(error)) from None
 
 
-def _timing_rate(path: Path) -> float:
-    """The tlog rows per step a timing report measured, refused if it does not carry one."""
+def _timing_rate(path: Path, arm: str) -> float:
+    """The row rate a timing report measured, refused unless it is this arm's rate.
+
+    A report from another arm file's mechanics, or one measured under provisional values, is
+    not evidence for this launch: the projection it licenses would describe a different run.
+    """
     try:
         report = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise SystemExit(f"cannot read the timing report {path}: {error}") from None
+    if report.get("arm") != arm:
+        raise SystemExit(
+            f"the timing report {path} measured the {report.get('arm')!r} arm, not {arm!r}"
+        )
+    expected = mechanics_digest(load_arm(arm))
+    if report.get("mechanics_sha256") != expected:
+        raise SystemExit(
+            f"the timing report {path} was measured under different mechanics (batch, mix, "
+            "hop, schedule, seed, preset or augmentation): rerun the timing for this arm"
+        )
+    if "provisional" in report:
+        raise SystemExit(
+            f"the timing report {path} was measured under provisional steps or label_ce_weight: "
+            "rerun the timing after #345 registers them, so the rate describes the real run"
+        )
     rate = report.get("tlog_rows_per_step")
     if not isinstance(rate, (int, float)) or isinstance(rate, bool) or rate <= 0:
         raise SystemExit(
@@ -319,12 +371,31 @@ def _measured_rows(out_dir: Path) -> int:
         return sum(1 for line in handle if line.strip())
 
 
+def _loss_magnitudes(out_dir: Path) -> dict:
+    """Mean per-step KL and CE over the timed prefix, for #345's label_ce_weight proposal."""
+    path = Path(out_dir) / dt.METRICS_FILENAME
+    if not path.is_file():
+        return {"n_steps": 0}
+    steps = [record for record in (
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ) if "total" in record]
+    magnitudes = {"n_steps": len(steps)}
+    for term in LOSS_TERMS:
+        values = [record[term] for record in steps
+                  if isinstance(record.get(term), (int, float))]
+        if values:
+            magnitudes[term] = sum(values) / len(values)
+    return magnitudes
+
+
 def _record_timing(out_dir: Path, args: argparse.Namespace, config: dt.TrainConfig) -> dict:
-    """Add the measured row rate and the walk it projects to the run's ``timing.json``.
+    """Add the measured row rate, the walk it projects and the loss magnitudes to ``timing.json``.
 
     The divisor is the step count ``train`` reports, not ``--time-steps``: a prefix stops at
     ``config.steps`` when that is smaller, and dividing by the flag would understate the rate
     and let a later full launch pass the row-coverage guard reading past the labelled walk.
+    The report names the arm and its mechanics digest, so a full launch cannot adopt another
+    run's rate (#346 integration r2).
     """
     rows_read = _measured_rows(out_dir)
     path = Path(out_dir) / dt.TIMING_FILENAME
@@ -334,7 +405,10 @@ def _record_timing(out_dir: Path, args: argparse.Namespace, config: dt.TrainConf
         raise SystemExit(
             f"{path} records no positive step count, so its measured row rate has no divisor"
         )
+    report["arm"] = args.arm
+    report["mechanics_sha256"] = mechanics_digest(load_arm(args.arm))
     report.update(walk_projection(rows_read, ran, config.steps))
+    report["loss_magnitudes"] = _loss_magnitudes(out_dir)
     if args.provisional_steps is not None or args.provisional_label_ce_weight is not None:
         report["provisional"] = {"steps": args.provisional_steps,
                                  "label_ce_weight": args.provisional_label_ce_weight}
@@ -385,7 +459,7 @@ def main(argv: list[str] | None = None) -> None:
                 "a full launch needs --timing: the report a timed run wrote, with the tlog "
                 "rows per step it measured"
             )
-        tlog_rows_per_step = _timing_rate(args.timing)
+        tlog_rows_per_step = _timing_rate(args.timing, args.arm)
 
     config = build_config(
         args.arm,

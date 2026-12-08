@@ -30,6 +30,7 @@ the run's ``checkpoint.step<N>.pt`` rolling snapshots are not part of it.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -38,14 +39,23 @@ import pytest
 
 from training import arm_run, keeper_export, lineage
 
-KEEPER_FILES = ("checkpoint.pt", "provenance.json", "run_config.json")
+KEEPER_FILES = (
+    "checkpoint.pt",
+    "completion.json",
+    "frame_manifest.json",
+    "metrics.jsonl",
+    "provenance.json",
+    "run_config.json",
+    "tlog_consumed.jsonl.gz",
+)
 
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _run_dir(tmp_path, *, provenance=None, arm="control", steps=20_000) -> Path:
+def _run_dir(tmp_path, *, provenance=None, arm="control", steps=20_000,
+             tlog_rows=1_000) -> Path:
     run = tmp_path / "run"
     run.mkdir()
     checkpoint = run / "checkpoint.pt"
@@ -53,13 +63,19 @@ def _run_dir(tmp_path, *, provenance=None, arm="control", steps=20_000) -> Path:
     (run / "run_config.json").write_text(
         json.dumps({"arm": arm, "steps": steps}), encoding="utf-8")
     (run / "completion.json").write_text(
-        json.dumps({"step": steps, "checkpoint_sha256": _sha(checkpoint)}), encoding="utf-8")
+        json.dumps({"step": steps, "checkpoint_sha256": _sha(checkpoint),
+                    "tlog_rows": tlog_rows}), encoding="utf-8")
     (run / "provenance.json").write_text(
         json.dumps(provenance or {"kind": "train", "parents": [
             {"name": "muaalem-base", "path": "obadx/muaalem-model-v3_2"}]}), encoding="utf-8")
+    (run / "frame_manifest.json").write_text(json.dumps({"shards": []}), encoding="utf-8")
+    (run / "metrics.jsonl").write_text(json.dumps({"step": steps, "total": 1.0}) + "\n",
+                                       encoding="utf-8")
+    with gzip.open(run / "tlog_consumed.jsonl.gz", "wt", encoding="utf-8") as handle:
+        for row in range(min(tlog_rows, 3)):
+            handle.write(json.dumps({"row": row}) + "\n")
     for step in (6, 8):
         (run / f"checkpoint.step{step:07d}.pt").write_bytes(f"snapshot {step}".encode())
-    (run / "metrics.jsonl").write_text("{}\n", encoding="utf-8")
     return run
 
 
@@ -134,6 +150,29 @@ def test_a_completion_record_for_other_checkpoint_bytes_is_refused(tmp_path):
         keeper_export.export_keeper(run, tmp_path / "nas", "control")
 
     assert not (tmp_path / "nas" / "control").exists()
+
+
+def test_a_run_that_read_past_its_arms_walk_rows_is_not_a_keeper(tmp_path):
+    run = _run_dir(tmp_path, tlog_rows=arm_run.LABELLED_WALK_ROWS + 1)
+    (run / "completion.json").write_text(
+        json.dumps({"step": 20_000,
+                    "checkpoint_sha256": _sha(run / "checkpoint.pt"),
+                    "tlog_rows": arm_run.LABELLED_WALK_ROWS + 1}), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="walk_rows"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "control")
+
+    assert not (tmp_path / "nas" / "control").exists()
+
+
+def test_a_completion_that_does_not_record_its_rows_is_refused(tmp_path):
+    run = _run_dir(tmp_path)
+    (run / "completion.json").write_text(
+        json.dumps({"step": 20_000,
+                    "checkpoint_sha256": _sha(run / "checkpoint.pt")}), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="consumed tlog rows"):
+        keeper_export.export_keeper(run, tmp_path / "nas", "control")
 
 
 def test_every_copied_file_has_its_digest_in_a_sha256sum_listing(tmp_path):

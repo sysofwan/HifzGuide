@@ -416,10 +416,12 @@ number this work is accountable for. See ADR-0010.
   The keeper is the **final step** (no "best" checkpoint): at most two rolling
   `checkpoint.step<N>.pt` snapshots stay, and
   `python -m training.keeper_export export RUN_DIR --arm ARM` copies the keeper to
-  `<NAS_CHECKPOINTS>/<arm>/`, refusing a `run_config.json` that names another arm or a
-  provenance naming excluded lineage, writes `SHA256SUMS` from the source digests, re-hashes
-  the copy against them, and only then drops the run's snapshots. An unreachable NAS root is
-  a refusal naming it.
+  `<NAS_CHECKPOINTS>/<arm>/`, refusing a `run_config.json` that names another arm, a run with
+  no `completion.json` (the final step and checkpoint digest the trainer writes after its
+  final save — an interrupted run's last periodic save is refused), or a provenance naming
+  excluded lineage. It writes `SHA256SUMS` from the source digests, re-hashes the copy
+  against them, and only then drops the run's snapshots. An unreachable NAS root is a
+  refusal naming it.
 
 - **`distill_train`** — frozen bf16 teacher online, the `whole_clip_phoneme` VRAM preflight,
   and a resume guard that refuses a config differing from the checkpoint's. Defaults are

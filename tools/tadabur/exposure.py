@@ -186,6 +186,11 @@ SHADDAH_PROBE_TUNING = "shaddah_probe.tuning"
 #: (shard uses), written when the arms launch.
 AUG_TRAINING = "aug.training"
 AUG_CONTROL = "aug.control"
+#: The clean tlog fine-tune's arms (#346, PRD #333 S4): the control and the labels+sukun arm
+#: continue ``h448`` over its own 345 ``--stream-shards``. A shard use of its own, membership
+#: ``exact``, never merged into :data:`AUG_TRAINING` -- that use records C95's run, and a clean
+#: run's exposure must stay answerable without it (architect r12 Q1).
+CLEAN_TLOG_TRAINING = "clean_tlog.training"
 #: #178's consonant round: C95 continued toward the teacher on the shards #94's run left --
 #: `h448`'s 345 `--stream-shards` minus the prefix #94 streamed (derived by
 #: ``training.consumed_prefix`` from the seed-9494 permutation and its log), warm-started
@@ -217,7 +222,8 @@ USES = frozenset({
     PLANTED_EDIT_TRAIN, PLANTED_EDIT_EVAL, SEALED_PANEL,
     PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE, SHADDAH_PROBE_TUNING,
     SHIP_A_MINING, SHIP_A_TRAIN, SHIP_A_HELD_OUT, AUG_TRAINING, AUG_CONTROL,
-    CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
+    CLEAN_TLOG_TRAINING, CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING,
+    CONSONANT3_TRAINING,
 })
 
 #: ``h448``'s ``--stream-shards``, verbatim from ``runs/h448_stream/run_config.json`` on the
@@ -1065,15 +1071,16 @@ PRD_USES = frozenset({
     PLANTED_EDIT_TRAIN, PROBE_TRAINING, PROBE_KL_CONTROL, BIAS_TUNE, BIAS_SCORE,
     SHADDAH_PROBE_TUNING,
     SHIP_A_MINING, SHIP_A_TRAIN, SHIP_A_HELD_OUT, AUG_TRAINING, AUG_CONTROL,
-    CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
+    CLEAN_TLOG_TRAINING, CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING,
+    CONSONANT3_TRAINING,
 })
 #: The PRD uses that train or tune; §6 also keeps the bias score half's reciters out of
 #: them, edit donors included.
 TRAINING_AND_TUNING_USES = frozenset({
     SYNTHETIC_EDIT_SOURCE, SYNTHETIC_EDIT_DONOR, PLANTED_EDIT_TRAIN, PROBE_TRAINING,
     PROBE_KL_CONTROL, BIAS_TUNE,
-    SHADDAH_PROBE_TUNING, SHIP_A_TRAIN, AUG_TRAINING, AUG_CONTROL, CONSONANT_TRAINING,
-    CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
+    SHADDAH_PROBE_TUNING, SHIP_A_TRAIN, AUG_TRAINING, AUG_CONTROL, CLEAN_TLOG_TRAINING,
+    CONSONANT_TRAINING, CONSONANT2_CONTROL, CONSONANT2_TRAINING, CONSONANT3_TRAINING,
 })
 
 

@@ -181,12 +181,19 @@ def test_a_batch_with_nothing_labelled_has_every_term_null():
     dl.DistillLossConfig(),
     dl.DistillLossConfig(logit_weight=0.5, hard_weight=0.1),
 ], ids=["kl-only", "kl-and-hard"])
-def test_a_run_without_label_ce_records_all_six_keys_as_null(config):
-    """The control arm (and every non-label run): the keys exist and say "not computed"."""
+@pytest.mark.parametrize("log_terms", [True, False], ids=["logged", "unlogged"])
+def test_a_run_without_label_ce_records_all_six_keys_as_null(config, log_terms):
+    """The control arm (and every non-label run): the keys exist and say "not computed".
+
+    The trainer passes ``log_label_terms=True`` on every serialised step whatever the arm, so a
+    logged control step (no labels, no CE weight) must produce the nulls rather than raise or
+    compute terms from labels it does not have (reviewer r2, R2.1).
+    """
     student = _logits(NUM_STUDENT_CLASSES, 7)
     projector = dl.FeatureProjector(4, 4, num_taps=len(dl.DEFAULT_TAP_LAYERS))
 
-    record = dl.distillation_loss(student, _teacher(), (), (), projector, config).as_dict()
+    record = dl.distillation_loss(
+        student, _teacher(), (), (), projector, config, log_label_terms=log_terms).as_dict()
 
     assert record["sukun_ce_loss"] is None
     for key in TERM_KEYS + FRAME_KEYS:

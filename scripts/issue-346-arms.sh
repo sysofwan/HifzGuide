@@ -48,7 +48,8 @@ destination=${3:-}
 ARM_ROOT=$ROOT/$ARM
 LOGS=$ARM_ROOT/logs
 REPO=$ARM_ROOT/repo
-OUT_DIR=$ARM_ROOT/$job
+MIRROR=$ARM_ROOT/mirror.git
+OUT_DIR=${OUT_DIR:-$ARM_ROOT/$job}
 TIMING_REPORT=${TIMING_REPORT:-$ARM_ROOT/timing/timing.json}
 
 remote() { ssh -n "$HOST" "$@"; }
@@ -82,19 +83,28 @@ check_numbers() {
 }
 
 stage_repo() {
-  local branch sha
-  branch=$(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)
+  local sha base
   sha=$(git -C "$REPO_DIR" rev-parse HEAD)
   REVISION=$sha
-  [ "$branch" = HEAD ] && branch=HEAD
-  remote "mkdir -p '$ARM_ROOT' '$LOGS' && rm -rf '$REPO' '$ARM_ROOT/repo.bundle'"
-  git -C "$REPO_DIR" bundle create - "$branch" | ssh "$HOST" "cat > '$ARM_ROOT/repo.bundle'"
-  if [ "$branch" = HEAD ]; then
-    remote "git clone -q '$ARM_ROOT/repo.bundle' '$REPO'"
-  else
-    remote "git clone -q -b '$branch' '$ARM_ROOT/repo.bundle' '$REPO'"
+  remote "mkdir -p '$ARM_ROOT' '$LOGS'"
+  base=$(remote "git -C '$MIRROR' rev-parse --verify -q refs/heads/staged" 2>/dev/null || true)
+  if [ "$base" != "$sha" ]; then
+    if [ -n "$base" ] && git -C "$REPO_DIR" merge-base --is-ancestor "$base" "$sha" 2>/dev/null; then
+      git -C "$REPO_DIR" bundle create - HEAD "^$base" | ssh "$HOST" "cat > '$ARM_ROOT/repo.bundle'"
+      remote "git -C '$MIRROR' fetch -q '$ARM_ROOT/repo.bundle' HEAD:refs/heads/staged" \
+        || { echo "could not fetch the staged increment onto $HOST" >&2; return 1; }
+    else
+      remote "rm -rf '$MIRROR' '$REPO' '$ARM_ROOT/repo.bundle'"
+      git -C "$REPO_DIR" bundle create - HEAD | ssh "$HOST" "cat > '$ARM_ROOT/repo.bundle'"
+      remote "git init -q --bare '$MIRROR' &&
+              git -C '$MIRROR' fetch -q '$ARM_ROOT/repo.bundle' HEAD:refs/heads/staged" \
+        || { echo "could not seed the mirror on $HOST" >&2; return 1; }
+    fi
+    remote "git -C '$MIRROR' symbolic-ref HEAD refs/heads/staged && rm -f '$ARM_ROOT/repo.bundle'" \
+      || { echo "could not point the mirror's HEAD at the staged commit" >&2; return 1; }
   fi
-  remote "rm -f '$ARM_ROOT/repo.bundle' && test \"\$(git -C '$REPO' rev-parse HEAD)\" = '$sha'" \
+  remote "rm -rf '$REPO' && git clone -q --branch staged '$MIRROR' '$REPO' &&
+          test \"\$(git -C '$REPO' rev-parse HEAD)\" = '$sha'" \
     || { echo "the box's clone is not $sha" >&2; return 1; }
 }
 
@@ -205,10 +215,14 @@ check_arm
 case "$action" in
   launch)
     check_numbers
+    if remote "test -d '$OUT_DIR' && [ -n \"\$(ls -A '$OUT_DIR')\" ]"; then
+      echo "out dir $HOST:$OUT_DIR is not empty: a timing run needs a fresh out dir" >&2
+      exit 1
+    fi
     stage_repo
     check_inputs
     write_runner
-    remote "rm -rf '$OUT_DIR'
+    remote "mkdir -p '$OUT_DIR'
             rm -f '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$LOGS/$job.out'
             setsid bash '$ARM_ROOT/run-$job.sh' </dev/null >'$LOGS/$job.out' 2>&1 &
             echo \$! > '$LOGS/$job.pid'"

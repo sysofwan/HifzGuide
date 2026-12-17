@@ -150,13 +150,16 @@ Sukun site outcomes across all site cases:
   the margin dial alone.
 - **The `sub` channel is tiny:** 2,732 frames vs 260,297 sukun and 1,168,676 blank frames
   (0.19 % of all term frames).
-- **The sukun cap is not binding for most sites, but a real slice has one frame:** 90.7 % of
-  the cap was used; 116,763 of the 143,534 labelled sites have a 2-frame run and 26,771
-  (18.65 %) have a 1-frame run. The label set does not record how many candidate frames each
-  site had, so it cannot split the 26,771 itself; the attribution is mostly one-frame gaps,
-  plus window-agreement vetoes (gate gap lengths were 180 / 1,201 = 15.0 % length 1, plus
-  ~4.8 % vetoes = ~19.8 % against 18.65 % observed here), and the site outcomes record 258
-  `no_window_agreement` and 1,414 `no_blank_frame` sites.
+- **Sukun frames vs cap:** 116,763 / 143,534 labelled sites (81.35 %) emit 2 frames and
+  26,771 (18.65 %) emit 1; together they use 260,297 / 287,068 = **90.67 %** of the
+  two-frames-per-labelled-site budget. Cap truncation frequency is not measured by this
+  record: the shards do not record uncapped gap lengths, so a site with a two-frame agreed
+  gap and a site capped from a longer gap emit the same two-frame run. The split of
+  one-frame runs into natural one-frame gaps and window-agreement vetoes is likewise not
+  measured here (the gate sample's gap histogram suggests mostly one-frame gaps plus
+  window-agreement vetoes, but that is not a full-run measurement; the label set records
+  258 `no_window_agreement` and 1,414 `no_blank_frame` sites, not per-site candidate
+  counts).
 - **Sub losses are overwhelmingly `blank`:** 1,416 of 1,606 lost ops (88.2 %) even after the
   pair predicate; `third_class` is 190, and mapping loss is zero.
 

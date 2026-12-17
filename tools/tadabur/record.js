@@ -92,6 +92,7 @@
     });
     const Context = window.AudioContext || window.webkitAudioContext;
     const ctx = new Context({ sampleRate: SAMPLE_RATE });
+    if (ctx.state === "suspended") await ctx.resume();
     const source = ctx.createMediaStreamSource(stream);
     const node = ctx.createScriptProcessor(4096, 1, 1);
     const chunks = [];

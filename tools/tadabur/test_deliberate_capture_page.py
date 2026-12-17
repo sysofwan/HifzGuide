@@ -349,6 +349,16 @@ def _run(driver: str) -> dict:
     return json.loads(result.stdout)
 
 
+def test_the_narrow_layout_puts_the_recording_card_first_and_within_the_viewport():
+    css = PAGE.read_text(encoding="utf-8").split("<style>", 1)[1].split("</style>", 1)[0]
+    mobile = css.split("@media (max-width:760px)", 1)[1]
+    assert "body { display:flex; flex-direction:column;" in mobile
+    assert "main { order:1;" in mobile
+    assert ".device input { width:100%; min-height:44px;" in mobile
+    assert ".phrase { font-size:24px;" in mobile
+    assert "button { min-height:44px;" in mobile
+
+
 def test_a_stop_in_flight_cannot_be_navigated_past_and_keeps_its_entry():
     result = _run(DRIVER)
     assert "error" not in result, result.get("error")

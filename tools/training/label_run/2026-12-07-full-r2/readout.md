@@ -136,8 +136,12 @@ Sukun site outcomes across all site cases:
 ## What looks surprising
 
 - **Over half the walk rows are skipped:** 77,351 / 149,543 (51.7 %), nearly all
-  `not_identified` (76,400). The 500-clip gate had only 9 / 500 skipped, so the full walk's
-  identification coverage is much lower than the gate sample's.
+  `not_identified` (76,400). This is not a like-for-like comparison with the 500-clip gate's
+  9 / 500 skips (all `phonetizer_fallback`, no `not_identified`): `gate_sample`
+  (`tlog_label_run.py:768-778`) pre-filters `fresh.look` to clean, already identified and
+  placeable rows (`split == "clean"`, `assigned_label` present, `label_source` in
+  `BOTH`/`IDENTIFIED`, not `straddles`, `id_floor_ok`), so it excludes the `not_identified`
+  population before sampling; the full run labels the frozen walk.
 - **Ineligible words are 37.5 % of all words**, and 70 % of them have only `other` ops. Most
   `other` ops are dropped or inserted labels, not substitutions (304,022 deletions +
   126,354 insertions vs 147,626 substitutions). Any downstream rule that can only move
@@ -146,10 +150,13 @@ Sukun site outcomes across all site cases:
   the margin dial alone.
 - **The `sub` channel is tiny:** 2,732 frames vs 260,297 sukun and 1,168,676 blank frames
   (0.19 % of all term frames).
-- **The sukun cap is not binding for most sites, but a real slice has no surviving second
-  frame:** 90.7 % of the cap was used; 26,771 sites (18.7 %) kept only one of their two
-  candidate frames because the window-agreement filter drops non-blank frames and never
-  slides.
+- **The sukun cap is not binding for most sites, but a real slice has one frame:** 90.7 % of
+  the cap was used; 116,763 of the 143,534 labelled sites have a 2-frame run and 26,771
+  (18.65 %) have a 1-frame run. The label set does not record how many candidate frames each
+  site had, so it cannot split the 26,771 itself; the attribution is mostly one-frame gaps,
+  plus window-agreement vetoes (gate gap lengths were 180 / 1,201 = 15.0 % length 1, plus
+  ~4.8 % vetoes = ~19.8 % against 18.65 % observed here), and the site outcomes record 258
+  `no_window_agreement` and 1,414 `no_blank_frame` sites.
 - **Sub losses are overwhelmingly `blank`:** 1,416 of 1,606 lost ops (88.2 %) even after the
   pair predicate; `third_class` is 190, and mapping loss is zero.
 
@@ -158,10 +165,14 @@ Sukun site outcomes across all site cases:
 The label set is **not committed** in git. The committed record under
 `tools/training/label_run/2026-12-07-full-r2/` holds `labels.manifest.json`,
 `provenance.json`, `subops.json`, `run.log`, `run-provenance.json`, `readout.md` and
-`SHA256SUMS` (266 lines: every fetched file, paths relative to the run root). The 261
-shards (24,592,214 bytes compressed) and `ident.jsonl.gz` (14,365,065 bytes) live on the
-NAS at `/Volumes/NetBackup/HifzGuide/labels/issue-342/2026-12-07-full-r2/` under the same
-relative paths (`labels/clean/...`, `labels/unclean/...`, `ident.jsonl.gz`).
+`SHA256SUMS` (266 lines: every fetched file, paths relative to the label-set root — the
+NAS copy root, where `labels.manifest.json`, `provenance.json`, `ident.jsonl.gz`, `run.log`
+and `subops.json` sit beside `labels/`). The 261 shards (24,592,214 bytes compressed) and
+`ident.jsonl.gz` (14,365,065 bytes) live on the NAS at
+`/Volumes/NetBackup/HifzGuide/labels/issue-342/2026-12-07-full-r2/` under the same relative
+paths (`labels/clean/...`, `labels/unclean/...`, `ident.jsonl.gz`). On cuda-dev the
+label-set root is `<run-root>/labels/` (manifest, provenance, ident and `labels/` shards
+there), with `run.log` and `subops.json` one level above at `<run-root>/`.
 
 Why: the shards are generated model-training artifacts (~39 MB compressed), not human
 verdicts or source-of-truth annotations; the repo's convention for such run outputs is a

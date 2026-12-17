@@ -655,27 +655,27 @@ def label_ce_by_term(
     head has no sukun frames, and a batch with nothing labelled has no terms at all.
 
     ``student_logits``, ``labels`` and ``label_mask`` are already validated by the pooled
-    :func:`sukun_frame_ce` on the same step; the six scalars cross to the host in one
+    :func:`sukun_frame_ce` on the same step. The labelled targets are selected once; the
+    three kind masks stay frame-sized (no per-kind boolean compaction, which would
+    synchronise the device), and only the counts and means cross to the host in one
     transfer so logging costs no per-term device synchronisation.
     """
+    labelled = labels[label_mask]
     per_frame = F.cross_entropy(
-        student_logits.detach().float()[label_mask], labels[label_mask], reduction="none"
+        student_logits.detach().float()[label_mask], labelled, reduction="none"
     )
-    kinds = []
-    for selected in (
-        (labels != BLANK_ID) & (labels != SUKUN_ID),
-        labels == SUKUN_ID,
-        labels == BLANK_ID,
-    ):
-        kinds.append(selected[label_mask])
-
+    kinds = (
+        (labelled != BLANK_ID) & (labelled != SUKUN_ID),
+        labelled == SUKUN_ID,
+        labelled == BLANK_ID,
+    )
     counts = torch.stack([mask.sum() for mask in kinds]).to(per_frame.dtype)
-    sums = torch.stack([per_frame[mask].sum() for mask in kinds])
+    sums = torch.stack([torch.where(mask, per_frame, 0.0).sum() for mask in kinds])
     means = sums / counts.clamp_min(1)
-    host = torch.stack([counts, sums, means]).cpu().tolist()
+    host = torch.stack([counts, means]).cpu().tolist()
 
     terms = []
-    for frames, _, mean in zip(*host):
+    for frames, mean in zip(*host):
         count = int(frames)
         terms.append((float(mean) if count else None, count))
     (ce_sub, frames_sub), (ce_sukun, frames_sukun), (ce_blank, frames_blank) = terms

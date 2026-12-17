@@ -1,0 +1,21 @@
+{
+ "by_cause": {
+  "blank": 1416,
+  "neighbour": 0,
+  "third_class": 190,
+  "uncovered": 0
+ },
+ "by_kind": {
+  "sub_haraka": {
+   "no_window_spike": 834,
+   "ops": 3684
+  },
+  "sub_soft": {
+   "no_window_spike": 772,
+   "ops": 4871
+  }
+ },
+ "mapping_loss": 0,
+ "no_window_spike": 1606,
+ "ops": 8555
+}

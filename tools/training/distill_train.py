@@ -676,6 +676,7 @@ def forward_step(
     loss_config: DistillLossConfig,
     labels: torch.Tensor | None = None,
     label_mask: torch.Tensor | None = None,
+    log_label_terms: bool = False,
 ):
     """One teacher+student forward and the loss over them.
 
@@ -685,7 +686,8 @@ def forward_step(
 
     ``labels`` and ``label_mask`` are the labeller's frame labels for the batch's windows
     (:func:`training.tlog_labels.window_labels`), required exactly when the arm trains the
-    frame CE and ``None`` otherwise.
+    frame CE and ``None`` otherwise. ``log_label_terms`` is True only on a step the trainer
+    will serialise, so the per-kind CE split is computed once per logged step.
 
     Hidden states are requested only when the feature term is on. They are 25 layers x
     B x 250 x d per model -- ~410 MB for the teacher at batch 32 in bf16, plus the
@@ -714,6 +716,7 @@ def forward_step(
         config=loss_config,
         labels=labels,
         label_mask=label_mask,
+        log_label_terms=log_label_terms,
     )
 
 
@@ -1394,8 +1397,11 @@ def train(
                     t.to(device, non_blocking=True) for t in (batch[3], batch[4])
                 )
 
-            output = forward_step(teacher_in, student_in, teacher, student, projector,
-                                  loss_config, labels=labels, label_mask=label_mask)
+            output = forward_step(
+                teacher_in, student_in, teacher, student, projector,
+                loss_config, labels=labels, label_mask=label_mask,
+                log_label_terms=(step + 1) % config.log_every == 0,
+            )
             (output.total / config.grad_accum).backward()
 
             if (step + 1) % config.grad_accum == 0:

@@ -1445,7 +1445,12 @@ def train(
                     f"{'*' if record['clipped'] else ''}"
                 )
                 if config.label_terms:
-                    line += f" sukun {fmt_term(record['sukun_ce_loss'], 4)}"
+                    line += (
+                        f" sukun {fmt_term(record['sukun_ce_loss'], 4)}"
+                        f" (sub {fmt_term(record['label_ce_sub'], 4)}"
+                        f" sukun {fmt_term(record['label_ce_sukun'], 4)}"
+                        f" blank {fmt_term(record['label_ce_blank'], 4)})"
+                    )
                 if mix is not None:
                     line += (
                         f" | tlog-kl {fmt_term(record['kl_tlog'], 4)}"

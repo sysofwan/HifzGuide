@@ -552,32 +552,18 @@ def hard_label_ce(
     return (per_frame * weights).sum() / weights.sum().clamp_min(1e-8)
 
 
-def sukun_frame_ce(
+def _validated_labelled_frames(
     student_logits: torch.Tensor,
     labels: torch.Tensor,
     label_mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Cross-entropy over the student's classes, on the labeller's labelled frames only.
-
-    :func:`folded_weighted_kl` deliberately cannot see the blank/sukun split, so this is
-    the only term that can teach it. Both sides come from the labeller (#342): ``labels``
-    is an integer ``[B, T]`` of student class ids with ``IGNORE_INDEX`` at unlabelled
-    frames, and ``label_mask`` is a bool ``[B, T]``, True where the frame is labelled.
+    """The labels under ``label_mask``, refusing a malformed frame-label pair.
 
     The head may be **44-way** (the labels + sukun arm, ids 0-43) or **43-way** (the labels
     arm, which trains only the ``sub`` frames and has no sukun class); any other width is
     refused. A label under a True bit that the head cannot emit -- class 43 on a 43-way
-    head -- raises rather than becoming a device-side index error.
-
-    A word the labeller could not call is masked over its whole span of frames, which
-    therefore contribute neither loss nor gradient -- the labels under a False bit are never
-    read, whatever they hold. A label under a True bit must be a real class id: an
-    ``IGNORE_INDEX`` that slipped past the mask is a labeller bug and raises here rather
-    than as a device-side index error in ``cross_entropy``. The mean is over labelled
-    frames, so a window with nothing labelled is a finite 0.0 rather than NaN.
-    ``labels`` and ``label_mask`` are the in-memory view
-    :func:`training.tlog_labels.window_labels` cuts from a ``tlog-labels/1`` record; the
-    persisted format is that module's shard set, not this pair.
+    head -- raises rather than becoming a device-side index error. The labels under a False
+    bit are never read, whatever they hold.
     """
     classes = student_logits.shape[-1]
     if classes not in (NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES):
@@ -597,17 +583,112 @@ def sukun_frame_ce(
         raise ValueError(f"labels must hold class ids, got {labels.dtype}")
 
     labelled = labels[label_mask]
-    if labelled.numel() == 0:
-        # Sum, not mean: an empty selection has no mean, and a zero that still reaches
-        # backward() keeps an all-masked batch from breaking the step.
-        return student_logits.float().sum() * 0.0
-    if bool((labelled < 0).any() | (labelled >= classes).any()):
+    if labelled.numel() > 0 and bool((labelled < 0).any() | (labelled >= classes).any()):
         raise ValueError(
             f"labels under the mask must be class ids in [0, {classes}), "
             f"got {int(labelled.min())}..{int(labelled.max())} -- {IGNORE_INDEX} belongs "
             "only under a False mask bit"
         )
+    return labelled
+
+
+def sukun_frame_ce(
+    student_logits: torch.Tensor,
+    labels: torch.Tensor,
+    label_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Cross-entropy over the student's classes, on the labeller's labelled frames only.
+
+    :func:`folded_weighted_kl` deliberately cannot see the blank/sukun split, so this is
+    the only term that can teach it. Both sides come from the labeller (#342): ``labels``
+    is an integer ``[B, T]`` of student class ids with ``IGNORE_INDEX`` at unlabelled
+    frames, and ``label_mask`` is a bool ``[B, T]``, True where the frame is labelled.
+
+    A word the labeller could not call is masked over its whole span of frames, which
+    therefore contribute neither loss nor gradient -- the labels under a False bit are never
+    read, whatever they hold. A label under a True bit must be a real class id: an
+    ``IGNORE_INDEX`` that slipped past the mask is a labeller bug and raises here rather
+    than as a device-side index error in ``cross_entropy``. The mean is over labelled
+    frames, so a window with nothing labelled is a finite 0.0 rather than NaN.
+    ``labels`` and ``label_mask`` are the in-memory view
+    :func:`training.tlog_labels.window_labels` cuts from a ``tlog-labels/1`` record; the
+    persisted format is that module's shard set, not this pair.
+    """
+    labelled = _validated_labelled_frames(student_logits, labels, label_mask)
+    if labelled.numel() == 0:
+        # Sum, not mean: an empty selection has no mean, and a zero that still reaches
+        # backward() keeps an all-masked batch from breaking the step.
+        return student_logits.float().sum() * 0.0
     return F.cross_entropy(student_logits.float()[label_mask], labelled)
+
+
+#: The label kinds the per-term CE splits the labeller's frames into.
+LABEL_KINDS = ("sub", "sukun", "blank")
+
+
+@dataclass(frozen=True)
+class LabelCeTerms:
+    """The pooled label CE split by label kind: mean per kind and its frame count.
+
+    A kind with no labelled frames in the batch has ``None`` for its mean (never 0.0) and
+    a zero count. The pooled :func:`sukun_frame_ce` is the frame-weighted mean of the
+    three means.
+    """
+
+    ce_sub: float | None
+    frames_sub: int
+    ce_sukun: float | None
+    frames_sukun: int
+    ce_blank: float | None
+    frames_blank: int
+
+    def as_dict(self) -> dict:
+        return {
+            "label_ce_sub": _round_or_none(self.ce_sub, 5),
+            "label_ce_sukun": _round_or_none(self.ce_sukun, 5),
+            "label_ce_blank": _round_or_none(self.ce_blank, 5),
+            "label_frames_sub": self.frames_sub,
+            "label_frames_sukun": self.frames_sukun,
+            "label_frames_blank": self.frames_blank,
+        }
+
+
+@torch.no_grad()
+def label_ce_by_term(
+    student_logits: torch.Tensor,
+    labels: torch.Tensor,
+    label_mask: torch.Tensor,
+) -> LabelCeTerms:
+    """The labeller's frame CE split into sub / sukun / blank, for logging only.
+
+    Runs on detached logits under ``no_grad`` so it never touches the objective or its
+    gradient. A label's kind is its student class id: ``SUKUN_ID`` (43) is sukun,
+    ``BLANK_ID`` (0) is blank and anything else under the mask is a substitution. A 43-way
+    head has no sukun frames, and a batch with nothing labelled has no terms at all.
+    """
+    labelled = _validated_labelled_frames(student_logits, labels, label_mask)
+    if labelled.numel() == 0:
+        return LabelCeTerms(None, 0, None, 0, None, 0)
+
+    per_frame = F.cross_entropy(
+        student_logits.detach().float()[label_mask], labelled, reduction="none"
+    )
+    blank = labelled == BLANK_ID
+    sukun = labelled == SUKUN_ID
+    sub = ~(blank | sukun)
+
+    def term(selected: torch.Tensor) -> tuple[float | None, int]:
+        frames = int(selected.sum())
+        return (float(per_frame[selected].mean()) if frames else None), frames
+
+    ce_sub, frames_sub = term(sub)
+    ce_sukun, frames_sukun = term(sukun)
+    ce_blank, frames_blank = term(blank)
+    return LabelCeTerms(
+        ce_sub=ce_sub, frames_sub=frames_sub,
+        ce_sukun=ce_sukun, frames_sukun=frames_sukun,
+        ce_blank=ce_blank, frames_blank=frames_blank,
+    )
 
 
 @dataclass(frozen=True)
@@ -755,8 +836,16 @@ class DistillLossOutput:
     ctc_loss: float | None
     feature_cosine: float | None
     stats: AgreementStats
+    label_ce_terms: LabelCeTerms | None = None
 
     def as_dict(self) -> dict:
+        if self.label_ce_terms is None:
+            label_terms = {
+                **{f"label_ce_{kind}": None for kind in LABEL_KINDS},
+                **{f"label_frames_{kind}": None for kind in LABEL_KINDS},
+            }
+        else:
+            label_terms = self.label_ce_terms.as_dict()
         return {
             "total": float(self.total.detach()),
             # None, not 0.0, for a term that was not computed. For MSE and CTC zero IS the
@@ -768,6 +857,7 @@ class DistillLossOutput:
             "sukun_ce_loss": _round_or_none(self.sukun_ce_loss, 5),
             "ctc_loss": _round_or_none(self.ctc_loss, 5),
             "feature_cosine": _round_or_none(self.feature_cosine, 4),
+            **label_terms,
             **self.stats.as_dict(),
         }
 
@@ -840,8 +930,10 @@ def distillation_loss(
         sukun_ce = sukun_frame_ce(student_logits, labels, label_mask)
         total = total + config.sukun_ce_weight * sukun_ce
         sukun_ce_value = float(sukun_ce.detach())
+        label_terms = label_ce_by_term(student_logits, labels, label_mask)
     else:
         sukun_ce_value = None
+        label_terms = None
 
     if config.ctc_weight:
         ctc = ctc_anchor_loss(student_logits, teacher_logits)
@@ -859,4 +951,5 @@ def distillation_loss(
         ctc_loss=ctc_value,
         feature_cosine=cosine,
         stats=agreement_stats(student_logits, teacher_logits, config.confirm_timesteps),
+        label_ce_terms=label_terms,
     )

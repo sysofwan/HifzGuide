@@ -411,9 +411,10 @@ number this work is accountable for. See ADR-0010.
   (`training.augmentation.load_training_pool`); a missing one refuses with
   `python -m training.augmentation noise-pool`, the rebuild path.
   Run `--time-steps 200` first: it writes `timing.json` (`steps`, `steps_per_s`, the projected
-  wall time, the arm and its `mechanics_sha256`, tlog rows/step, the projected walk, and the
-  mean per-step KL/CE `loss_magnitudes` #345 reads for the `label_ce_weight` proposal) and no
-  checkpoint. A full launch passes that report with `--timing` and refuses one measured for
+  wall time, the arm and its `mechanics_sha256`, tlog rows/step, the projected walk, the
+  mean per-step KL/CE `loss_magnitudes` including the per-term `label_ce_sub|sukun|blank`
+  means, and `loss_window_100_200` — the same means plus per-term frame totals over timing
+  steps 100–200, which #345 reads for the `label_ce_weight` proposal) and no checkpoint. A full launch passes that report with `--timing` and refuses one measured for
   another arm, other mechanics, or under provisional values, and a projected walk past the
   labelled rows. Give the gate
   its own scratch `--out-dir` — the timed prefix also writes the run's provenance,

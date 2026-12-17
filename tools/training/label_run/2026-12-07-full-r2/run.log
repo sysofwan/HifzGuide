@@ -1,0 +1,4 @@
+Loading weights:   0%|          | 0/816 [00:00<?, ?it/s]Loading weights:  46%|████▋     | 378/816 [00:00<00:00, 3765.81it/s]Loading weights:  93%|█████████▎| 755/816 [00:00<00:00, 3645.31it/s]Loading weights: 100%|██████████| 816/816 [00:00<00:00, 3733.02it/s]
+Loading weights:   0%|          | 0/816 [00:00<?, ?it/s]Loading weights: 100%|██████████| 816/816 [00:00<00:00, 9049.01it/s]
+[labels] manifest /root/scratch/issue-342-labels/2026-12-07-full-r2/labels/labels.manifest.json
+[labels] sub ops 8555 lost 1606 by_kind {"sub_haraka": {"no_window_spike": 834, "ops": 3684}, "sub_soft": {"no_window_spike": 772, "ops": 4871}} by_cause {"blank": 1416, "neighbour": 0, "third_class": 190, "uncovered": 0}

@@ -1,0 +1,76 @@
+{
+  "kind": "label-run",
+  "issue": "#342",
+  "run_id": "2026-12-07-full-r2",
+  "host": "cuda-dev",
+  "issue_root": "/root/scratch/issue-342-labels/2026-12-07-full-r2",
+  "code_commit": "cd403ea55af02de9d07aede80f9d94358d0c2073",
+  "launch": {
+    "command": "HOST=root@10.0.1.195 ISSUE_ROOT=/root/scratch/issue-342-labels/2026-12-07-full-r2 ROWS=149543 MARGIN=1.0 CAP=2 scripts/issue-342-labels.sh run launch",
+    "runner": "/root/scratch/issue-342-labels/2026-12-07-full-r2/run-run.sh",
+    "runner_command": "flock /root/scratch/gpu.lock timeout 172800 python -u -m training.tlog_label_run run --rows '149543' --unsure-margin '1.0' --max-sukun-frames '2' --out-dir '/root/scratch/issue-342-labels/2026-12-07-full-r2/labels' --groups-dir '/root/scratch/issue-342-labels/2026-12-07-full-r2/groups-cd403ea55af02de9d07aede80f9d94358d0c2073' --cache-dir '/root/scratch/issue-342-labels/2026-12-07-full-r2/cache' --subops-report '/root/scratch/issue-342-labels/2026-12-07-full-r2/subops.json'",
+    "lock": "/root/scratch/gpu.lock",
+    "out": "/root/scratch/issue-342-labels/2026-12-07-full-r2/labels",
+    "groups_dir": "/root/scratch/issue-342-labels/2026-12-07-full-r2/groups-cd403ea55af02de9d07aede80f9d94358d0c2073",
+    "subops_report": "/root/scratch/issue-342-labels/2026-12-07-full-r2/subops.json"
+  },
+  "parameters": {
+    "rows": 149543,
+    "unsure_margin": 1.0,
+    "max_sukun_frames": 2,
+    "hop_samples": 40960,
+    "window_seconds": 5.0,
+    "flip_recipe": "windows:5.0s/hop40960/clean/edge-words-excluded"
+  },
+  "timeline": {
+    "start": "2026-12-07 21:46 PST",
+    "interrupted": "2026-12-08 by cuda-dev reboot",
+    "resumed": "2026-12-16 from the same commit cd403ea5 and groups dir",
+    "resume_pid": 11353,
+    "done_utc": "2026-12-17T09:21:08Z"
+  },
+  "exit_code": 0,
+  "check": {
+    "uncovered": 0,
+    "neighbour": 0,
+    "blank": 1416,
+    "third_class": 190,
+    "mapping_loss": 0
+  },
+  "artifacts": {
+    "manifest": {
+      "path": "labels.manifest.json",
+      "sha256": "55e1d9fce4726a311b17d12c2f885e58d05af70a14308b4be58b7a9777f967ad"
+    },
+    "provenance": {
+      "path": "provenance.json",
+      "sha256": "9ea8123c1700f6ed385aed28561857903c450997260a60b11c9eed126626aa92"
+    },
+    "subops": {
+      "path": "subops.json",
+      "sha256": "da79b6375b9f141dac97404c0cf4828c368f729dcbf1d0866e0301b6ddcec67a"
+    },
+    "log": {
+      "path": "run.log",
+      "sha256": "32de7ef9ebb3f64f53b30ca8c3ac0240388daf8cad7b3a0fd502ffd7eb597c9e"
+    },
+    "ident": {
+      "path": "ident.jsonl.gz",
+      "sha256": "f29186b09a1c70c7c0fe156d627c7d503b0cb7cd387026c0552774969a3aebff"
+    }
+  },
+  "label_set": {
+    "format": "tlog-labels/1",
+    "shards": 261,
+    "records": 149543,
+    "labelled": 72192,
+    "skipped": 77351,
+    "words": 575394
+  },
+  "storage": {
+    "nas": "/Volumes/NetBackup/HifzGuide/labels/issue-342/2026-12-07-full-r2/",
+    "shards_committed": false,
+    "sha_listing": "SHA256SUMS",
+    "note": "The committed record holds the manifest, provenance, subops, log, run facts, readout and SHA listing; the 261 shards and ident.jsonl.gz live on the NAS at the same relative paths."
+  }
+}

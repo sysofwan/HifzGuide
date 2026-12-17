@@ -18,9 +18,15 @@ Contract this file pins
   is ``SUKUN_ID`` (43), blank ``PHONEME_PAD_ID`` (0), anything else under the mask is sub.
 * A term with no frames of its kind is ``None`` (never 0.0), with no frames counted. With no
   ``sukun_ce_weight`` (the control arm, every non-label run) all six are ``None``.
+* The terms are computed only for a step the trainer will serialise (reviewer r1, R1.2):
+  ``distillation_loss(..., log_label_terms=True)``, and ``forward_step`` takes the same keyword.
+  The default is ``False``, and then all six keys are ``None`` even when the label CE is on; the
+  pooled ``sukun_ce_loss`` is computed every step either way.
 * Pooled = frame-weighted mean of the terms. The terms are logged only: the total, the pooled CE
-  and the gradient are bit-identical to the same objective computed without them, whatever the
-  weight.
+  and the gradient are bit-identical to the objective as it was before the terms --
+  ``F.cross_entropy(student.float()[mask], labels[mask])`` weighted into the folded KL (reviewer
+  r1, R1.1: the reference is that expression, never ``sukun_frame_ce``) -- whatever the weight
+  and whether or not the step logs its terms.
 
 ``training/arm_run.py``
 * ``LOSS_TERMS`` includes the three ``label_ce_*`` terms, so ``loss_magnitudes`` carries their mean
@@ -99,12 +105,13 @@ ALL_KINDS = {
 COUNTS = {"sub": 2, "sukun": 3, "blank": 6}
 
 
-def _output(student, spec, *, weight=0.25, teacher=None):
+def _output(student, spec, *, weight=0.25, teacher=None, log_terms=True):
     labels, mask = _labelled(spec)
     projector = dl.FeatureProjector(4, 4, num_taps=len(dl.DEFAULT_TAP_LAYERS))
     return dl.distillation_loss(
         student, _teacher() if teacher is None else teacher, (), (), projector,
-        dl.DistillLossConfig(sukun_ce_weight=weight), labels=labels, label_mask=mask)
+        dl.DistillLossConfig(sukun_ce_weight=weight), labels=labels, label_mask=mask,
+        log_label_terms=log_terms)
 
 
 def _ce_of(student, spec, class_ids) -> float:
@@ -195,35 +202,83 @@ def test_the_step_record_serialises_to_json_with_plain_numbers():
 # --- logged only: nothing about the objective moves --------------------------------------------
 
 
-def _manual_total(student, spec, weight):
-    """The objective as it was before the terms: weighted folded KL plus weight * pooled CE."""
-    teacher = _teacher()
+def _old_pooled_ce(student, spec):
+    """The pooled label CE exactly as it was computed before the terms existed."""
     labels, mask = _labelled(spec)
+    return F.cross_entropy(student.float()[mask], labels[mask])
+
+
+def _old_total(student, spec, weight):
+    """The objective before the terms: weighted folded KL plus ``weight`` * the old pooled CE."""
+    teacher = _teacher()
     kl = dl.folded_weighted_kl(student, teacher, dl.frame_weights(teacher))
-    return kl + weight * dl.sukun_frame_ce(student, labels, mask)
+    return kl + weight * _old_pooled_ce(student, spec)
 
 
+@pytest.mark.parametrize("log_terms", [True, False], ids=["logged", "unlogged"])
 @pytest.mark.parametrize("weight", [0.25, 4.0])
-def test_the_total_and_the_pooled_ce_are_bit_identical_to_the_objective_without_terms(weight):
+def test_the_total_and_the_pooled_ce_are_bit_identical_to_the_objective_before_the_terms(
+        weight, log_terms):
     student = _logits(NUM_STUDENT_CLASSES, 9)
-    labels, mask = _labelled(ALL_KINDS)
 
-    output = _output(student, ALL_KINDS, weight=weight)
+    output = _output(student, ALL_KINDS, weight=weight, log_terms=log_terms)
 
-    assert torch.equal(output.total, _manual_total(student, ALL_KINDS, weight))
-    assert output.sukun_ce_loss == float(dl.sukun_frame_ce(student, labels, mask))
+    assert torch.equal(output.total, _old_total(student, ALL_KINDS, weight))
+    assert output.sukun_ce_loss == float(_old_pooled_ce(student, ALL_KINDS))
 
 
+@pytest.mark.parametrize("log_terms", [True, False], ids=["logged", "unlogged"])
 @pytest.mark.parametrize("weight", [0.25, 4.0])
-def test_the_gradient_is_bit_identical_to_the_objective_without_terms(weight):
+def test_the_gradient_is_bit_identical_to_the_objective_before_the_terms(weight, log_terms):
     student = _logits(NUM_STUDENT_CLASSES, 10)
     with_terms = student.clone().requires_grad_(True)
-    without = student.clone().requires_grad_(True)
+    before = student.clone().requires_grad_(True)
 
-    _output(with_terms, ALL_KINDS, weight=weight).total.backward()
-    _manual_total(without, ALL_KINDS, weight).backward()
+    _output(with_terms, ALL_KINDS, weight=weight, log_terms=log_terms).total.backward()
+    _old_total(before, ALL_KINDS, weight).backward()
 
-    assert torch.equal(with_terms.grad, without.grad)
+    assert torch.equal(with_terms.grad, before.grad)
+
+
+# --- computed only for a step that logs --------------------------------------------------------
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "log_label_terms=False"])
+def test_an_unlogged_step_computes_no_terms_but_keeps_the_pooled_ce(explicit):
+    student = _logits(NUM_STUDENT_CLASSES, 12)
+    labels, mask = _labelled(ALL_KINDS)
+    projector = dl.FeatureProjector(4, 4, num_taps=len(dl.DEFAULT_TAP_LAYERS))
+    extra = {"log_label_terms": False} if explicit else {}
+
+    output = dl.distillation_loss(
+        student, _teacher(), (), (), projector, dl.DistillLossConfig(sukun_ce_weight=0.25),
+        labels=labels, label_mask=mask, **extra)
+
+    record = output.as_dict()
+    assert record["sukun_ce_loss"] == pytest.approx(round(_old_pooled_ce(student, ALL_KINDS).item(), 5))
+    for key in TERM_KEYS + FRAME_KEYS:
+        assert key in record and record[key] is None, key
+
+
+def test_the_terms_of_a_logged_step_read_that_steps_own_logits():
+    first, second = _logits(NUM_STUDENT_CLASSES, 13), _logits(NUM_STUDENT_CLASSES, 14)
+
+    a = _output(first, ALL_KINDS).as_dict()
+    b = _output(second, ALL_KINDS).as_dict()
+
+    assert a["label_ce_sukun"] == pytest.approx(
+        round(_ce_of(first, ALL_KINDS, (SUKUN_ID,)), 5), abs=1e-6)
+    assert b["label_ce_sukun"] == pytest.approx(
+        round(_ce_of(second, ALL_KINDS, (SUKUN_ID,)), 5), abs=1e-6)
+    assert a["label_ce_sukun"] != b["label_ce_sukun"]
+
+
+def test_the_trainers_forward_step_can_be_told_a_step_is_logged():
+    import inspect
+
+    parameter = inspect.signature(dt.forward_step).parameters["log_label_terms"]
+
+    assert parameter.default is False
 
 
 def test_the_terms_do_not_depend_on_the_ce_weight():

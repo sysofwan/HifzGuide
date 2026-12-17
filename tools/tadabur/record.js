@@ -91,45 +91,52 @@
       audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     const Context = window.AudioContext || window.webkitAudioContext;
-    const ctx = new Context({ sampleRate: SAMPLE_RATE });
-    if (ctx.state === "suspended") await ctx.resume();
-    const source = ctx.createMediaStreamSource(stream);
-    const node = ctx.createScriptProcessor(4096, 1, 1);
-    const chunks = [];
-    node.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      chunks.push(new Float32Array(input));
-      const meter = meterId ? document.getElementById(meterId) : null;
-      if (!meter) return;
-      let peak = 0;
-      for (let i = 0; i < input.length; i++) peak = Math.max(peak, Math.abs(input[i]));
-      meter.style.width = Math.min(100, peak * 140) + "%";
-    };
-    source.connect(node);
-    // ScriptProcessor only fires while connected to the graph; a zero-gain sink keeps it
-    // running without playing the microphone back into the room.
-    const sink = ctx.createGain();
-    sink.gain.value = 0;
-    node.connect(sink);
-    sink.connect(ctx.destination);
+    let ctx;
+    try {
+      ctx = new Context({ sampleRate: SAMPLE_RATE });
+      if (ctx.state === "suspended") await ctx.resume();
+      const source = ctx.createMediaStreamSource(stream);
+      const node = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks = [];
+      node.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(input));
+        const meter = meterId ? document.getElementById(meterId) : null;
+        if (!meter) return;
+        let peak = 0;
+        for (let i = 0; i < input.length; i++) peak = Math.max(peak, Math.abs(input[i]));
+        meter.style.width = Math.min(100, peak * 140) + "%";
+      };
+      source.connect(node);
+      // ScriptProcessor only fires while connected to the graph; a zero-gain sink keeps it
+      // running without playing the microphone back into the room.
+      const sink = ctx.createGain();
+      sink.gain.value = 0;
+      node.connect(sink);
+      sink.connect(ctx.destination);
 
-    return {
-      async stop() {
-        node.disconnect(); source.disconnect(); sink.disconnect();
-        stream.getTracks().forEach((track) => track.stop());
-        const rate = ctx.sampleRate;
-        await ctx.close();
-        let total = 0;
-        chunks.forEach((chunk) => (total += chunk.length));
-        const merged = new Float32Array(total);
-        let at = 0;
-        chunks.forEach((chunk) => { merged.set(chunk, at); at += chunk.length; });
-        // The browser may ignore the requested context rate, so resample rather than ship a
-        // mislabelled file the server would refuse.
-        const samples = resampleTo(merged, rate, SAMPLE_RATE);
-        return { blob: encodeWav(samples, SAMPLE_RATE), seconds: samples.length / SAMPLE_RATE };
-      },
-    };
+      return {
+        async stop() {
+          node.disconnect(); source.disconnect(); sink.disconnect();
+          stream.getTracks().forEach((track) => track.stop());
+          const rate = ctx.sampleRate;
+          await ctx.close();
+          let total = 0;
+          chunks.forEach((chunk) => (total += chunk.length));
+          const merged = new Float32Array(total);
+          let at = 0;
+          chunks.forEach((chunk) => { merged.set(chunk, at); at += chunk.length; });
+          // The browser may ignore the requested context rate, so resample rather than ship a
+          // mislabelled file the server would refuse.
+          const samples = resampleTo(merged, rate, SAMPLE_RATE);
+          return { blob: encodeWav(samples, SAMPLE_RATE), seconds: samples.length / SAMPLE_RATE };
+        },
+      };
+    } catch (err) {
+      stream.getTracks().forEach((track) => track.stop());
+      if (ctx) await ctx.close().catch(() => {});
+      throw err;
+    }
   }
 
   global.Recorder = { SAMPLE_RATE, micAvailable, start, encodeWav };

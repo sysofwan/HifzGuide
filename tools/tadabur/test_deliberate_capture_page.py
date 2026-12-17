@@ -352,11 +352,16 @@ def _run(driver: str) -> dict:
 def test_the_narrow_layout_puts_the_recording_card_first_and_within_the_viewport():
     css = PAGE.read_text(encoding="utf-8").split("<style>", 1)[1].split("</style>", 1)[0]
     mobile = css.split("@media (max-width:760px)", 1)[1]
-    assert "body { display:flex; flex-direction:column;" in mobile
-    assert "main { order:1;" in mobile
-    assert ".device input { width:100%; min-height:44px;" in mobile
-    assert ".phrase { font-size:24px;" in mobile
-    assert "button { min-height:44px;" in mobile
+    assert re.search(r"body\s*\{[^}]*display\s*:\s*flex;[^}]*flex-direction\s*:\s*column",
+                     mobile)
+    assert re.search(r"main\s*\{[^}]*order\s*:\s*1", mobile)
+    assert re.search(r"\.card,\s*\.banner,\s*\.legend\s*\{[^}]*max-width\s*:\s*100%", mobile)
+    assert re.search(r"\.card\s*\{[^}]*overflow-wrap\s*:\s*anywhere", mobile)
+    assert re.search(r"\.device input\s*\{[^}]*width\s*:\s*100%[^}]*min-height\s*:\s*44px",
+                     mobile)
+    assert re.search(r"\.phrase\s*\{[^}]*font-size\s*:\s*24px", mobile)
+    assert re.search(r"\.row\s*\{[^}]*min-height\s*:\s*44px", mobile)
+    assert re.search(r"button\s*\{[^}]*min-height\s*:\s*44px", mobile)
 
 
 def test_a_stop_in_flight_cannot_be_navigated_past_and_keeps_its_entry():

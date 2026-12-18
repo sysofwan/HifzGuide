@@ -134,10 +134,10 @@ stage_repo() {
   sha=$(git -C "$REPO_DIR" rev-parse HEAD)
   REVISION=$sha
   remote "mkdir -p '$ARM_ROOT' '$RUN_ROOT'"
-  base=$(remote "git -C '$MIRROR' rev-parse --verify -q refs/heads/staged" 2>/dev/null || true)
+  base=$(remote "git --git-dir='$MIRROR' rev-parse --verify -q refs/heads/staged" 2>/dev/null || true)
   if [ "$base" = "$sha" ]; then
     if ! ssh "$HOST" "cat > '$STAGE_SCRIPT' && flock '$LAUNCH_LOCK' bash '$STAGE_SCRIPT' '$sha' '$MIRROR' '$REPO' </dev/null" <<'SH'
-rm -rf "$3" && git clone -q --branch staged "$2" "$3" &&
+rm -rf "$3" && git --git-dir="$2" clone -q --branch staged "$2" "$3" &&
   test "$(git -C "$3" rev-parse HEAD)" = "$1"
 SH
     then
@@ -161,21 +161,21 @@ SH
   fi
   rm -f "$local_bundle"
   if ! ssh "$HOST" "cat > '$STAGE_SCRIPT' && flock '$LAUNCH_LOCK' bash '$STAGE_SCRIPT' '$sha' '$base' '$MIRROR' '$BUNDLE' '$REPO' '$mode' </dev/null" <<'SH'
-if [ "$6" = incremental ] && ! git -C "$3" cat-file -e "$2^{commit}" 2>/dev/null; then
+if [ "$6" = incremental ] && ! git --git-dir="$3" cat-file -e "$2^{commit}" 2>/dev/null; then
   echo "the mirror lost $2 while staging $1; rerun the launch" >&2
   exit 2
 fi
 if [ "$6" = incremental ]; then
-  git -C "$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
+  git --git-dir="$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
 else
   rm -rf "$3" "$5"
   git init -q --bare "$3" || exit 1
-  git -C "$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
+  git --git-dir="$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
 fi
-git -C "$3" symbolic-ref HEAD refs/heads/staged || exit 1
+git --git-dir="$3" symbolic-ref HEAD refs/heads/staged || exit 1
 rm -f "$4"
 rm -rf "$5"
-git clone -q --branch staged "$3" "$5" || exit 1
+git --git-dir="$3" clone -q --branch staged "$3" "$5" || exit 1
 test "$(git -C "$5" rev-parse HEAD)" = "$1"
 SH
   then
@@ -258,7 +258,14 @@ finish() {
   exit \"\$code\"
 }
 trap finish EXIT
-while [ ! -f '$GATE' ]; do sleep 0.05; done
+deadline=\$((SECONDS + 60))
+while [ ! -f '$GATE' ]; do
+  if [ \"\$SECONDS\" -ge \"\$deadline\" ]; then
+    echo \"start gate '$GATE' was not released within 60s\" >&2
+    exit 1
+  fi
+  sleep 0.05
+done
 source '$CONDA' || exit 1
 conda activate $ENV_NAME || exit 1
 cd '$REPO/tools' || exit 1
@@ -364,13 +371,25 @@ rm -f "$exit_file" "$done_file" "$pid_file" "$log" "$gate"
 tmp="$record.$run_id.tmp"
 setsid bash "$runner" </dev/null >"$log" 2>&1 &
 pid=$!
-abort() {
-  kill -TERM -- "-$pid" 2>/dev/null || true
-  kill -TERM "$pid" 2>/dev/null || true
+cleanup() {
+  if [ -n "${pid:-}" ]; then
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
   rm -f "$tmp" "$gate"
+}
+abort() {
+  cleanup
   echo "$1" >&2
   exit 1
 }
+signal_exit() {
+  cleanup
+  exit "$1"
+}
+trap 'signal_exit 130' INT
+trap 'signal_exit 143' TERM
+trap 'signal_exit 129' HUP
 echo "$pid" > "$pid_file" || abort "could not write $pid_file"
 printf 'run_id=%s\nout_dir=%s\nlog=%s\nrunner=%s\npid=%s\nexit=%s\ndone=%s\n' \
   "$run_id" "$out" "$log" "$runner" "$pid" "$exit_file" "$done_file" > "$tmp" \

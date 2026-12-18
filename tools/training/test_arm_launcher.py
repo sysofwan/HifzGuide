@@ -74,6 +74,9 @@ def _run(tmp_path, bindir, body, **extra):
         "HOST": "stub",
         "ISSUE_ROOT": str(tmp_path / "root"),
         "ARM": "control",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "safe.bareRepository",
+        "GIT_CONFIG_VALUE_0": "explicit",
         **extra,
     }
     return subprocess.run(

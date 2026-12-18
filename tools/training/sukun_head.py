@@ -19,7 +19,13 @@ The margin has to be small enough that the row can still *train*. Adam moves a b
 most its learning rate, and the run uses ``lr = 1e-4`` (``distill_train.py``), so a sentinel
 far from zero (``-1e4``) sits below float32's ULP and AdamW's decoupled decay
 (``lr * wd * |bias|``) pushes it further out every step -- the class would never learn.
-``-30`` is 1.9e-6 ULP at this lr, and ``exp(-30) ≈ 9e-14`` is below any float32 logit gap.
+``-30`` is 1.9e-6 ULP at this lr, but it starts the sukun CE at ~30 nats and clips the
+gradient every step in the 2026-12-18 timing (``arm_timing/2026-12-18/readout.md``).
+
+The margin is 8: ``sigmoid(-8) ≈ 3.4e-4`` is below the smallest locked sukun gate
+``tau_s = 0.0025 = sigmoid(-6)``, so the gate stays shut on every frame and the fold's
+``exp(-8) ≈ 3.4e-4`` of blank's mass is too small to change the letter/haraka decode at
+step 0, while leaving the logit inside float32's steppable range and the CE unsaturated.
 
 Usage::
 
@@ -41,10 +47,10 @@ HEAD_PREFIX = f"level_to_lm_head.{PHONEME_LEVEL}"
 HEAD_WEIGHT = f"{HEAD_PREFIX}.weight"
 HEAD_BIAS = f"{HEAD_PREFIX}.bias"
 
-# How far below blank the new class starts: ``sigmoid(-30) ≈ 9e-14`` shuts the gate for any
-# arm's ``tau_s`` and ``exp(-30)`` is invisible to the fold, while float32 holds the logit
-# to ~2e-6 -- far inside Adam's 1e-4 step, so the CE can train it.
-SUKUN_MARGIN = 30.0
+# How far below blank the new class starts: ``sigmoid(-8) ≈ 3.4e-4`` is below the smallest
+# locked gate ``tau_s = 0.0025``, and ``exp(-8)`` leaves the letter/haraka decode unchanged
+# at step 0, while ``-30`` saturated the sukun CE at ~30 nats and clipped every step.
+SUKUN_MARGIN = 8.0
 
 
 def expand_phoneme_head(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:

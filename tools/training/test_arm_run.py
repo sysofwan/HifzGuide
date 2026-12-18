@@ -622,6 +622,27 @@ _LABEL_MANIFEST = (Path(__file__).parent / "label_run" / "2026-12-07-full-r2"
                    / "labels.manifest.json")
 
 
+def test_the_committed_arm_schedule_is_the_labelled_v2_walk():
+    """Cheap binding of the committed arm schedule to the v2 use, the round-2 shard order
+    and the #342 label manifest; full regeneration is the slow test below."""
+    schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
+    frozen = tlog_schedule.read_schedule(tlog_schedule.SCHEDULE_PATH)
+    manifest = json.loads(_LABEL_MANIFEST.read_text(encoding="utf-8"))
+    use = exposure.load_registry().row_sets[exposure.TLOG_TRAINING_V2]
+
+    assert (schedule.count, schedule.rows_sha256) == (
+        378_540, "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94")
+    assert (schedule.seed, schedule.interleave_width) == (
+        "round2-tlog-shards-2026-10", 8)
+    assert (schedule.overlay_commit, schedule.count, schedule.rows_sha256) == (
+        use.overlay_commit, use.count, use.rows_sha256)
+    assert schedule.rows_sha256 == manifest["inputs"]["rows_sha256"]
+    assert (schedule.seed, schedule.interleave_width, schedule.shards) == (
+        frozen.seed, frozen.interleave_width, frozen.shards)
+    assert tlog_label_run._schedule_sha256(frozen) == manifest["inputs"]["schedule_sha256"]
+
+
+@pytest.mark.slow
 def test_the_arm_schedule_walks_the_label_sets_recorded_prefix_byte_for_byte(tmp_path):
     """The arms' schedule walks ``tlog.training.v2`` in the round-2 shard order the #342
     label set was cut on, and regenerates byte-for-byte from the verified v2 use."""
@@ -641,30 +662,27 @@ def test_the_arm_schedule_walks_the_label_sets_recorded_prefix_byte_for_byte(tmp
     assert tlog_schedule.read_schedule(SCHEDULE_PATH) == expected
 
     manifest = json.loads(_LABEL_MANIFEST.read_text(encoding="utf-8"))
-    frozen = tlog_schedule.read_schedule(tlog_schedule.SCHEDULE_PATH)
-    assert (expected.seed, expected.interleave_width, expected.shards) == (
-        frozen.seed, frozen.interleave_width, frozen.shards)
-    assert tlog_label_run._schedule_sha256(frozen) == manifest["inputs"]["schedule_sha256"]
     prefix = list(islice(tlog_schedule.interleave_order(rows, expected),
                          manifest["inputs"]["walk_rows"]))
     assert len(prefix) == manifest["inputs"]["walk_rows"] == 149_543
     assert tlog_pool.rows_digest(prefix) == manifest["inputs"]["labelled_rows_sha256"]
 
 
-def test_the_config_refuses_a_schedule_that_does_not_replay_the_labelled_walk(
-        tmp_path, monkeypatch):
+def test_the_config_refuses_a_schedule_in_another_shard_order(tmp_path, monkeypatch):
     schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
     bad_path = tmp_path / "bad_schedule.json"
     tlog_schedule.write_schedule(replace(schedule, shards=tuple(reversed(schedule.shards))),
                                  bad_path)
     monkeypatch.setattr(arm_run, "SCHEDULE_PATH", bad_path)
 
-    with pytest.raises(SystemExit, match="walk"):
+    with pytest.raises(SystemExit, match="another order"):
         _build(tmp_path, "labels_sukun",
                file_overrides={"tlog_schedule_sha256": sha256_file(bad_path)})
+
+
+def test_the_config_refuses_a_label_set_cut_on_another_schedule(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
-    with pytest.raises(SystemExit, match="schedule"):
+    with pytest.raises(SystemExit, match="records schedule"):
         _build(tmp_path, "labels_sukun",
-               file_overrides={"tlog_schedule_sha256": sha256_file(bad_path)},
                label_set=_label_set(other, schedule_sha256="0" * 64))

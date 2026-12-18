@@ -2,11 +2,11 @@
 
 Usage::
 
-    python -m training.arm_timing_readout [--root DIR] [--output FILE]
+    (cd tools && python -m training.arm_timing_readout) [--output FILE]
 
-Reads ``arm_timing/<date>/<arm>/`` (``timing.json``, ``run_config.json``,
-``metrics.jsonl`` and ``tlog_consumed.jsonl.gz``) and writes ``readout.md`` beside them.
-Every number in the readout is recomputed from those committed records.
+Reads the committed ``arm_timing/2026-12-18/<arm>/`` snapshot (``timing.json``,
+``run_config.json``, ``metrics.jsonl`` and ``tlog_consumed.jsonl.gz``) and writes
+``readout.md`` beside it. Every number in the readout is recomputed from those records.
 """
 
 from __future__ import annotations
@@ -206,8 +206,8 @@ def _term_cell(term: TermCe, digits: int = 4) -> str:
     return f"{_fmt(term.mean, digits)} ({term.frames})"
 
 
-def render_readout(root: Path = ROOT) -> str:
-    summaries = {arm: summarize_arm(root / arm) for arm in ARMS}
+def render_readout() -> str:
+    summaries = {arm: summarize_arm(ROOT / arm) for arm in ARMS}
     labels = summaries["labels_sukun"]
     control = summaries["control"]
     weight = weight_rule(labels)
@@ -224,7 +224,8 @@ def render_readout(root: Path = ROOT) -> str:
         "under `control/` and `labels_sukun/` (timing, config, provenance, metrics, frame "
         "manifest, consumed rows, log); no checkpoints or audio are committed.",
         "",
-        "Regenerate this readout with `python -m training.arm_timing_readout`; "
+        "Regenerate this readout from the repository root with "
+        "`(cd tools && python -m training.arm_timing_readout)`; "
         "`tools/training/test_arm_timing_readout.py` checks it reproduces from the committed "
         "records.",
         "",
@@ -354,13 +355,11 @@ def render_readout(root: Path = ROOT) -> str:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Render the #346 timing readout from committed records")
-    parser.add_argument("--root", type=Path, default=ROOT,
-                        help="the arm_timing date directory holding control/ and labels_sukun/")
     parser.add_argument("--output", type=Path,
                         help="where to write the readout (default: ROOT/readout.md)")
     args = parser.parse_args(argv)
-    output = args.output or args.root / "readout.md"
-    output.write_text(render_readout(args.root), encoding="utf-8")
+    output = args.output or ROOT / "readout.md"
+    output.write_text(render_readout(), encoding="utf-8")
 
 
 if __name__ == "__main__":

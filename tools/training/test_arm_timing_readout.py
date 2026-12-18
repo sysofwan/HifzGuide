@@ -22,7 +22,7 @@ def _records(arm: str) -> list[dict]:
 
 
 def test_the_committed_readout_is_the_rendering_of_the_committed_records():
-    assert readout.render_readout(ROOT) == (ROOT / "readout.md").read_text(encoding="utf-8")
+    assert readout.render_readout() == (ROOT / "readout.md").read_text(encoding="utf-8")
 
 
 def test_the_readout_numbers_match_the_raw_metrics_and_timing_files():

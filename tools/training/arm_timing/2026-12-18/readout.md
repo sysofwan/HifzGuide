@@ -2,7 +2,7 @@
 
 Both arms ran the 200-step timing gate on cuda-dev from main `05ce6ff0`, exit 0, and consumed the same `tlog.training.v2` schedule on the 149,543-row labelled walk. `labels_sukun` ran with provisional `label_ce_weight` 1.0. The committed run files are under `control/` and `labels_sukun/` (timing, config, provenance, metrics, frame manifest, consumed rows, log); no checkpoints or audio are committed.
 
-Regenerate this readout with `python -m training.arm_timing_readout`; `tools/training/test_arm_timing_readout.py` checks it reproduces from the committed records.
+Regenerate this readout from the repository root with `(cd tools && python -m training.arm_timing_readout)`; `tools/training/test_arm_timing_readout.py` checks it reproduces from the committed records.
 
 ## 1. Rates and step cap
 

@@ -351,6 +351,14 @@ def test_rb_rails_use_exact_decimal_gaps_at_equality_and_fail_over_limit(tmp_pat
     assert "| R-b (both) | — | — | FAIL |" in rb
 
 
+def test_w05_rejects_swapped_in_weight_1_artifacts(tmp_path):
+    root = _copy_snapshot(tmp_path)
+    shutil.rmtree(root / W05)
+    shutil.copytree(root / "labels_sukun", root / W05)
+    with pytest.raises(ValueError, match="label_ce_weight"):
+        readout.render_readout_600(root)
+
+
 def test_missing_or_duplicate_logged_steps_are_rejected(tmp_path):
     labels_rows = _records_at(ROOT_600, "labels_sukun")
     control_rows = _records_at(ROOT_600, "control")

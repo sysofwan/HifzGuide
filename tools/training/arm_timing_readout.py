@@ -189,9 +189,54 @@ def validate_logged_steps(
         )
 
 
-def summarize_arm(arm_dir: Path, window: tuple[int, int] = LOSS_WINDOW) -> ArmSummary:
+_UNSET = object()
+
+
+def _validate_identity(
+    arm_dir: Path,
+    timing: dict,
+    config: dict,
+    expected_arm: str | None,
+    expected_label_ce_weight: object,
+) -> None:
+    if expected_arm is not None:
+        if timing.get("arm") != expected_arm or config.get("arm") != expected_arm:
+            raise ValueError(
+                f"{arm_dir}: expected arm {expected_arm!r}, got timing.json "
+                f"{timing.get('arm')!r} and run_config.json {config.get('arm')!r}"
+            )
+    if expected_label_ce_weight is _UNSET:
+        return
+    provisional = timing.get("provisional")
+    if not isinstance(provisional, dict) or "label_ce_weight" not in provisional:
+        raise ValueError(f"{arm_dir}: timing.json has no provisional label_ce_weight")
+    if provisional["label_ce_weight"] != expected_label_ce_weight:
+        raise ValueError(
+            f"{arm_dir}: expected provisional label_ce_weight "
+            f"{expected_label_ce_weight!r}, timing.json has "
+            f"{provisional['label_ce_weight']!r}"
+        )
+    if (
+        "label_ce_weight" not in config
+        or config["label_ce_weight"] != expected_label_ce_weight
+    ):
+        raise ValueError(
+            f"{arm_dir}: expected label_ce_weight {expected_label_ce_weight!r}, "
+            f"run_config.json has {config.get('label_ce_weight')!r}"
+        )
+
+
+def summarize_arm(
+    arm_dir: Path,
+    window: tuple[int, int] = LOSS_WINDOW,
+    *,
+    expected_arm: str | None = None,
+    expected_label_ce_weight: object = _UNSET,
+) -> ArmSummary:
     timing = _load_json(arm_dir / "timing.json")
     config = _load_json(arm_dir / "run_config.json")
+    _validate_identity(
+        arm_dir, timing, config, expected_arm, expected_label_ce_weight)
     records = _load_records(arm_dir)
     steps = timing["steps"]
     validate_logged_steps(records, steps, config.get("log_every", LOGGED_STEP_INTERVAL))
@@ -548,7 +593,26 @@ def render_readout_600(root: Path = ROOT_600) -> str:
     window = LOSS_WINDOW_600
     start, end = window
     table_start, table_end = TABLE_WINDOW_600
-    summaries = {arm: summarize_arm(root / arm, window) for arm in (*ARMS, ARM_W05)}
+    summaries = {
+        "control": summarize_arm(
+            root / "control",
+            window,
+            expected_arm="control",
+            expected_label_ce_weight=None,
+        ),
+        "labels_sukun": summarize_arm(
+            root / "labels_sukun",
+            window,
+            expected_arm="labels_sukun",
+            expected_label_ce_weight=1.0,
+        ),
+        ARM_W05: summarize_arm(
+            root / ARM_W05,
+            window,
+            expected_arm="labels_sukun",
+            expected_label_ce_weight=0.5,
+        ),
+    }
     labels = summaries["labels_sukun"]
     control = summaries["control"]
     labels_w05 = summaries[ARM_W05]
@@ -600,8 +664,7 @@ def render_readout_600(root: Path = ROOT_600) -> str:
             table=f"## 7. Logged steps {table_start}–{table_end}: both arms",
         ),
         rule_note=(
-            "Reported only; #345 registers `label_ce_weight` 1.0. The 200-step readout's "
-            "0.5 is void (saturated window)."
+            "Reported only. The 200-step readout's 0.5 is void (saturated window)."
         ),
     )
     lines += [
@@ -630,10 +693,7 @@ def render_readout_600(root: Path = ROOT_600) -> str:
                 f"{ARM_W05} against the same control"
             ),
         ),
-        rule_note=(
-            "Reported only; #345 registers `label_ce_weight` 1.0 with the pre-registered "
-            "0.5 step (decision 2026-12-18, item 5)."
-        ),
+        rule_note="Reported only.",
     )
     return "\n".join(lines) + "\n"
 

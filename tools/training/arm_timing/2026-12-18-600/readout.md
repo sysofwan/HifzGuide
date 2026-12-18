@@ -70,7 +70,7 @@ Flag (|non-blank agreement gap| > 3 points): YES (4.59 points).
 
 ## 6. label_ce_weight (architect r13 rule) — reported only
 
-Rule: mean KL (`logit_loss`) ÷ mean pooled label CE (`sukun_ce_loss`) over logged timing steps 500–600, rounded to 1 significant figure, clamped to [0.5, 5]. Reported only; #345 registers `label_ce_weight` 1.0. The 200-step readout's 0.5 is void (saturated window).
+Rule: mean KL (`logit_loss`) ÷ mean pooled label CE (`sukun_ce_loss`) over logged timing steps 500–600, rounded to 1 significant figure, clamped to [0.5, 5]. Reported only. The 200-step readout's 0.5 is void (saturated window).
 
 - mean KL over steps 500–600: 0.689184
 - mean pooled label CE over steps 500–600: 0.150843
@@ -178,7 +178,7 @@ Flag (|non-blank agreement gap| > 3 points): NO (2.66 points).
 
 ### 8.5 label_ce_weight (architect r13 rule) — reported only
 
-Rule: mean KL (`logit_loss`) ÷ mean pooled label CE (`sukun_ce_loss`) over logged timing steps 500–600, rounded to 1 significant figure, clamped to [0.5, 5]. Reported only; #345 registers `label_ce_weight` 1.0 with the pre-registered 0.5 step (decision 2026-12-18, item 5).
+Rule: mean KL (`logit_loss`) ÷ mean pooled label CE (`sukun_ce_loss`) over logged timing steps 500–600, rounded to 1 significant figure, clamped to [0.5, 5]. Reported only.
 
 - mean KL over steps 500–600: 0.642993
 - mean pooled label CE over steps 500–600: 0.172035

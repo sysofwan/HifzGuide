@@ -54,20 +54,24 @@ from __future__ import annotations
 import gzip
 import json
 from argparse import Namespace
+from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from tadabur import exposure  # noqa: E402
+from tadabur import exposure, tlog_pool, tlog_schedule  # noqa: E402
 from tadabur.shard_reader import parse_shard_spec  # noqa: E402
+from tadabur.tlog_fresh import load_training_v2_rows, training_v2_use  # noqa: E402
 from tadabur.tlog_index import sha256_file  # noqa: E402
 from training import arm_run  # noqa: E402
 from training.arm_run import SCHEDULE_PATH  # noqa: E402
 from training import augmentation as aug  # noqa: E402
 from training import distill_mixed as dm  # noqa: E402
 from training import distill_train as dt  # noqa: E402
+from training import tlog_label_run  # noqa: E402
 from training import perturbation as pt  # noqa: E402
 from training import tlog_labels as tl  # noqa: E402
 from training.test_augmentation import _pool  # noqa: E402
@@ -169,9 +173,18 @@ def _arm_files(tmp_path, *, steps=None, label_ce_weight=None, **overrides) -> tu
     return arms, h448
 
 
-def _label_set(tmp_path, *, walk_rows=1_000, hop_samples=HOP_SAMPLES) -> Path:
-    """A label set under ``tmp_path / "set"`` that declares its walk and its window hop."""
-    inputs = {**INPUTS, "walk_rows": walk_rows}
+def _label_set(tmp_path, *, walk_rows=1_000, hop_samples=HOP_SAMPLES,
+               schedule_sha256=None) -> Path:
+    """A label set under ``tmp_path / "set"`` that declares its walk, schedule and hop."""
+    schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
+    frozen = tlog_schedule.read_schedule(tlog_schedule.SCHEDULE_PATH)
+    inputs = {
+        **INPUTS,
+        "rows_sha256": schedule.rows_sha256,
+        "walk_rows": walk_rows,
+        "schedule_sha256": (schedule_sha256 if schedule_sha256 is not None
+                            else tlog_label_run._schedule_sha256(frozen)),
+    }
     if hop_samples is not None:
         inputs["window"] = {"seconds": 5.0, "hop_samples": hop_samples}
     return _write(tmp_path / "set", inputs=inputs)
@@ -605,18 +618,20 @@ def test_a_timed_run_reports_the_row_projection_and_its_provisional_values(
     assert report["provisional"] == {"steps": 1_000, "label_ce_weight": weight}
 
 
-def test_the_arm_schedule_is_the_v2_pools_frozen_walk_regenerated_byte_for_byte(tmp_path):
-    """The arms' schedule walks ``tlog.training.v2``, not the legacy pool the round-2 schedule
-    frozen before the fresh carve walks."""
-    from tadabur import tlog_fresh, tlog_schedule
+_LABEL_MANIFEST = (Path(__file__).parent / "label_run" / "2026-12-07-full-r2"
+                   / "labels.manifest.json")
 
-    rows = tlog_fresh.load_training_v2_rows()
-    use = tlog_fresh.training_v2_use()
-    expected = tlog_schedule.build_schedule(rows, use, seed=arm_run.ARM_SCHEDULE_SEED)
+
+def test_the_arm_schedule_walks_the_label_sets_recorded_prefix_byte_for_byte(tmp_path):
+    """The arms' schedule walks ``tlog.training.v2`` in the round-2 shard order the #342
+    label set was cut on, and regenerates byte-for-byte from the verified v2 use."""
+    rows = load_training_v2_rows()
+    use = training_v2_use()
+    expected = tlog_schedule.build_schedule(rows, use, seed=tlog_schedule.SEED)
     assert (expected.count, expected.rows_sha256) == (
         378_540, "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94")
     assert (expected.seed, expected.interleave_width) == (
-        "clean-tlog-arms-2026-12:schedule", 8)
+        "round2-tlog-shards-2026-10", 8)
     assert (expected.overlay_commit, expected.count, expected.rows_sha256) == (
         use.overlay_commit, use.count, use.rows_sha256)
 
@@ -624,3 +639,32 @@ def test_the_arm_schedule_is_the_v2_pools_frozen_walk_regenerated_byte_for_byte(
     tlog_schedule.write_schedule(expected, path)
     assert SCHEDULE_PATH.read_bytes() == path.read_bytes()
     assert tlog_schedule.read_schedule(SCHEDULE_PATH) == expected
+
+    manifest = json.loads(_LABEL_MANIFEST.read_text(encoding="utf-8"))
+    frozen = tlog_schedule.read_schedule(tlog_schedule.SCHEDULE_PATH)
+    assert (expected.seed, expected.interleave_width, expected.shards) == (
+        frozen.seed, frozen.interleave_width, frozen.shards)
+    assert tlog_label_run._schedule_sha256(frozen) == manifest["inputs"]["schedule_sha256"]
+    prefix = list(islice(tlog_schedule.interleave_order(rows, expected),
+                         manifest["inputs"]["walk_rows"]))
+    assert len(prefix) == manifest["inputs"]["walk_rows"] == 149_543
+    assert tlog_pool.rows_digest(prefix) == manifest["inputs"]["labelled_rows_sha256"]
+
+
+def test_the_config_refuses_a_schedule_that_does_not_replay_the_labelled_walk(
+        tmp_path, monkeypatch):
+    schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
+    bad_path = tmp_path / "bad_schedule.json"
+    tlog_schedule.write_schedule(replace(schedule, shards=tuple(reversed(schedule.shards))),
+                                 bad_path)
+    monkeypatch.setattr(arm_run, "SCHEDULE_PATH", bad_path)
+
+    with pytest.raises(SystemExit, match="walk"):
+        _build(tmp_path, "labels_sukun",
+               file_overrides={"tlog_schedule_sha256": sha256_file(bad_path)})
+    other = tmp_path / "other"
+    other.mkdir()
+    with pytest.raises(SystemExit, match="schedule"):
+        _build(tmp_path, "labels_sukun",
+               file_overrides={"tlog_schedule_sha256": sha256_file(bad_path)},
+               label_set=_label_set(other, schedule_sha256="0" * 64))

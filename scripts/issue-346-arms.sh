@@ -3,15 +3,18 @@
 #
 # Mac side, from the worktree root:
 #   ARM=control scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
-#   ARM=labels_sukun PROVISIONAL_LABEL_CE_WEIGHT=W scripts/issue-346-arms.sh timing \
+#   ARM=labels_sukun [PROVISIONAL_LABEL_CE_WEIGHT=W] scripts/issue-346-arms.sh timing \
 #       [launch|check|fetch DIR]
 #   ARM=control scripts/issue-346-arms.sh full [launch|check|fetch DIR]
 #
 # `ARM` selects the arm (`control` or `labels_sukun`; `training.arm_run` refuses dropped and
 # unknown arms). `timing` runs the 200-step timing gate (`--time-steps`), writing timing.json
-# and no checkpoint. `full` is a launch path for the full arm once #345 registers `steps` and
-# `label_ce_weight` in the arm file: it never passes the timing run's provisional flags, so
-# arm_run refuses it until then. Both stage this branch as a bundle on cuda-dev, hold
+# and no checkpoint; it passes `--provisional-steps` / `--provisional-label-ce-weight` only
+# for the fields still null in the selected arm file, so once #345 registers them the timing
+# report is non-provisional and licenses `full`. `full` is a launch path for the full arm
+# once #345 registers `steps` and `label_ce_weight` in the arm file: it never passes the
+# timing run's provisional flags, so arm_run refuses it until then. Both stage this branch as
+# a bundle on cuda-dev, hold
 # /root/scratch/gpu.lock and run detached under setsid, so the job survives the ssh session.
 # Done markers are logs/<job>.exit and logs/<job>.done (under the arm's scratch root).
 #
@@ -57,7 +60,7 @@ remote() { ssh -n "$HOST" "$@"; }
 usage() {
   cat >&2 <<'USAGE'
 usage: ARM=control scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
-       ARM=labels_sukun PROVISIONAL_LABEL_CE_WEIGHT=W \
+       ARM=labels_sukun [PROVISIONAL_LABEL_CE_WEIGHT=W] \
            scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
        ARM=control scripts/issue-346-arms.sh full [launch|check|fetch DIR]
 USAGE
@@ -72,11 +75,29 @@ check_arm() {
   esac
 }
 
+read_arm_fields() {
+  arm_steps=null
+  arm_weight=null
+  local file
+  file=$REPO_DIR/tools/training/arms/$ARM.json
+  [ -f "$file" ] || return 0
+  read -r arm_steps arm_weight < <(python3 -c '
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+print(json.dumps(record.get("steps")), json.dumps(record.get("label_ce_weight")))
+' "$file")
+}
+
 check_numbers() {
   if [ "$job" = timing ]; then
     [ -n "$TIMING_STEPS" ] || { echo "timing needs TIMING_STEPS in the environment" >&2; exit 2; }
-    if [ "$ARM" = labels_sukun ] && [ -z "$PROVISIONAL_LABEL_CE_WEIGHT" ]; then
-      echo "ARM=labels_sukun timing needs PROVISIONAL_LABEL_CE_WEIGHT in the environment" >&2
+    if [ "$arm_steps" = null ] && [ -z "$PROVISIONAL_STEPS" ]; then
+      echo "ARM=$ARM timing needs PROVISIONAL_STEPS in the environment (arm steps is null)" >&2
+      exit 2
+    fi
+    if [ "$ARM" = labels_sukun ] && [ "$arm_weight" = null ] \
+        && [ -z "$PROVISIONAL_LABEL_CE_WEIGHT" ]; then
+      echo "ARM=labels_sukun timing needs PROVISIONAL_LABEL_CE_WEIGHT in the environment (arm label_ce_weight is null)" >&2
       exit 2
     fi
   fi
@@ -156,10 +177,11 @@ runner_command() {
   case "$job" in
     timing)
       command="python -u -m training.arm_run '$ARM' $(arm_args) --time-steps '$TIMING_STEPS'"
-      if [ -n "$PROVISIONAL_STEPS" ]; then
+      if [ "$arm_steps" = null ] && [ -n "$PROVISIONAL_STEPS" ]; then
         command="$command --provisional-steps '$PROVISIONAL_STEPS'"
       fi
-      if [ "$ARM" = labels_sukun ] && [ -n "$PROVISIONAL_LABEL_CE_WEIGHT" ]; then
+      if [ "$ARM" = labels_sukun ] && [ "$arm_weight" = null ] \
+          && [ -n "$PROVISIONAL_LABEL_CE_WEIGHT" ]; then
         command="$command --provisional-label-ce-weight '$PROVISIONAL_LABEL_CE_WEIGHT'"
       fi ;;
     full)
@@ -211,6 +233,7 @@ case "$job" in
 esac
 
 check_arm
+read_arm_fields
 
 case "$action" in
   launch)

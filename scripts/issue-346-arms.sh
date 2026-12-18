@@ -21,6 +21,9 @@
 # and the launch itself (active-run check, fresh output reservation, record publication and
 # `setsid`) are each one remote operation serialized by the arm's `launch.lock`, so two
 # overlapping launches cannot share an output directory or overwrite each other's record.
+# The detached runner does not inherit the lock descriptor, and it waits on a start gate that
+# is released only after the record is published, so a failed publication kills the runner
+# instead of starting training untracked.
 #
 # `launch` verifies the staged inputs before starting anything: h448's checkpoint SHA-256
 # matches the arm file, the noise pool matches its committed record
@@ -71,6 +74,9 @@ RUN_ROOT=$ARM_ROOT/runs/$RUN_ID
 REPO=$RUN_ROOT/repo
 LOGS=$RUN_ROOT/logs
 RUNNER=$RUN_ROOT/run-$job.sh
+GATE=$RUN_ROOT/$job.gate
+STAGE_SCRIPT=$RUN_ROOT/stage.sh
+START_SCRIPT=$RUN_ROOT/start-$job.sh
 BUNDLE=$RUN_ROOT/repo.bundle
 OUT_DIR=${OUT_DIR:-$ARM_ROOT/$job}
 TIMING_REPORT=${TIMING_REPORT:-$ARM_ROOT/timing/timing.json}
@@ -130,7 +136,7 @@ stage_repo() {
   remote "mkdir -p '$ARM_ROOT' '$RUN_ROOT'"
   base=$(remote "git -C '$MIRROR' rev-parse --verify -q refs/heads/staged" 2>/dev/null || true)
   if [ "$base" = "$sha" ]; then
-    if ! ssh "$HOST" "flock '$LAUNCH_LOCK' bash -s -- '$sha' '$MIRROR' '$REPO'" <<'SH'
+    if ! ssh "$HOST" "cat > '$STAGE_SCRIPT' && flock '$LAUNCH_LOCK' bash '$STAGE_SCRIPT' '$sha' '$MIRROR' '$REPO' </dev/null" <<'SH'
 rm -rf "$3" && git clone -q --branch staged "$2" "$3" &&
   test "$(git -C "$3" rev-parse HEAD)" = "$1"
 SH
@@ -154,7 +160,7 @@ SH
     return 1
   fi
   rm -f "$local_bundle"
-  if ! ssh "$HOST" "flock '$LAUNCH_LOCK' bash -s -- '$sha' '$base' '$MIRROR' '$BUNDLE' '$REPO' '$mode'" <<'SH'
+  if ! ssh "$HOST" "cat > '$STAGE_SCRIPT' && flock '$LAUNCH_LOCK' bash '$STAGE_SCRIPT' '$sha' '$base' '$MIRROR' '$BUNDLE' '$REPO' '$mode' </dev/null" <<'SH'
 if [ "$6" = incremental ] && ! git -C "$3" cat-file -e "$2^{commit}" 2>/dev/null; then
   echo "the mirror lost $2 while staging $1; rerun the launch" >&2
   exit 2
@@ -162,7 +168,7 @@ fi
 if [ "$6" = incremental ]; then
   git -C "$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
 else
-  rm -rf "$3" "$5" "$4"
+  rm -rf "$3" "$5"
   git init -q --bare "$3" || exit 1
   git -C "$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
 fi
@@ -252,6 +258,7 @@ finish() {
   exit \"\$code\"
 }
 trap finish EXIT
+while [ ! -f '$GATE' ]; do sleep 0.05; done
 source '$CONDA' || exit 1
 conda activate $ENV_NAME || exit 1
 cd '$REPO/tools' || exit 1
@@ -294,7 +301,7 @@ load_record() {
 
 runner_probe() {
   local pid=$1 runner=$2 done_file=$3 state rc=0
-  state=$(remote "if kill -0 '$pid' 2>/dev/null && tr '\\0' ' ' < '/proc/$pid/cmdline' 2>/dev/null | grep -Fq '$runner'; then echo alive; elif [ -f '$done_file' ]; then echo done; else echo dead; fi") || rc=$?
+  state=$(remote "if kill -0 '$pid' 2>/dev/null && ps -ww -p '$pid' -o args= 2>/dev/null | grep -Fq '$runner'; then echo alive; elif [ -f '$done_file' ]; then echo done; else echo dead; fi") || rc=$?
   if [ "$rc" -ne 0 ]; then return 1; fi
   printf '%s' "$state"
 }
@@ -322,7 +329,7 @@ check_finished() {
 
 start_job() {
   local pid
-  if ! pid=$(ssh "$HOST" "flock '$LAUNCH_LOCK' bash -s -- '$JOBS' '$HOST' '$OUT_DIR' '$LOGS' '$JOB_RECORD' '$RUN_ID' '$RUNNER' '$LOGS/$job.out' '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid'" <<'SH'
+  if ! pid=$(ssh "$HOST" "cat > '$START_SCRIPT' && flock --close '$LAUNCH_LOCK' bash '$START_SCRIPT' '$JOBS' '$HOST' '$OUT_DIR' '$LOGS' '$JOB_RECORD' '$RUN_ID' '$RUNNER' '$LOGS/$job.out' '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$GATE' </dev/null" <<'SH'
 jobs=$1
 host=$2
 out=$3
@@ -334,6 +341,7 @@ log=$8
 exit_file=$9
 done_file=${10}
 pid_file=${11}
+gate=${12}
 
 for name in timing full; do
   old="$jobs/$name.record"
@@ -342,7 +350,7 @@ for name in timing full; do
   old_runner=$(grep '^runner=' "$old" | cut -d= -f2- || true)
   [ -n "$old_pid" ] && [ -n "$old_runner" ] || continue
   if kill -0 "$old_pid" 2>/dev/null &&
-      tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null | grep -Fq -- "$old_runner"; then
+      ps -ww -p "$old_pid" -o args= 2>/dev/null | grep -Fq -- "$old_runner"; then
     echo "refusing launch: $host runner $old_pid for $name is still alive" >&2
     exit 1
   fi
@@ -352,14 +360,23 @@ if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then
   exit 1
 fi
 mkdir -p "$out" "$logs" "$jobs" || exit 1
-rm -f "$exit_file" "$done_file" "$pid_file" "$log"
+rm -f "$exit_file" "$done_file" "$pid_file" "$log" "$gate"
+tmp="$record.$run_id.tmp"
 setsid bash "$runner" </dev/null >"$log" 2>&1 &
 pid=$!
-echo "$pid" > "$pid_file"
-tmp="$record.$run_id.tmp"
+abort() {
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  kill -TERM "$pid" 2>/dev/null || true
+  rm -f "$tmp" "$gate"
+  echo "$1" >&2
+  exit 1
+}
+echo "$pid" > "$pid_file" || abort "could not write $pid_file"
 printf 'run_id=%s\nout_dir=%s\nlog=%s\nrunner=%s\npid=%s\nexit=%s\ndone=%s\n' \
-  "$run_id" "$out" "$log" "$runner" "$pid" "$exit_file" "$done_file" > "$tmp"
-mv "$tmp" "$record"
+  "$run_id" "$out" "$log" "$runner" "$pid" "$exit_file" "$done_file" > "$tmp" \
+  || abort "could not write $tmp"
+mv "$tmp" "$record" || abort "could not publish $record"
+touch "$gate" || abort "could not release the start gate $gate"
 echo "$pid"
 SH
   ); then
@@ -376,6 +393,7 @@ SH
   echo "  check with: ARM=$ARM scripts/issue-346-arms.sh $job check"
 }
 
+main() {
 case "$job" in
   timing|full) ;;
   *) usage ;;
@@ -440,3 +458,8 @@ case "$action" in
     echo "fetched $job outputs into $destination" ;;
   *) usage ;;
 esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

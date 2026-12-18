@@ -39,13 +39,13 @@ from pathlib import Path
 
 import torch
 
-from tadabur import exposure
+from tadabur import exposure, tlog_schedule
 from tadabur.shard_reader import parse_shard_spec
 from tadabur.tlog_index import sha256_file
-from tadabur.tlog_schedule import SCHEDULE_PATH
 from training import augmentation
 from training import distill_mixed
 from training import distill_train as dt
+from training import tlog_label_run
 from training import tlog_labels as tl
 from training.augmentation import RECIPE_VERSION
 from training.frame_manifest import FILENAME as FRAME_MANIFEST_NAME
@@ -53,6 +53,10 @@ from training.frame_manifest import frame_manifest, write_frame_manifest
 
 #: The committed arm files, read at call time so a test can point the driver at a copy.
 ARMS_DIR = Path(__file__).parent / "arms"
+#: The arms' frozen shard schedule: ``tlog.training.v2`` walked in the round-2 schedule's
+#: shard order (``tlog_schedule.SEED``), the walk the #342 label set was cut on. The legacy
+#: schedule stays beside it, frozen for the round-2 pool.
+SCHEDULE_PATH = Path(__file__).parent.parent / "tadabur" / "tlog" / "training_schedule.v2.json"
 #: The arms the driver runs. The file set is the list, and it is what ``keeper_export`` also
 #: names a NAS folder by, so a name cannot walk out of the checkpoint root.
 ARM_NAMES = tuple(sorted(path.stem for path in ARMS_DIR.glob("*.json")))
@@ -130,6 +134,42 @@ def _label_hop_samples(manifest: dict) -> int | None:
 def _walk_rows(manifest: dict) -> int | None:
     value = (manifest.get("inputs") or {}).get("walk_rows")
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _check_label_walk(manifest_path: Path, manifest: dict) -> None:
+    """Refuse an arm schedule whose walk is not the label set's recorded frozen walk.
+
+    The label set records the digest of the schedule it was cut on and the row set's digest;
+    the arm schedule must be for those rows and its shards, width and seed must replay the
+    frozen schedule's order, so the first ``walk_rows`` rows are the labelled prefix.
+    """
+    inputs = manifest.get("inputs") or {}
+    if inputs.get("row_set") != tl.PROVENANCE_SLICE:
+        raise SystemExit(
+            f"the label set {manifest_path} labels {inputs.get('row_set')!r}, not "
+            f"{tl.PROVENANCE_SLICE!r}"
+        )
+    schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
+    if schedule.rows_sha256 != inputs.get("rows_sha256"):
+        raise SystemExit(
+            f"the arm schedule {SCHEDULE_PATH} is for rows {schedule.rows_sha256}, not the "
+            f"label set's {inputs.get('rows_sha256')}: the labels and the walk are different "
+            "populations"
+        )
+    frozen = tlog_schedule.read_schedule(tlog_schedule.SCHEDULE_PATH)
+    expected = tlog_label_run._schedule_sha256(frozen)
+    if inputs.get("schedule_sha256") != expected:
+        raise SystemExit(
+            f"the label set {manifest_path} records schedule {inputs.get('schedule_sha256')!r}, "
+            f"not the committed round-2 schedule's {expected}: the labelled walk cannot be "
+            "reproduced from this checkout"
+        )
+    if (schedule.seed, schedule.interleave_width, schedule.shards) != (
+            frozen.seed, frozen.interleave_width, frozen.shards):
+        raise SystemExit(
+            f"the arm schedule {SCHEDULE_PATH} walks the shards in another order than the "
+            f"label set's {manifest_path}: the arms must replay the labelled walk"
+        )
 
 
 def build_config(
@@ -222,6 +262,9 @@ def build_config(
             manifest = tl.read_label_manifest(label_set)
         except ValueError as error:
             raise SystemExit(f"{label_set}: {error}") from None
+
+    if manifest is not None:
+        _check_label_walk(label_set, manifest)
 
     walk_rows = record["walk_rows"]
     if walk_rows > LABELLED_WALK_ROWS:

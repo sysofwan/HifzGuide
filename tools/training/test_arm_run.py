@@ -54,20 +54,24 @@ from __future__ import annotations
 import gzip
 import json
 from argparse import Namespace
+from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from tadabur import exposure  # noqa: E402
+from tadabur import exposure, tlog_pool, tlog_schedule  # noqa: E402
 from tadabur.shard_reader import parse_shard_spec  # noqa: E402
+from tadabur.tlog_fresh import load_training_v2_rows, training_v2_use  # noqa: E402
 from tadabur.tlog_index import sha256_file  # noqa: E402
-from tadabur.tlog_schedule import SCHEDULE_PATH  # noqa: E402
 from training import arm_run  # noqa: E402
+from training.arm_run import SCHEDULE_PATH  # noqa: E402
 from training import augmentation as aug  # noqa: E402
 from training import distill_mixed as dm  # noqa: E402
 from training import distill_train as dt  # noqa: E402
+from training import tlog_label_run  # noqa: E402
 from training import perturbation as pt  # noqa: E402
 from training import tlog_labels as tl  # noqa: E402
 from training.test_augmentation import _pool  # noqa: E402
@@ -169,9 +173,18 @@ def _arm_files(tmp_path, *, steps=None, label_ce_weight=None, **overrides) -> tu
     return arms, h448
 
 
-def _label_set(tmp_path, *, walk_rows=1_000, hop_samples=HOP_SAMPLES) -> Path:
-    """A label set under ``tmp_path / "set"`` that declares its walk and its window hop."""
-    inputs = {**INPUTS, "walk_rows": walk_rows}
+def _label_set(tmp_path, *, walk_rows=1_000, hop_samples=HOP_SAMPLES,
+               schedule_sha256=None) -> Path:
+    """A label set under ``tmp_path / "set"`` that declares its walk, schedule and hop."""
+    schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
+    frozen = tlog_schedule.read_schedule(tlog_schedule.SCHEDULE_PATH)
+    inputs = {
+        **INPUTS,
+        "rows_sha256": schedule.rows_sha256,
+        "walk_rows": walk_rows,
+        "schedule_sha256": (schedule_sha256 if schedule_sha256 is not None
+                            else tlog_label_run._schedule_sha256(frozen)),
+    }
     if hop_samples is not None:
         inputs["window"] = {"seconds": 5.0, "hop_samples": hop_samples}
     return _write(tmp_path / "set", inputs=inputs)
@@ -603,3 +616,73 @@ def test_a_timed_run_reports_the_row_projection_and_its_provisional_values(
     assert report["tlog_rows_per_step"] == 1.5  # 300 consumed rows over 200 steps
     assert report["projected_walk_rows"] == 1_500
     assert report["provisional"] == {"steps": 1_000, "label_ce_weight": weight}
+
+
+_LABEL_MANIFEST = (Path(__file__).parent / "label_run" / "2026-12-07-full-r2"
+                   / "labels.manifest.json")
+
+
+def test_the_committed_arm_schedule_is_the_labelled_v2_walk():
+    """Cheap binding of the committed arm schedule to the v2 use, the round-2 shard order
+    and the #342 label manifest; full regeneration is the slow test below."""
+    schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
+    frozen = tlog_schedule.read_schedule(tlog_schedule.SCHEDULE_PATH)
+    manifest = json.loads(_LABEL_MANIFEST.read_text(encoding="utf-8"))
+    use = exposure.load_registry().row_sets[exposure.TLOG_TRAINING_V2]
+
+    assert (schedule.count, schedule.rows_sha256) == (
+        378_540, "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94")
+    assert (schedule.seed, schedule.interleave_width) == (
+        "round2-tlog-shards-2026-10", 8)
+    assert (schedule.overlay_commit, schedule.count, schedule.rows_sha256) == (
+        use.overlay_commit, use.count, use.rows_sha256)
+    assert schedule.rows_sha256 == manifest["inputs"]["rows_sha256"]
+    assert (schedule.seed, schedule.interleave_width, schedule.shards) == (
+        frozen.seed, frozen.interleave_width, frozen.shards)
+    assert tlog_label_run._schedule_sha256(frozen) == manifest["inputs"]["schedule_sha256"]
+
+
+@pytest.mark.slow
+def test_the_arm_schedule_walks_the_label_sets_recorded_prefix_byte_for_byte(tmp_path):
+    """The arms' schedule walks ``tlog.training.v2`` in the round-2 shard order the #342
+    label set was cut on, and regenerates byte-for-byte from the verified v2 use."""
+    rows = load_training_v2_rows()
+    use = training_v2_use()
+    expected = tlog_schedule.build_schedule(rows, use, seed=tlog_schedule.SEED)
+    assert (expected.count, expected.rows_sha256) == (
+        378_540, "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94")
+    assert (expected.seed, expected.interleave_width) == (
+        "round2-tlog-shards-2026-10", 8)
+    assert (expected.overlay_commit, expected.count, expected.rows_sha256) == (
+        use.overlay_commit, use.count, use.rows_sha256)
+
+    path = tmp_path / "schedule.json"
+    tlog_schedule.write_schedule(expected, path)
+    assert SCHEDULE_PATH.read_bytes() == path.read_bytes()
+    assert tlog_schedule.read_schedule(SCHEDULE_PATH) == expected
+
+    manifest = json.loads(_LABEL_MANIFEST.read_text(encoding="utf-8"))
+    prefix = list(islice(tlog_schedule.interleave_order(rows, expected),
+                         manifest["inputs"]["walk_rows"]))
+    assert len(prefix) == manifest["inputs"]["walk_rows"] == 149_543
+    assert tlog_pool.rows_digest(prefix) == manifest["inputs"]["labelled_rows_sha256"]
+
+
+def test_the_config_refuses_a_schedule_in_another_shard_order(tmp_path, monkeypatch):
+    schedule = tlog_schedule.read_schedule(SCHEDULE_PATH)
+    bad_path = tmp_path / "bad_schedule.json"
+    tlog_schedule.write_schedule(replace(schedule, shards=tuple(reversed(schedule.shards))),
+                                 bad_path)
+    monkeypatch.setattr(arm_run, "SCHEDULE_PATH", bad_path)
+
+    with pytest.raises(SystemExit, match="another order"):
+        _build(tmp_path, "labels_sukun",
+               file_overrides={"tlog_schedule_sha256": sha256_file(bad_path)})
+
+
+def test_the_config_refuses_a_label_set_cut_on_another_schedule(tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    with pytest.raises(SystemExit, match="records schedule"):
+        _build(tmp_path, "labels_sukun",
+               label_set=_label_set(other, schedule_sha256="0" * 64))

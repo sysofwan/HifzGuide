@@ -32,7 +32,8 @@ the sukun CE at ~30 nats and clips the gradient every step in the 2026-12-18 tim
 The margin is 8: ``sigmoid(-8) ≈ 3.4e-4`` is below the smallest locked gate, shutting the
 gate on every frame, and the fold perturbation ``log1p(exp(-8)) ≈ 3.4e-4`` nats leaves the
 fixture's letter/haraka decode unchanged, while keeping the logit in float32's steppable
-range and the CE unsaturated.
+range. It lowers the initial sukun CE floor from ~30 to ~8 nats; desaturation is left to
+the 600-step timing (window 500-600).
 
 Usage::
 
@@ -57,7 +58,9 @@ HEAD_BIAS = f"{HEAD_PREFIX}.bias"
 # How far below blank the new class starts: ``sigmoid(-8) ≈ 3.4e-4`` is below the smallest
 # locked gate ``tau_s = 0.0025``, keeping the gate shut at step 0; the fold shifts blank by
 # ``log1p(exp(-8)) ≈ 3.4e-4`` nats, so fixture decode is unchanged but near-ties within
-# that gap can flip. ``-30`` saturated the sukun CE at ~30 nats and clipped every step.
+# that gap can flip. ``-30`` started the sukun CE at ~30 nats and clipped every step;
+# margin 8 lowers the initial floor to ~8 nats, leaving desaturation to the 600-step
+# timing (window 500-600).
 SUKUN_MARGIN = 8.0
 
 

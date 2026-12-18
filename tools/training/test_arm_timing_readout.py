@@ -359,6 +359,31 @@ def _copy_snapshot(tmp_path: Path) -> Path:
     return root
 
 
+def _refresh_timing_loss_summaries(arm_dir: Path) -> None:
+    timing_path = arm_dir / "timing.json"
+    timing = json.loads(timing_path.read_text(encoding="utf-8"))
+    rows = _records_at(arm_dir.parent, arm_dir.name)
+    for summary_key, window in (
+        ("loss_magnitudes", None),
+        ("loss_window_100_200", (100, 200)),
+    ):
+        summary = timing.get(summary_key)
+        if not isinstance(summary, dict):
+            continue
+        selected = rows if window is None else [
+            row for row in rows if window[0] <= row["step"] <= window[1]
+        ]
+        summary["n_steps"] = len(selected)
+        for field in list(summary):
+            if field == "n_steps":
+                continue
+            if field.startswith("label_frames_"):
+                summary[field] = sum(row.get(field) or 0 for row in selected)
+            else:
+                summary[field] = _mean(selected, field)
+    timing_path.write_text(json.dumps(timing, indent=2) + "\n", encoding="utf-8")
+
+
 def _rewrite_logit_loss(arm_dir: Path, updates: dict[int, float]) -> None:
     path = arm_dir / "metrics.jsonl"
     rows = [
@@ -370,6 +395,7 @@ def _rewrite_logit_loss(arm_dir: Path, updates: dict[int, float]) -> None:
             row["logit_loss"] = updates[row["step"]]
     path.write_text(
         "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+    _refresh_timing_loss_summaries(arm_dir)
 
 
 def test_rb_rails_use_exact_decimal_gaps_at_equality_and_fail_over_limit(tmp_path):
@@ -399,6 +425,17 @@ def test_weighted_arm_rejects_swapped_in_weight_1_artifacts(tmp_path, arm):
     shutil.rmtree(root / arm)
     shutil.copytree(root / "labels_sukun", root / arm)
     with pytest.raises(ValueError, match="label_ce_weight"):
+        readout.render_readout_600(root)
+
+
+@pytest.mark.parametrize("arm", [W05, W025])
+def test_weighted_arm_rejects_metrics_only_swap(tmp_path, arm):
+    root = _copy_snapshot(tmp_path)
+    shutil.copyfile(
+        root / "labels_sukun" / "metrics.jsonl",
+        root / arm / "metrics.jsonl",
+    )
+    with pytest.raises(ValueError, match="metrics disagree with timing.json"):
         readout.render_readout_600(root)
 
 

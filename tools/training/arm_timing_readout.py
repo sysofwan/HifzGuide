@@ -194,6 +194,45 @@ def validate_logged_steps(
         )
 
 
+def validate_metrics_against_timing(
+    records: list[dict],
+    timing: dict,
+    arm_dir: Path = Path("."),
+) -> None:
+    summaries = (
+        ("loss_magnitudes", None),
+        ("loss_window_100_200", (100, 200)),
+    )
+    for summary_key, window in summaries:
+        summary = timing.get(summary_key)
+        if not isinstance(summary, dict):
+            raise ValueError(f"{arm_dir}: timing.json has no {summary_key} summary")
+        rows = records if window is None else _in_window(records, window)
+        if summary.get("n_steps") != len(rows):
+            raise ValueError(
+                f"{arm_dir}: timing.json {summary_key} n_steps has "
+                f"{summary.get('n_steps')!r}, metrics give {len(rows)}"
+            )
+        for field, expected in summary.items():
+            if field == "n_steps":
+                continue
+            if field.startswith("label_frames_"):
+                actual = sum(record.get(field) or 0 for record in rows)
+                matches = actual == expected
+            else:
+                actual = _mean(rows, field)
+                matches = (
+                    actual is not None
+                    and isinstance(expected, (int, float))
+                    and math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9)
+                )
+            if not matches:
+                raise ValueError(
+                    f"{arm_dir}: metrics disagree with timing.json {summary_key}: "
+                    f"{field} has {expected!r}, metrics give {actual!r}"
+                )
+
+
 _UNSET = object()
 
 
@@ -245,6 +284,7 @@ def summarize_arm(
     records = _load_records(arm_dir)
     steps = timing["steps"]
     validate_logged_steps(records, steps, config.get("log_every", LOGGED_STEP_INTERVAL))
+    validate_metrics_against_timing(records, timing, arm_dir)
     elapsed_s = timing["elapsed_s"]
     steps_per_s = steps / elapsed_s
     rows_per_step = _consumed_rows(arm_dir) / steps

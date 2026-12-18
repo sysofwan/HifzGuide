@@ -73,7 +73,14 @@ TIMING_MECHANICS = (
 )
 
 #: The metrics terms the timing report summarises for #345's `label_ce_weight` proposal.
-LOSS_TERMS = ("logit_loss", "sukun_ce_loss", "kl_tlog", "kl_tadabur")
+LOSS_TERMS = ("logit_loss", "sukun_ce_loss", "kl_tlog", "kl_tadabur",
+              "label_ce_sub", "label_ce_sukun", "label_ce_blank")
+
+#: The per-term frame counts the 100-200 window sums so its means stay interpretable.
+LABEL_FRAME_TERMS = ("label_frames_sub", "label_frames_sukun", "label_frames_blank")
+
+#: The timing steps #345's label_ce_weight rule reads, inclusive.
+LOSS_WINDOW = (100, 200)
 
 #: The arms the owner dropped. ``labels`` stays in ``tlog_labels.ARM_TERMS`` because the
 #: format's locked tests read the table, but no arm file ships for it.
@@ -304,6 +311,7 @@ def build_config(
             augment=augmentation.recipe_record(),
             noise_pool=str(pool),
             num_workers=1,
+            log_every=10,
             seed=record["seed"],
             temperature=record["temperature"],
             nonblank_weight=record["nonblank_weight"],
@@ -371,21 +379,46 @@ def _measured_rows(out_dir: Path) -> int:
         return sum(1 for line in handle if line.strip())
 
 
-def _loss_magnitudes(out_dir: Path) -> dict:
-    """Mean per-step KL and CE over the timed prefix, for #345's label_ce_weight proposal."""
+def _numeric(value: object) -> bool:
+    """True for a logged number, refusing bools and null/absent terms."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _step_records(out_dir: Path) -> list[dict]:
+    """The logged train-step records, excluding validation rows."""
     path = Path(out_dir) / dt.METRICS_FILENAME
     if not path.is_file():
-        return {"n_steps": 0}
-    steps = [record for record in (
+        return []
+    return [record for record in (
         json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
     ) if "total" in record]
-    magnitudes = {"n_steps": len(steps)}
+
+
+def _loss_summary(records: list[dict], frame_terms: tuple[str, ...] = ()) -> dict:
+    """Plain means of the logged loss terms (nulls skipped) and optional frame totals."""
+    summary = {"n_steps": len(records)}
     for term in LOSS_TERMS:
-        values = [record[term] for record in steps
-                  if isinstance(record.get(term), (int, float))]
+        values = [record[term] for record in records if _numeric(record.get(term))]
         if values:
-            magnitudes[term] = sum(values) / len(values)
-    return magnitudes
+            summary[term] = sum(values) / len(values)
+    for term in frame_terms:
+        values = [record[term] for record in records if _numeric(record.get(term))]
+        if values:
+            summary[term] = sum(values)
+    return summary
+
+
+def _loss_magnitudes(out_dir: Path) -> dict:
+    """Mean per-step KL and CE over the timed prefix, for #345's label_ce_weight proposal."""
+    return _loss_summary(_step_records(out_dir))
+
+
+def _loss_window(out_dir: Path) -> dict:
+    """The same summary over timing steps 100-200, plus the frames each term covers."""
+    start, end = LOSS_WINDOW
+    records = [record for record in _step_records(out_dir)
+               if _numeric(record.get("step")) and start <= record["step"] <= end]
+    return _loss_summary(records, LABEL_FRAME_TERMS)
 
 
 def _record_timing(out_dir: Path, args: argparse.Namespace, config: dt.TrainConfig) -> dict:
@@ -409,6 +442,7 @@ def _record_timing(out_dir: Path, args: argparse.Namespace, config: dt.TrainConf
     report["mechanics_sha256"] = mechanics_digest(load_arm(args.arm))
     report.update(walk_projection(rows_read, ran, config.steps))
     report["loss_magnitudes"] = _loss_magnitudes(out_dir)
+    report["loss_window_100_200"] = _loss_window(out_dir)
     if args.provisional_steps is not None or args.provisional_label_ce_weight is not None:
         report["provisional"] = {"steps": args.provisional_steps,
                                  "label_ce_weight": args.provisional_label_ce_weight}

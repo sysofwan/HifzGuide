@@ -610,6 +610,82 @@ def sukun_frame_ce(
     return F.cross_entropy(student_logits.float()[label_mask], labelled)
 
 
+#: The label kinds the per-term CE splits the labeller's frames into.
+LABEL_KINDS = ("sub", "sukun", "blank")
+
+
+@dataclass(frozen=True)
+class LabelCeTerms:
+    """The pooled label CE split by label kind: mean per kind and its frame count.
+
+    A kind with no labelled frames in the batch has ``None`` for its mean (never 0.0) and
+    a zero count. The pooled :func:`sukun_frame_ce` is the frame-weighted mean of the
+    three means.
+    """
+
+    ce_sub: float | None
+    frames_sub: int
+    ce_sukun: float | None
+    frames_sukun: int
+    ce_blank: float | None
+    frames_blank: int
+
+    def as_dict(self) -> dict:
+        return {
+            "label_ce_sub": _round_or_none(self.ce_sub, 5),
+            "label_ce_sukun": _round_or_none(self.ce_sukun, 5),
+            "label_ce_blank": _round_or_none(self.ce_blank, 5),
+            "label_frames_sub": self.frames_sub,
+            "label_frames_sukun": self.frames_sukun,
+            "label_frames_blank": self.frames_blank,
+        }
+
+
+@torch.no_grad()
+def label_ce_by_term(
+    student_logits: torch.Tensor,
+    labels: torch.Tensor,
+    label_mask: torch.Tensor,
+) -> LabelCeTerms:
+    """The labeller's frame CE split into sub / sukun / blank, for logging only.
+
+    Runs on detached logits under ``no_grad`` so it never touches the objective or its
+    gradient. A label's kind is its student class id: ``SUKUN_ID`` (43) is sukun,
+    ``BLANK_ID`` (0) is blank and anything else under the mask is a substitution. A 43-way
+    head has no sukun frames, and a batch with nothing labelled has no terms at all.
+
+    ``student_logits``, ``labels`` and ``label_mask`` are already validated by the pooled
+    :func:`sukun_frame_ce` on the same step. The labelled targets are selected once; the
+    three kind masks stay frame-sized (no per-kind boolean compaction, which would
+    synchronise the device), and only the counts and means cross to the host in one
+    transfer so logging costs no per-term device synchronisation.
+    """
+    labelled = labels[label_mask]
+    per_frame = F.cross_entropy(
+        student_logits.detach().float()[label_mask], labelled, reduction="none"
+    )
+    kinds = (
+        (labelled != BLANK_ID) & (labelled != SUKUN_ID),
+        labelled == SUKUN_ID,
+        labelled == BLANK_ID,
+    )
+    counts = torch.stack([mask.sum() for mask in kinds]).to(per_frame.dtype)
+    sums = torch.stack([torch.where(mask, per_frame, 0.0).sum() for mask in kinds])
+    means = sums / counts.clamp_min(1)
+    host = torch.stack([counts, means]).cpu().tolist()
+
+    terms = []
+    for frames, mean in zip(*host):
+        count = int(frames)
+        terms.append((float(mean) if count else None, count))
+    (ce_sub, frames_sub), (ce_sukun, frames_sukun), (ce_blank, frames_blank) = terms
+    return LabelCeTerms(
+        ce_sub=ce_sub, frames_sub=frames_sub,
+        ce_sukun=ce_sukun, frames_sukun=frames_sukun,
+        ce_blank=ce_blank, frames_blank=frames_blank,
+    )
+
+
 @dataclass(frozen=True)
 class BreakoutStats:
     """How far a blank-collapsed student is from emitting phonemes at all.
@@ -755,8 +831,16 @@ class DistillLossOutput:
     ctc_loss: float | None
     feature_cosine: float | None
     stats: AgreementStats
+    label_ce_terms: LabelCeTerms | None = None
 
     def as_dict(self) -> dict:
+        if self.label_ce_terms is None:
+            label_terms = {
+                **{f"label_ce_{kind}": None for kind in LABEL_KINDS},
+                **{f"label_frames_{kind}": None for kind in LABEL_KINDS},
+            }
+        else:
+            label_terms = self.label_ce_terms.as_dict()
         return {
             "total": float(self.total.detach()),
             # None, not 0.0, for a term that was not computed. For MSE and CTC zero IS the
@@ -768,6 +852,7 @@ class DistillLossOutput:
             "sukun_ce_loss": _round_or_none(self.sukun_ce_loss, 5),
             "ctc_loss": _round_or_none(self.ctc_loss, 5),
             "feature_cosine": _round_or_none(self.feature_cosine, 4),
+            **label_terms,
             **self.stats.as_dict(),
         }
 
@@ -781,6 +866,7 @@ def distillation_loss(
     config: DistillLossConfig = DistillLossConfig(),
     labels: torch.Tensor | None = None,
     label_mask: torch.Tensor | None = None,
+    log_label_terms: bool = False,
 ) -> DistillLossOutput:
     """The objective: frame-weighted logit KL, plus any ablation term switched on.
 
@@ -790,6 +876,8 @@ def distillation_loss(
     A 44-class student's KL is taken on folded posteriors (sukun into blank); a 43-class
     one takes the plain KL, byte for byte as before. ``labels`` and ``label_mask`` are the
     labeller's frame labels, required exactly when ``config.sukun_ce_weight`` is non-zero.
+    ``log_label_terms`` computes the per-kind CE split for a step that will be serialised;
+    the default leaves the six per-term fields null and skips that pass.
     """
     if config.sukun_ce_weight and (labels is None or label_mask is None):
         raise ValueError(
@@ -840,8 +928,13 @@ def distillation_loss(
         sukun_ce = sukun_frame_ce(student_logits, labels, label_mask)
         total = total + config.sukun_ce_weight * sukun_ce
         sukun_ce_value = float(sukun_ce.detach())
+        label_terms = (
+            label_ce_by_term(student_logits, labels, label_mask)
+            if log_label_terms else None
+        )
     else:
         sukun_ce_value = None
+        label_terms = None
 
     if config.ctc_weight:
         ctc = ctc_anchor_loss(student_logits, teacher_logits)
@@ -859,4 +952,5 @@ def distillation_loss(
         ctc_loss=ctc_value,
         feature_cosine=cosine,
         stats=agreement_stats(student_logits, teacher_logits, config.confirm_timesteps),
+        label_ce_terms=label_terms,
     )

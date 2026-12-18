@@ -1,0 +1,83 @@
+{
+  "preset": "h448",
+  "audio_root": "/root/quant_subset/clips",
+  "out_dir": "/root/scratch/issue-346-arms/labels_sukun/timing",
+  "steps": 20000,
+  "batch_size": 32,
+  "grad_accum": 1,
+  "learning_rate": 5e-05,
+  "weight_decay": 0.01,
+  "warmup_steps": 500,
+  "cooldown_steps": 3000,
+  "max_grad_norm": 5.0,
+  "hop_seconds": 2.56,
+  "val_fraction": 0.02,
+  "stream_shards": "21-38,40-57,59-76,78-95,97-114,116-133,135-152,154-171,173-190,192-209,211-228,230-247,249-266,268-285,287-304,306-323,325-342,344-361,363-380,382-384",
+  "shuffle_buffer": 512,
+  "exposure_use": "clean_tlog.training",
+  "augment": {
+    "version": "aug94-mixture-v2",
+    "mixture": {
+      "clean": 0.3,
+      "noise": 0.35,
+      "reverb": 0.15,
+      "band_limit": 0.1,
+      "codec": 0.1
+    },
+    "snr_db": [
+      3.0,
+      20.0
+    ],
+    "rt60_s": [
+      0.2,
+      1.0
+    ],
+    "drr_db": 3.0,
+    "band_limit_rate": 8000,
+    "opus": [
+      "voip_8k_cutoff4000_20ms",
+      "voip_12k_cutoff4000_20ms",
+      "voip_16k_cutoff4000_20ms"
+    ],
+    "draw_seed": "random.Random('<seed + 2>:<shard>:<row>')",
+    "silent_noise": {
+      "floor_rms": 0.0001,
+      "draws": 8,
+      "redraw_seed": "random.Random('<seed + 2>:<shard>:<row>:<attempt>')",
+      "exhausted": "clean"
+    },
+    "noise_pool_sha256": "16c099d1099b43108dc1ab0ba7f4e0d3292cf6f17a268eee25f130621f5f574b"
+  },
+  "noise_pool": "/root/scratch/issue-346-arms/inputs/noise_pool.npz",
+  "num_workers": 1,
+  "log_every": 10,
+  "eval_every": 2000,
+  "save_every": 2000,
+  "eval_batches": 40,
+  "seed": 9494,
+  "logit_weight": 1.0,
+  "feature_weight": 0.0,
+  "ctc_weight": 0.0,
+  "hard_weight": 0.0,
+  "temperature": 2.0,
+  "nonblank_weight": 3.0,
+  "confirm_weight": 2.0,
+  "teacher_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+  "ema_decay": 0.999,
+  "mix": "tlog=24,tadabur=8",
+  "tlog_schedule": "/root/scratch/issue-346-arms/labels_sukun/runs/20261218T124926Z-11120/repo/tools/tadabur/tlog/training_schedule.v2.json",
+  "tlog_schedule_sha256": "a3cfc6433df57a87c1aa0afa390f8553b2ff693b36da0acada26e972711a9ea7",
+  "frame_manifest": "/root/scratch/issue-346-arms/labels_sukun/timing/frame_manifest.json",
+  "frame_manifest_sha256": "b55ea91f7189af480dfaea00c7f74783ce5bfe133467ab4ace56026773201a9a",
+  "tlog_after": "",
+  "tlog_after_sha256": "",
+  "arm": "labels_sukun",
+  "label_manifest": "/root/scratch/issue-342-labels/2026-12-07-full-r2/labels/labels.manifest.json",
+  "label_manifest_sha256": "55e1d9fce4726a311b17d12c2f885e58d05af70a14308b4be58b7a9777f967ad",
+  "label_run_id": "2026-12-07-full-r2",
+  "label_ce_weight": 1.0,
+  "initialisation": {
+    "init_from": "/root/scratch/issue-346-arms/inputs/h448/checkpoint.pt",
+    "init_weights": "live"
+  }
+}

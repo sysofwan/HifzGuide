@@ -1,0 +1,39 @@
+Loading weights:   0%|          | 0/816 [00:00<?, ?it/s]Loading weights: 100%|██████████| 816/816 [00:00<00:00, 8879.09it/s]
+[preflight] peak 11.05 GiB vs 15.0 GiB budget at batch 32 -- fits
+[setup] preset h448: StudentSpec(name='h448', hidden_size=448, intermediate_size=1792, num_attention_heads=7, num_hidden_layers=24, position_embeddings_type='rotary')
+[setup] arm labels_sukun: terms ['sub', 'sukun', 'blank'], 44-class head, label CE 1.0000
+Loading weights:   0%|          | 0/816 [00:00<?, ?it/s]Loading weights: 100%|██████████| 816/816 [00:00<00:00, 8851.42it/s]
+[setup] teacher 605.8M (frozen, bf16) @ 01a1ef9fbe40d144ef845101e89ff924aed3fef5
+[setup] student 116.3M trainable
+[setup] projector 2.8M (training only)
+[init] warm-started from /root/scratch/issue-346-arms/inputs/h448/checkpoint.pt (its step 40000, weights=live); fresh optimiser and schedule
+[setup] weight averaging on, decay 0.999
+[augment] aug94-mixture-v2: 458 noise recordings, codec lags {'voip_8k_cutoff4000_20ms': 1.586288836555405, 'voip_12k_cutoff4000_20ms': 1.5909973840623537, 'voip_16k_cutoff4000_20ms': 1.5856337084680712}
+[data] streaming shards 21-38,40-57,59-76,78-95,97-114,116-133,135-152,154-171,173-190,192-209,211-228,230-247,249-266,268-285,287-304,306-323,325-342,344-361,363-380,382-384 (one shard per worker on disk), 28 monitoring-only val windows from --audio-root (never streamed)
+[data] mixed stream: every 32-window batch is 24 tlog + 8 Tadabur; tlog schedule a3cfc6433df5 (/root/scratch/issue-346-arms/labels_sukun/runs/20261218T124926Z-11120/repo/tools/tadabur/tlog/training_schedule.v2.json), frame b55ea91f7189
+[training] 378540 rows, windows per clip: 3.3 at a 5.0 s window and a 2.5 s hop, 1247766 windows
+[    10/20000] loss 5.5294 kl 1.1602 feat    off ctc    off hard    off cos   off conf-agree 0.851 blank-margin +0.021 |g| 6.8* sukun 4.3691 (sub    off sukun 30.0770 blank 0.0845) | tlog-kl 1.2097 tadabur-kl 1.0083 tlog-blank 0.710 tadabur-blank 0.680
+[    20/20000] loss 6.8224 kl 1.0915 feat    off ctc    off hard    off cos   off conf-agree 0.848 blank-margin +0.003 |g| 9.8* sukun 5.7308 (sub    off sukun 30.0446 blank 0.0099) | tlog-kl 1.2542 tadabur-kl 0.6141 tlog-blank 0.711 tadabur-blank 0.707
+[    30/20000] loss 5.4966 kl 0.9395 feat    off ctc    off hard    off cos   off conf-agree 0.899 blank-margin +0.003 |g| 6.9* sukun 4.5570 (sub    off sukun 30.1173 blank 0.1596) | tlog-kl 1.1694 tadabur-kl 0.2833 tlog-blank 0.703 tadabur-blank 0.637
+[    40/20000] loss 8.4394 kl 0.8118 feat    off ctc    off hard    off cos   off conf-agree 0.919 blank-margin -0.001 |g| 9.6* sukun 7.6276 (sub    off sukun 30.2864 blank 0.0747) | tlog-kl 0.9320 tadabur-kl 0.4525 tlog-blank 0.735 tadabur-blank 0.673
+[    50/20000] loss 7.0947 kl 0.9950 feat    off ctc    off hard    off cos   off conf-agree 0.884 blank-margin +0.003 |g| 10.6* sukun 6.0997 (sub    off sukun 30.2079 blank 0.1600) | tlog-kl 1.2450 tadabur-kl 0.2664 tlog-blank 0.699 tadabur-blank 0.654
+[    60/20000] loss 12.3678 kl 1.1398 feat    off ctc    off hard    off cos   off conf-agree 0.902 blank-margin +0.020 |g| 13.5* sukun 11.2280 (sub    off sukun 30.0379 blank 0.1633) | tlog-kl 1.4179 tadabur-kl 0.3738 tlog-blank 0.722 tadabur-blank 0.601
+[    70/20000] loss 6.4506 kl 0.6354 feat    off ctc    off hard    off cos   off conf-agree 0.925 blank-margin +0.008 |g| 11.4* sukun 5.8152 (sub    off sukun 29.8053 blank 0.1589) | tlog-kl 0.7539 tadabur-kl 0.2650 tlog-blank 0.711 tadabur-blank 0.707
+[    80/20000] loss 9.8514 kl 0.8691 feat    off ctc    off hard    off cos   off conf-agree 0.894 blank-margin +0.016 |g| 18.6* sukun 8.9823 (sub    off sukun 29.6897 blank 0.1076) | tlog-kl 1.0313 tadabur-kl 0.4301 tlog-blank 0.710 tadabur-blank 0.592
+[augment] silent noise segment at (clean:clean-00355-of-00411, 186): 1 re-draw(s); this worker: 1 re-drawn, 0 left clean
+[    90/20000] loss 6.1111 kl 0.6866 feat    off ctc    off hard    off cos   off conf-agree 0.906 blank-margin +0.002 |g| 10.2* sukun 5.4245 (sub    off sukun 29.6751 blank 0.1408) | tlog-kl 0.8423 tadabur-kl 0.1897 tlog-blank 0.650 tadabur-blank 0.641
+[   100/20000] loss 8.9986 kl 0.7020 feat    off ctc    off hard    off cos   off conf-agree 0.892 blank-margin +0.003 |g| 16.9* sukun 8.2966 (sub    off sukun 29.5404 blank 0.2387) | tlog-kl 0.8461 tadabur-kl 0.2735 tlog-blank 0.691 tadabur-blank 0.656
+[   110/20000] loss 7.9959 kl 0.9163 feat    off ctc    off hard    off cos   off conf-agree 0.897 blank-margin +0.025 |g| 12.6* sukun 7.0796 (sub    off sukun 29.6259 blank 0.1237) | tlog-kl 1.0629 tadabur-kl 0.4557 tlog-blank 0.688 tadabur-blank 0.661
+[   120/20000] loss 4.8233 kl 0.7247 feat    off ctc    off hard    off cos   off conf-agree 0.891 blank-margin +0.021 |g| 9.6* sukun 4.0986 (sub    off sukun 29.1961 blank 0.0425) | tlog-kl 0.8970 tadabur-kl 0.2095 tlog-blank 0.729 tadabur-blank 0.654
+[   130/20000] loss 6.1716 kl 0.9577 feat    off ctc    off hard    off cos   off conf-agree 0.880 blank-margin +0.031 |g| 8.6* sukun 5.2139 (sub    off sukun 29.4708 blank 0.0826) | tlog-kl 1.2144 tadabur-kl 0.1761 tlog-blank 0.715 tadabur-blank 0.649
+[   140/20000] loss 10.3097 kl 0.8787 feat    off ctc    off hard    off cos   off conf-agree 0.884 blank-margin +0.016 |g| 19.0* sukun 9.4310 (sub 11.7719 sukun 28.9756 blank 0.1541) | tlog-kl 1.1123 tadabur-kl 0.1857 tlog-blank 0.697 tadabur-blank 0.660
+[   150/20000] loss 8.3096 kl 0.7933 feat    off ctc    off hard    off cos   off conf-agree 0.897 blank-margin +0.004 |g| 21.3* sukun 7.5164 (sub    off sukun 28.1993 blank 0.0917) | tlog-kl 0.9228 tadabur-kl 0.3879 tlog-blank 0.693 tadabur-blank 0.678
+[   160/20000] loss 5.6930 kl 0.5667 feat    off ctc    off hard    off cos   off conf-agree 0.911 blank-margin -0.004 |g| 13.9* sukun 5.1263 (sub 5.6424 sukun 27.8796 blank 0.2033) | tlog-kl 0.6121 tadabur-kl 0.4074 tlog-blank 0.687 tadabur-blank 0.736
+[   170/20000] loss 7.1130 kl 0.6368 feat    off ctc    off hard    off cos   off conf-agree 0.906 blank-margin -0.005 |g| 18.8* sukun 6.4762 (sub    off sukun 27.4033 blank 0.1346) | tlog-kl 0.7809 tadabur-kl 0.2282 tlog-blank 0.693 tadabur-blank 0.630
+[   180/20000] loss 5.5786 kl 0.6501 feat    off ctc    off hard    off cos   off conf-agree 0.894 blank-margin +0.004 |g| 18.1* sukun 4.9285 (sub    off sukun 26.3775 blank 0.1025) | tlog-kl 0.7553 tadabur-kl 0.3372 tlog-blank 0.705 tadabur-blank 0.697
+[   190/20000] loss 7.1726 kl 0.7295 feat    off ctc    off hard    off cos   off conf-agree 0.934 blank-margin +0.008 |g| 28.1* sukun 6.4430 (sub    off sukun 25.2366 blank 0.1259) | tlog-kl 0.8199 tadabur-kl 0.4588 tlog-blank 0.648 tadabur-blank 0.653
+[   200/20000] loss 5.6218 kl 0.8217 feat    off ctc    off hard    off cos   off conf-agree 0.905 blank-margin +0.027 |g| 31.3* sukun 4.8001 (sub    off sukun 22.6260 blank 0.0582) | tlog-kl 0.9784 tadabur-kl 0.3609 tlog-blank 0.681 tadabur-blank 0.669
+[timing] 200 steps in 356.2s = 0.562 steps/s -> 9.89h for 20000 steps
+[training] clean: 1814 rows, 1814 clips, 5406 windows, 15630.391 s of real audio
+[data] tadabur: 454 clips, 2119 windows, 5909.106 s of real audio
+[timing] 9.070 tlog rows/step -> 181,400 rows over 20,000 steps

@@ -290,3 +290,6 @@ tools/tadabur/aug_readout/restricted/
 tools/tadabur/deliberate_takes/**/*.wav
 !tools/tadabur/deliberate_takes/sites.jsonl
 !tools/tadabur/deliberate_takes/takes.jsonl
+# #346 arm timing runs: the committed per-step metrics logs are the readout's source-of-truth
+# (`*.jsonl` is ignored by default); checkpoints and audio stay on the box.
+!tools/training/arm_timing/**/metrics.jsonl

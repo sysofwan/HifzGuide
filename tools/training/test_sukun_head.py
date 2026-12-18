@@ -17,6 +17,7 @@ make an identity of decodes trivially true.
 from __future__ import annotations
 
 import ast
+import math
 from pathlib import Path
 
 import numpy as np
@@ -182,6 +183,11 @@ def test_the_sukun_logit_is_the_blank_logit_a_fixed_margin_below(base, expanded)
     assert torch.allclose(
         new[..., SUKUN_ID], old[..., PHONEME_PAD_ID] - SUKUN_MARGIN, atol=1e-3
     )
+
+
+def test_the_initial_sukun_gate_is_below_the_smallest_locked_gate():
+    """Margin 8: ``sigmoid(-8) ≈ 3.4e-4`` stays under the smallest ``tau_s`` (0.0025)."""
+    assert 1.0 / (1.0 + math.exp(SUKUN_MARGIN)) < min(TAU_S)
 
 
 def test_the_new_row_sits_far_below_the_winning_class_on_every_frame(base, expanded):

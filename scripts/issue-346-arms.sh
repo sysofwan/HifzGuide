@@ -17,16 +17,19 @@
 # a bundle on cuda-dev, hold /root/scratch/gpu.lock and run detached under setsid, so the job
 # survives the ssh session. Each launch gets its own run directory (`runs/<run-id>/` for the
 # checkout, runner script, log and done markers) and publishes `jobs/<job>.record` with the
-# actual output directory, pid and paths; `check` and `fetch` resolve from that record, and a
-# launch refuses while any recorded runner for the arm is still alive.
+# actual output directory, pid and paths; `check` and `fetch` resolve from that record. Staging
+# and the launch itself (active-run check, fresh output reservation, record publication and
+# `setsid`) are each one remote operation serialized by the arm's `launch.lock`, so two
+# overlapping launches cannot share an output directory or overwrite each other's record.
 #
 # `launch` verifies the staged inputs before starting anything: h448's checkpoint SHA-256
 # matches the arm file, the noise pool matches its committed record
 # (`training.augmentation.load_training_pool`), the label set matches the committed #342
 # record (the manifest path is the verified root's `labels.manifest.json`), and the
-# validation clip directory exists. `check` reports completion from the runner's recorded
-# exit status (zero plus `timing.json` for a timing run) and a terminal failure when the
-# recorded runner is gone without a completion record. `fetch` requires a completed
+# validation clip directory exists. `check` probes liveness and then the completion marker in
+# one remote call: it reports completion from the runner's recorded exit status (zero plus
+# `timing.json` for a timing run) and a terminal failure only when the recorded runner is gone
+# and no completion marker exists. `fetch` requires a completed
 # successful run before copying the timing report and its provenance/run files (never
 # checkpoints) plus the job log.
 set -euo pipefail
@@ -62,6 +65,7 @@ ARM_ROOT=$ROOT/$ARM
 JOBS=$ARM_ROOT/jobs
 JOB_RECORD=$JOBS/$job.record
 MIRROR=$ARM_ROOT/mirror.git
+LAUNCH_LOCK=$ARM_ROOT/launch.lock
 RUN_ID=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}
 RUN_ROOT=$ARM_ROOT/runs/$RUN_ID
 REPO=$RUN_ROOT/repo
@@ -120,29 +124,58 @@ check_numbers() {
 }
 
 stage_repo() {
-  local sha base
+  local sha base mode local_bundle
   sha=$(git -C "$REPO_DIR" rev-parse HEAD)
   REVISION=$sha
   remote "mkdir -p '$ARM_ROOT' '$RUN_ROOT'"
   base=$(remote "git -C '$MIRROR' rev-parse --verify -q refs/heads/staged" 2>/dev/null || true)
-  if [ "$base" != "$sha" ]; then
-    if [ -n "$base" ] && git -C "$REPO_DIR" merge-base --is-ancestor "$base" "$sha" 2>/dev/null; then
-      git -C "$REPO_DIR" bundle create - HEAD "^$base" | ssh "$HOST" "cat > '$BUNDLE'"
-      remote "git -C '$MIRROR' fetch -q '$BUNDLE' HEAD:refs/heads/staged" \
-        || { echo "could not fetch the staged increment onto $HOST" >&2; return 1; }
-    else
-      remote "rm -rf '$MIRROR' '$REPO' '$BUNDLE'"
-      git -C "$REPO_DIR" bundle create - HEAD | ssh "$HOST" "cat > '$BUNDLE'"
-      remote "git init -q --bare '$MIRROR' &&
-              git -C '$MIRROR' fetch -q '$BUNDLE' HEAD:refs/heads/staged" \
-        || { echo "could not seed the mirror on $HOST" >&2; return 1; }
+  if [ "$base" = "$sha" ]; then
+    if ! ssh "$HOST" "flock '$LAUNCH_LOCK' bash -s -- '$sha' '$MIRROR' '$REPO'" <<'SH'
+rm -rf "$3" && git clone -q --branch staged "$2" "$3" &&
+  test "$(git -C "$3" rev-parse HEAD)" = "$1"
+SH
+    then
+      echo "the box's clone is not $sha" >&2
+      return 1
     fi
-    remote "git -C '$MIRROR' symbolic-ref HEAD refs/heads/staged && rm -f '$BUNDLE'" \
-      || { echo "could not point the mirror's HEAD at the staged commit" >&2; return 1; }
+    return 0
   fi
-  remote "rm -rf '$REPO' && git clone -q --branch staged '$MIRROR' '$REPO' &&
-          test \"\$(git -C '$REPO' rev-parse HEAD)\" = '$sha'" \
-    || { echo "the box's clone is not $sha" >&2; return 1; }
+  local_bundle=$(mktemp "${TMPDIR:-/tmp}/issue-346-bundle.XXXXXX")
+  if [ -n "$base" ] && git -C "$REPO_DIR" merge-base --is-ancestor "$base" "$sha" 2>/dev/null; then
+    mode=incremental
+    git -C "$REPO_DIR" bundle create "$local_bundle" HEAD "^$base"
+  else
+    mode=full
+    git -C "$REPO_DIR" bundle create "$local_bundle" HEAD
+  fi
+  if ! ssh "$HOST" "cat > '$BUNDLE'" < "$local_bundle"; then
+    rm -f "$local_bundle"
+    echo "could not upload the bundle to $HOST:$BUNDLE" >&2
+    return 1
+  fi
+  rm -f "$local_bundle"
+  if ! ssh "$HOST" "flock '$LAUNCH_LOCK' bash -s -- '$sha' '$base' '$MIRROR' '$BUNDLE' '$REPO' '$mode'" <<'SH'
+if [ "$6" = incremental ] && ! git -C "$3" cat-file -e "$2^{commit}" 2>/dev/null; then
+  echo "the mirror lost $2 while staging $1; rerun the launch" >&2
+  exit 2
+fi
+if [ "$6" = incremental ]; then
+  git -C "$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
+else
+  rm -rf "$3" "$5" "$4"
+  git init -q --bare "$3" || exit 1
+  git -C "$3" fetch -q "$4" "+HEAD:refs/heads/staged" || exit 1
+fi
+git -C "$3" symbolic-ref HEAD refs/heads/staged || exit 1
+rm -f "$4"
+rm -rf "$5"
+git clone -q --branch staged "$3" "$5" || exit 1
+test "$(git -C "$5" rev-parse HEAD)" = "$1"
+SH
+  then
+    echo "could not stage $sha on $HOST" >&2
+    return 1
+  fi
 }
 
 check_inputs() {
@@ -259,33 +292,11 @@ load_record() {
   rec_done=$(record_field done)
 }
 
-runner_state() {
-  local pid=$1 runner=$2 state rc=0
-  state=$(remote "if kill -0 '$pid' 2>/dev/null && tr '\\0' ' ' < '/proc/$pid/cmdline' 2>/dev/null | grep -Fq '$runner'; then echo alive; else echo dead; fi") || rc=$?
-  if [ "$rc" -ne 0 ]; then return 2; fi
-  [ "$state" = alive ]
-}
-
-refuse_if_active() {
-  local name record_path rc state pid runner
-  for name in timing full; do
-    record_path=$JOBS/$name.record
-    RECORD=$(remote "if [ -f '$record_path' ]; then cat '$record_path'; else exit 3; fi" 2>/dev/null) && rc=0 || rc=$?
-    case "$rc" in
-      0) ;;
-      3) continue ;;
-      *) echo "FAIL: could not read $HOST:$record_path (ssh exit $rc)" >&2; return 1 ;;
-    esac
-    pid=$(record_field pid || true)
-    runner=$(record_field runner || true)
-    [ -n "$pid" ] && [ -n "$runner" ] || continue
-    state=0
-    runner_state "$pid" "$runner" || state=$?
-    case "$state" in
-      0) echo "refusing launch: $HOST runner $pid for $name is still alive" >&2; return 1 ;;
-      2) echo "FAIL: could not check $HOST runner state for $name" >&2; return 1 ;;
-    esac
-  done
+runner_probe() {
+  local pid=$1 runner=$2 done_file=$3 state rc=0
+  state=$(remote "if kill -0 '$pid' 2>/dev/null && tr '\\0' ' ' < '/proc/$pid/cmdline' 2>/dev/null | grep -Fq '$runner'; then echo alive; elif [ -f '$done_file' ]; then echo done; else echo dead; fi") || rc=$?
+  if [ "$rc" -ne 0 ]; then return 1; fi
+  printf '%s' "$state"
 }
 
 check_finished() {
@@ -310,17 +321,54 @@ check_finished() {
 }
 
 start_job() {
-  remote "mkdir -p '$OUT_DIR' '$LOGS' '$JOBS'
-          rm -f '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid' '$LOGS/$job.out'
-          setsid bash '$RUNNER' </dev/null >'$LOGS/$job.out' 2>&1 &
-          pid=\$!
-          echo \$pid > '$LOGS/$job.pid'
-          printf 'run_id=%s\nout_dir=%s\nlog=%s\nrunner=%s\npid=%s\nexit=%s\ndone=%s\n' '$RUN_ID' '$OUT_DIR' '$LOGS/$job.out' '$RUNNER' \"\$pid\" '$LOGS/$job.exit' '$LOGS/$job.done' > '$JOB_RECORD.tmp'
-          mv '$JOB_RECORD.tmp' '$JOB_RECORD'"
+  local pid
+  if ! pid=$(ssh "$HOST" "flock '$LAUNCH_LOCK' bash -s -- '$JOBS' '$HOST' '$OUT_DIR' '$LOGS' '$JOB_RECORD' '$RUN_ID' '$RUNNER' '$LOGS/$job.out' '$LOGS/$job.exit' '$LOGS/$job.done' '$LOGS/$job.pid'" <<'SH'
+jobs=$1
+host=$2
+out=$3
+logs=$4
+record=$5
+run_id=$6
+runner=$7
+log=$8
+exit_file=$9
+done_file=${10}
+pid_file=${11}
+
+for name in timing full; do
+  old="$jobs/$name.record"
+  [ -f "$old" ] || continue
+  old_pid=$(grep '^pid=' "$old" | cut -d= -f2- || true)
+  old_runner=$(grep '^runner=' "$old" | cut -d= -f2- || true)
+  [ -n "$old_pid" ] && [ -n "$old_runner" ] || continue
+  if kill -0 "$old_pid" 2>/dev/null &&
+      tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null | grep -Fq -- "$old_runner"; then
+    echo "refusing launch: $host runner $old_pid for $name is still alive" >&2
+    exit 1
+  fi
+done
+if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then
+  echo "out dir $host:$out is not empty: a timing run needs a fresh out dir" >&2
+  exit 1
+fi
+mkdir -p "$out" "$logs" "$jobs" || exit 1
+rm -f "$exit_file" "$done_file" "$pid_file" "$log"
+setsid bash "$runner" </dev/null >"$log" 2>&1 &
+pid=$!
+echo "$pid" > "$pid_file"
+tmp="$record.$run_id.tmp"
+printf 'run_id=%s\nout_dir=%s\nlog=%s\nrunner=%s\npid=%s\nexit=%s\ndone=%s\n' \
+  "$run_id" "$out" "$log" "$runner" "$pid" "$exit_file" "$done_file" > "$tmp"
+mv "$tmp" "$record"
+echo "$pid"
+SH
+  ); then
+    return 1
+  fi
   echo "job started on $HOST"
   echo "  arm:  $ARM"
   echo "  run:  $RUN_ID"
-  echo "  pid:  $(remote "cat '$LOGS/$job.pid'")"
+  echo "  pid:  $pid"
   echo "  log:  $HOST:$LOGS/$job.out"
   echo "  out:  $HOST:$OUT_DIR"
   echo "  done: $HOST:$LOGS/$job.done (exit in $LOGS/$job.exit; absent while running)"
@@ -339,35 +387,30 @@ read_arm_fields
 case "$action" in
   launch)
     check_numbers
-    refuse_if_active
-    if remote "test -d '$OUT_DIR' && [ -n \"\$(ls -A '$OUT_DIR')\" ]"; then
-      echo "out dir $HOST:$OUT_DIR is not empty: a timing run needs a fresh out dir" >&2
-      exit 1
-    fi
     stage_repo
     check_inputs
     write_runner
     start_job ;;
   check)
     load_record || exit 1
-    if remote "test -f '$rec_done'"; then
-      echo "done: $(remote "cat '$rec_done'")"
-      check_finished
-    else
-      state=0
-      runner_state "$rec_pid" "$rec_runner" || state=$?
-      case "$state" in
-        0)
-          echo "running (pid $rec_pid)"
-          remote "tail -n 3 '$rec_log' 2>/dev/null || true" ;;
-        1)
-          echo "FAIL: runner $rec_pid is not alive and $HOST:$rec_done is missing; the job ended without a completion record" >&2
-          exit 1 ;;
-        *)
-          echo "FAIL: could not check runner liveness on $HOST" >&2
-          exit 1 ;;
-      esac
-    fi ;;
+    if ! state=$(runner_probe "$rec_pid" "$rec_runner" "$rec_done"); then
+      echo "FAIL: could not check runner state on $HOST" >&2
+      exit 1
+    fi
+    case "$state" in
+      alive)
+        echo "running (pid $rec_pid)"
+        remote "tail -n 3 '$rec_log' 2>/dev/null || true" ;;
+      done)
+        echo "done: $(remote "cat '$rec_done'")"
+        check_finished ;;
+      dead)
+        echo "FAIL: runner $rec_pid is not alive and $HOST:$rec_done is missing; the job ended without a completion record" >&2
+        exit 1 ;;
+      *)
+        echo "FAIL: unexpected runner state '$state' on $HOST" >&2
+        exit 1 ;;
+    esac ;;
   fetch)
     [ -n "$destination" ] || usage
     load_record || exit 1

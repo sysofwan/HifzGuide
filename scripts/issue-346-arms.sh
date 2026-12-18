@@ -396,6 +396,7 @@ printf 'run_id=%s\nout_dir=%s\nlog=%s\nrunner=%s\npid=%s\nexit=%s\ndone=%s\n' \
   || abort "could not write $tmp"
 mv "$tmp" "$record" || abort "could not publish $record"
 touch "$gate" || abort "could not release the start gate $gate"
+trap - INT TERM HUP
 echo "$pid"
 SH
   ); then

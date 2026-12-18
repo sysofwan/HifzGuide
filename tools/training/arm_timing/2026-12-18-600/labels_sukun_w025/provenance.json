@@ -1,0 +1,55 @@
+{
+ "data_slices": [
+  {
+   "name": "audio_root",
+   "path": "/root/quant_subset/clips"
+  },
+  {
+   "name": "stream_shards",
+   "value": "21-38,40-57,59-76,78-95,97-114,116-133,135-152,154-171,173-190,192-209,211-228,230-247,249-266,268-285,287-304,306-323,325-342,344-361,363-380,382-384"
+  },
+  {
+   "name": "exposure_use",
+   "value": "clean_tlog.training"
+  },
+  {
+   "name": "mix",
+   "value": "tlog=24,tadabur=8"
+  },
+  {
+   "name": "tlog_schedule",
+   "path": "/root/scratch/issue-346-arms/labels_sukun/runs/20261218T162606Z-21334/repo/tools/tadabur/tlog/training_schedule.v2.json",
+   "sha256": "a3cfc6433df57a87c1aa0afa390f8553b2ff693b36da0acada26e972711a9ea7"
+  },
+  {
+   "name": "frame_manifest",
+   "path": "/root/scratch/issue-346-arms/labels_sukun/timing600-w025/frame_manifest.json",
+   "sha256": "b55ea91f7189af480dfaea00c7f74783ce5bfe133467ab4ace56026773201a9a"
+  },
+  {
+   "name": "label_set",
+   "path": "/root/scratch/issue-342-labels/2026-12-07-full-r2/labels/labels.manifest.json",
+   "sha256": "55e1d9fce4726a311b17d12c2f885e58d05af70a14308b4be58b7a9777f967ad"
+  },
+  {
+   "name": "label_run",
+   "run_id": "2026-12-07-full-r2",
+   "shards_sha256": "061f00dacd7ef71f6da18cf4cd9e8f3f2f6dbb3b5b089268834d3c5cc43f0821"
+  }
+ ],
+ "kind": "train",
+ "label_files": [],
+ "parents": [
+  {
+   "name": "h448",
+   "path": "/root/scratch/issue-346-arms/inputs/h448/checkpoint.pt",
+   "sha256": "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a"
+  },
+  {
+   "hub_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+   "name": "muaalem-base",
+   "path": "obadx/muaalem-model-v3_2"
+  }
+ ],
+ "source": "tlog"
+}

@@ -20,6 +20,7 @@ from training import arm_timing_readout as readout
 ROOT = Path(__file__).resolve().parent / "arm_timing" / "2026-12-18"
 ROOT_600 = ROOT.parent / "2026-12-18-600"
 W05 = readout.ARM_W05
+W025 = readout.ARM_W025
 
 
 def _records(arm: str) -> list[dict]:
@@ -245,11 +246,44 @@ def test_the_600_readout_is_the_rendering_of_the_committed_records():
     ).read_text(encoding="utf-8")
 
 
+def _assert_summary_row(text: str, weight: str, labels_rows: list[dict],
+                        control_rows: list[dict]) -> None:
+    window = [row for row in labels_rows if 500 <= row["step"] <= 600]
+    control_window = [row for row in control_rows if 500 <= row["step"] <= 600]
+    sukun = _mean(window, "label_ce_sukun")
+    gaps = [
+        Decimal(str(label_row["logit_loss"])) - Decimal(str(control_row["logit_loss"]))
+        for label_row, control_row in zip(window, control_window)
+    ]
+    mean_gap = sum(gaps, Decimal(0)) / Decimal(len(gaps))
+    last_gap = gaps[-1]
+    rb = (
+        "PASS"
+        if mean_gap <= Decimal("0.05") and last_gap <= Decimal("0.08")
+        else "FAIL"
+    )
+    nonblank_gap = 100 * (
+        _mean(window, "nonblank_agreement") - _mean(control_window, "nonblank_agreement")
+    )
+    expected = (
+        f"| {weight} | {'PASS' if sukun < 1.0 else 'FAIL'} | "
+        f"{mean_gap:.4f} | {last_gap:.4f} | {rb} | "
+        f"{nonblank_gap:+.2f} | {sukun:.4f} |"
+    )
+    lines = text.splitlines()
+    assert expected in lines, expected
+
+
 def test_the_600_readout_rendered_values_recompute_from_committed_inputs():
     text = (ROOT_600 / "readout.md").read_text(encoding="utf-8")
     _assert_rates_section(text, "## 2. Rates and step cap", ("control", "labels_sukun"))
     _assert_rates_section(text, "### 8.1 Rates and step cap", ("control", W05))
+    _assert_rates_section(text, "### 9.1 Rates and step cap", ("control", W025))
     control_rows = _records_at(ROOT_600, "control")
+    _assert_summary_row(
+        text, "1.0", _records_at(ROOT_600, "labels_sukun"), control_rows)
+    _assert_summary_row(text, "0.5", _records_at(ROOT_600, W05), control_rows)
+    _assert_summary_row(text, "0.25", _records_at(ROOT_600, W025), control_rows)
     _assert_evaluation(
         text,
         headings={
@@ -264,20 +298,28 @@ def test_the_600_readout_rendered_values_recompute_from_committed_inputs():
         labels_rows=_records_at(ROOT_600, "labels_sukun"),
         control_rows=control_rows,
     )
-    _assert_evaluation(
-        text,
-        headings={
-            "validity": "### 8.2 Validity: sukun CE over logged steps 500–600",
-            "rb": "### 8.3 R-b (the only stop rail): paired KL gap",
-            "reported": "### 8.4 Reported only",
-            "rule": "### 8.5 label_ce_weight (architect r13 rule) — reported only",
-            "table": "### 8.6 Logged steps 300–600: labels_sukun_w05 against the same control",
-        },
-        arm_label=W05,
-        column_label="w05",
-        labels_rows=_records_at(ROOT_600, W05),
-        control_rows=control_rows,
-    )
+    for section, arm, column_label in ((8, W05, "w05"), (9, W025, "w025")):
+        _assert_evaluation(
+            text,
+            headings={
+                "validity": (
+                    f"### {section}.2 Validity: sukun CE over logged steps 500–600"
+                ),
+                "rb": f"### {section}.3 R-b (the only stop rail): paired KL gap",
+                "reported": f"### {section}.4 Reported only",
+                "rule": (
+                    f"### {section}.5 label_ce_weight (architect r13 rule) — "
+                    "reported only"
+                ),
+                "table": (
+                    f"### {section}.6 Logged steps 300–600: {arm} against the same control"
+                ),
+            },
+            arm_label=arm,
+            column_label=column_label,
+            labels_rows=_records_at(ROOT_600, arm),
+            control_rows=control_rows,
+        )
 
     assert "**Validity:** mean sukun CE < 1.0 nat. Also report the first-half and second-half means." in text
     assert "**R-b (the only stop rail):** mean paired KL gap (labels_sukun − control) ≤ 0.05, and the step-600 gap ≤ 0.08." in text
@@ -285,7 +327,7 @@ def test_the_600_readout_rendered_values_recompute_from_committed_inputs():
 
 
 def test_summaries_and_exact_decimal_gaps_match_the_committed_arms():
-    for arm in ("control", "labels_sukun", W05):
+    for arm in ("control", "labels_sukun", W05, W025):
         summary = readout.summarize_arm(ROOT_600 / arm, readout.LOSS_WINDOW_600)
         assert summary.window.n_steps == 11
     labels = readout.summarize_arm(ROOT_600 / "labels_sukun", readout.LOSS_WINDOW_600)
@@ -312,7 +354,7 @@ def test_summaries_and_exact_decimal_gaps_match_the_committed_arms():
 
 def _copy_snapshot(tmp_path: Path) -> Path:
     root = tmp_path / "snapshot"
-    for arm in ("control", "labels_sukun", W05):
+    for arm in ("control", "labels_sukun", W05, W025):
         shutil.copytree(ROOT_600 / arm, root / arm)
     return root
 
@@ -351,10 +393,11 @@ def test_rb_rails_use_exact_decimal_gaps_at_equality_and_fail_over_limit(tmp_pat
     assert "| R-b (both) | — | — | FAIL |" in rb
 
 
-def test_w05_rejects_swapped_in_weight_1_artifacts(tmp_path):
+@pytest.mark.parametrize("arm", [W05, W025])
+def test_weighted_arm_rejects_swapped_in_weight_1_artifacts(tmp_path, arm):
     root = _copy_snapshot(tmp_path)
-    shutil.rmtree(root / W05)
-    shutil.copytree(root / "labels_sukun", root / W05)
+    shutil.rmtree(root / arm)
+    shutil.copytree(root / "labels_sukun", root / arm)
     with pytest.raises(ValueError, match="label_ce_weight"):
         readout.render_readout_600(root)
 

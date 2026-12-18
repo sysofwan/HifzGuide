@@ -26,6 +26,11 @@ ROOT = ARM_TIMING / "2026-12-18"
 ROOT_600 = ARM_TIMING / "2026-12-18-600"
 ARMS = ("control", "labels_sukun")
 ARM_W05 = "labels_sukun_w05"
+ARM_W025 = "labels_sukun_w025"
+WEIGHTED_EVALUATIONS = (
+    (8, ARM_W05, 0.5, "w05"),
+    (9, ARM_W025, 0.25, "w025"),
+)
 LABELLED_WALK_ROWS = 149_543
 WALK_MARGIN = 0.9
 LOSS_WINDOW = (100, 200)
@@ -411,6 +416,60 @@ class EvaluationHeadings:
     table: str
 
 
+@dataclass(frozen=True)
+class EvaluationMetrics:
+    weight: WeightRule
+    paired: PairedKlGap
+    halves: SukunCeHalves
+    sukun_mean: float | None
+    validity_pass: bool
+    mean_gap_pass: bool
+    step_gap_pass: bool
+    rb_pass: bool
+    mean_g_ratio: float | None
+    max_g_ratio: float | None
+    nonblank_gap: float | None
+    nonblank_flag: bool
+    blank_gap: float | None
+    teacher_blank_gap: float | None
+
+
+def _evaluation_metrics(labels: ArmSummary, control: ArmSummary) -> EvaluationMetrics:
+    window = LOSS_WINDOW_600
+    weight = weight_rule(labels)
+    paired = paired_kl_gap(labels.records, control.records, window)
+    halves = sukun_ce_halves(labels.records, window)
+    sukun_mean = labels.window.terms["sukun"].mean
+    validity_pass = sukun_mean is not None and sukun_mean < VALIDITY_MAX_SUKUN_CE
+    mean_gap_pass = paired.mean <= RB_MEAN_GAP_MAX
+    step_gap_pass = paired.last <= RB_STEP_GAP_MAX
+    nonblank_gap = _gap_points(
+        labels.window.nonblank_agreement, control.window.nonblank_agreement)
+    return EvaluationMetrics(
+        weight=weight,
+        paired=paired,
+        halves=halves,
+        sukun_mean=sukun_mean,
+        validity_pass=validity_pass,
+        mean_gap_pass=mean_gap_pass,
+        step_gap_pass=step_gap_pass,
+        rb_pass=mean_gap_pass and step_gap_pass,
+        mean_g_ratio=_ratio(
+            labels.window.mean_grad_norm, control.window.mean_grad_norm),
+        max_g_ratio=_ratio(
+            labels.window.max_grad_norm, control.window.max_grad_norm),
+        nonblank_gap=nonblank_gap,
+        nonblank_flag=(
+            nonblank_gap is not None
+            and abs(nonblank_gap) > NONBLANK_GAP_FLAG_POINTS
+        ),
+        blank_gap=_gap_points(
+            labels.window.student_blank_ratio, control.window.student_blank_ratio),
+        teacher_blank_gap=_gap_points(
+            labels.window.teacher_blank_ratio, control.window.teacher_blank_ratio),
+    )
+
+
 def _verdict(passed: bool) -> str:
     return "PASS" if passed else "FAIL"
 
@@ -444,6 +503,7 @@ def _evaluation_lines(
     labels: ArmSummary,
     control: ArmSummary,
     *,
+    metrics: EvaluationMetrics,
     arm_label: str,
     column_label: str,
     headings: EvaluationHeadings,
@@ -452,21 +512,19 @@ def _evaluation_lines(
     window = LOSS_WINDOW_600
     start, end = window
     table_start, table_end = TABLE_WINDOW_600
-    weight = weight_rule(labels)
-    paired = paired_kl_gap(labels.records, control.records, window)
-    halves = sukun_ce_halves(labels.records, window)
-    sukun_mean = labels.window.terms["sukun"].mean
-    validity_pass = sukun_mean is not None and sukun_mean < VALIDITY_MAX_SUKUN_CE
-    mean_gap_pass = paired.mean <= RB_MEAN_GAP_MAX
-    step_gap_pass = paired.last <= RB_STEP_GAP_MAX
-    rb_pass = mean_gap_pass and step_gap_pass
-    mean_g_ratio = _ratio(labels.window.mean_grad_norm, control.window.mean_grad_norm)
-    max_g_ratio = _ratio(labels.window.max_grad_norm, control.window.max_grad_norm)
-    nonblank_gap = _gap_points(
-        labels.window.nonblank_agreement, control.window.nonblank_agreement)
-    nonblank_flag = nonblank_gap is not None and abs(nonblank_gap) > NONBLANK_GAP_FLAG_POINTS
-    blank_gap = _gap_points(
-        labels.window.student_blank_ratio, control.window.student_blank_ratio)
+    weight = metrics.weight
+    paired = metrics.paired
+    halves = metrics.halves
+    sukun_mean = metrics.sukun_mean
+    validity_pass = metrics.validity_pass
+    mean_gap_pass = metrics.mean_gap_pass
+    step_gap_pass = metrics.step_gap_pass
+    rb_pass = metrics.rb_pass
+    mean_g_ratio = metrics.mean_g_ratio
+    max_g_ratio = metrics.max_g_ratio
+    nonblank_gap = metrics.nonblank_gap
+    nonblank_flag = metrics.nonblank_flag
+    blank_gap = metrics.blank_gap
     control_by_step = {record["step"]: record for record in control.records}
 
     lines = [
@@ -535,7 +593,7 @@ def _evaluation_lines(
         f"{_fmt(control.window.student_blank_ratio, 4)} | {_fmt_signed(blank_gap)} |",
         f"| teacher blank ratio | {_fmt(labels.window.teacher_blank_ratio, 4)} | "
         f"{_fmt(control.window.teacher_blank_ratio, 4)} | "
-        f"{_fmt_signed(_gap_points(labels.window.teacher_blank_ratio, control.window.teacher_blank_ratio))} |",
+        f"{_fmt_signed(metrics.teacher_blank_gap)} |",
         "",
         f"Flag (|non-blank agreement gap| > {NONBLANK_GAP_FLAG_POINTS:g} points): "
         f"{'YES' if nonblank_flag else 'NO'} "
@@ -606,19 +664,48 @@ def render_readout_600(root: Path = ROOT_600) -> str:
             expected_arm="labels_sukun",
             expected_label_ce_weight=1.0,
         ),
-        ARM_W05: summarize_arm(
-            root / ARM_W05,
+    }
+    for _, arm_name, weight, _ in WEIGHTED_EVALUATIONS:
+        summaries[arm_name] = summarize_arm(
+            root / arm_name,
             window,
             expected_arm="labels_sukun",
-            expected_label_ce_weight=0.5,
-        ),
-    }
+            expected_label_ce_weight=weight,
+        )
     labels = summaries["labels_sukun"]
     control = summaries["control"]
-    labels_w05 = summaries[ARM_W05]
+    metrics_by_arm = {
+        "labels_sukun": _evaluation_metrics(labels, control),
+        **{
+            arm_name: _evaluation_metrics(summaries[arm_name], control)
+            for _, arm_name, _, _ in WEIGHTED_EVALUATIONS
+        },
+    }
+
+    summary_rows = [
+        "| weight | validity | mean gap | step-600 gap | R-b | agreement gap (points) "
+        "| sukun CE |",
+        "|---:|:---:|---:|---:|:---:|---:|---:|",
+        f"| 1.0 | {_verdict(metrics_by_arm['labels_sukun'].validity_pass)} | "
+        f"{metrics_by_arm['labels_sukun'].paired.mean:.4f} | "
+        f"{metrics_by_arm['labels_sukun'].paired.last:.4f} | "
+        f"{_verdict(metrics_by_arm['labels_sukun'].rb_pass)} | "
+        f"{_fmt_signed(metrics_by_arm['labels_sukun'].nonblank_gap)} | "
+        f"{_fmt(metrics_by_arm['labels_sukun'].sukun_mean, 4)} |",
+    ]
+    for _, arm_name, weight, _ in WEIGHTED_EVALUATIONS:
+        metrics = metrics_by_arm[arm_name]
+        summary_rows.append(
+            f"| {weight:g} | {_verdict(metrics.validity_pass)} | "
+            f"{metrics.paired.mean:.4f} | {metrics.paired.last:.4f} | "
+            f"{_verdict(metrics.rb_pass)} | {_fmt_signed(metrics.nonblank_gap)} | "
+            f"{_fmt(metrics.sukun_mean, 4)} |"
+        )
 
     lines = [
         "# #346 600-step timing readout — 2026-12-18",
+        "",
+        *summary_rows,
         "",
         "Both arms ran the 600-step provisional timing on cuda-dev from main `af01e3ed` "
         "(`SUKUN_MARGIN = 8`), exit 0, and consumed the same `tlog.training.v2` schedule on "
@@ -629,7 +716,8 @@ def render_readout_600(root: Path = ROOT_600) -> str:
         "(`2026-12-18/readout.md`) stays byte-identical; its `label_ce_weight` 0.5 is void "
         "because that window is saturated (decision 2026-12-18, item 6). A branch-4 "
         "re-timing of `labels_sukun` at provisional `label_ce_weight` 0.5 is committed under "
-        "`labels_sukun_w05/` and evaluated in §8 against the same control run.",
+        "`labels_sukun_w05/` and evaluated in §8 against the same control run; the w=0.25 "
+        "diagnostic is committed under `labels_sukun_w025/` and evaluated in §9.",
         "",
         "Regenerate this readout from the repository root with "
         "`(cd tools && python -m training.arm_timing_readout --snapshot 2026-12-18-600)`; "
@@ -652,6 +740,7 @@ def render_readout_600(root: Path = ROOT_600) -> str:
     lines += _evaluation_lines(
         labels,
         control,
+        metrics=metrics_by_arm["labels_sukun"],
         arm_label="labels_sukun",
         column_label="labels",
         headings=EvaluationHeadings(
@@ -667,34 +756,43 @@ def render_readout_600(root: Path = ROOT_600) -> str:
             "Reported only. The 200-step readout's 0.5 is void (saturated window)."
         ),
     )
-    lines += [
-        "",
-        "## 8. Evaluation at label_ce_weight 0.5 (labels_sukun_w05, same control run)",
-        "",
-        "Section 1 rules apply unchanged. Control is the same committed control run; "
-        "`labels_sukun_w05` ran the 600-step provisional timing at `label_ce_weight` 0.5.",
-    ]
-    lines += _rates_lines(
-        summaries, ("control", ARM_W05), "### 8.1 Rates and step cap")
-    lines += _evaluation_lines(
-        labels_w05,
-        control,
-        arm_label=ARM_W05,
-        column_label="w05",
-        headings=EvaluationHeadings(
-            validity=f"### 8.2 Validity: sukun CE over logged steps {start}–{end}",
-            rb="### 8.3 R-b (the only stop rail): paired KL gap",
-            reported="### 8.4 Reported only",
-            ra="#### R-a: clipping and |g|",
-            agreement="#### Agreement and blank ratio",
-            rule="### 8.5 label_ce_weight (architect r13 rule) — reported only",
-            table=(
-                f"### 8.6 Logged steps {table_start}–{table_end}: "
-                f"{ARM_W05} against the same control"
+    for section, arm_name, weight, column_label in WEIGHTED_EVALUATIONS:
+        lines += [
+            "",
+            f"## {section}. Evaluation at label_ce_weight {weight:g} "
+            f"({arm_name}, same control run)",
+            "",
+            "Section 1 rules apply unchanged. Control is the same committed control run; "
+            f"`{arm_name}` ran the 600-step provisional timing at `label_ce_weight` "
+            f"{weight:g}.",
+        ]
+        lines += _rates_lines(
+            summaries, ("control", arm_name),
+            f"### {section}.1 Rates and step cap")
+        lines += _evaluation_lines(
+            summaries[arm_name],
+            control,
+            metrics=metrics_by_arm[arm_name],
+            arm_label=arm_name,
+            column_label=column_label,
+            headings=EvaluationHeadings(
+                validity=(
+                    f"### {section}.2 Validity: sukun CE over logged steps {start}–{end}"
+                ),
+                rb=f"### {section}.3 R-b (the only stop rail): paired KL gap",
+                reported=f"### {section}.4 Reported only",
+                ra="#### R-a: clipping and |g|",
+                agreement="#### Agreement and blank ratio",
+                rule=(
+                    f"### {section}.5 label_ce_weight (architect r13 rule) — reported only"
+                ),
+                table=(
+                    f"### {section}.6 Logged steps {table_start}–{table_end}: "
+                    f"{arm_name} against the same control"
+                ),
             ),
-        ),
-        rule_note="Reported only.",
-    )
+            rule_note="Reported only.",
+        )
     return "\n".join(lines) + "\n"
 
 

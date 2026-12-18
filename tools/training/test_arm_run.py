@@ -63,8 +63,8 @@ torch = pytest.importorskip("torch")
 from tadabur import exposure  # noqa: E402
 from tadabur.shard_reader import parse_shard_spec  # noqa: E402
 from tadabur.tlog_index import sha256_file  # noqa: E402
-from tadabur.tlog_schedule import SCHEDULE_PATH  # noqa: E402
 from training import arm_run  # noqa: E402
+from training.arm_run import SCHEDULE_PATH  # noqa: E402
 from training import augmentation as aug  # noqa: E402
 from training import distill_mixed as dm  # noqa: E402
 from training import distill_train as dt  # noqa: E402
@@ -603,3 +603,24 @@ def test_a_timed_run_reports_the_row_projection_and_its_provisional_values(
     assert report["tlog_rows_per_step"] == 1.5  # 300 consumed rows over 200 steps
     assert report["projected_walk_rows"] == 1_500
     assert report["provisional"] == {"steps": 1_000, "label_ce_weight": weight}
+
+
+def test_the_arm_schedule_is_the_v2_pools_frozen_walk_regenerated_byte_for_byte(tmp_path):
+    """The arms' schedule walks ``tlog.training.v2``, not the legacy pool the round-2 schedule
+    frozen before the fresh carve walks."""
+    from tadabur import tlog_fresh, tlog_schedule
+
+    rows = tlog_fresh.load_training_v2_rows()
+    use = tlog_fresh.training_v2_use()
+    expected = tlog_schedule.build_schedule(rows, use, seed=arm_run.ARM_SCHEDULE_SEED)
+    assert (expected.count, expected.rows_sha256) == (
+        378_540, "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94")
+    assert (expected.seed, expected.interleave_width) == (
+        "clean-tlog-arms-2026-12:schedule", 8)
+    assert (expected.overlay_commit, expected.count, expected.rows_sha256) == (
+        use.overlay_commit, use.count, use.rows_sha256)
+
+    path = tmp_path / "schedule.json"
+    tlog_schedule.write_schedule(expected, path)
+    assert SCHEDULE_PATH.read_bytes() == path.read_bytes()
+    assert tlog_schedule.read_schedule(SCHEDULE_PATH) == expected

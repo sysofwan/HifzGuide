@@ -16,7 +16,7 @@
   "teacher_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
   "init_sha256": "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a",
   "exposure_use": "clean_tlog.training",
-  "tlog_schedule_sha256": "8669ceca5ec67215a5c0147e97c0f74c97e5b20d29c8b1446cd8212feb8e134d",
+  "tlog_schedule_sha256": "6c736a389d0ea5bd0edd07cddc0c0b6ef7182370fdeaceb133d7f2eef5e6fbb8",
   "walk_rows": 149543,
   "steps": null,
   "label_ce_weight": null

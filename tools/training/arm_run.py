@@ -42,7 +42,6 @@ import torch
 from tadabur import exposure
 from tadabur.shard_reader import parse_shard_spec
 from tadabur.tlog_index import sha256_file
-from tadabur.tlog_schedule import SCHEDULE_PATH
 from training import augmentation
 from training import distill_mixed
 from training import distill_train as dt
@@ -53,6 +52,10 @@ from training.frame_manifest import frame_manifest, write_frame_manifest
 
 #: The committed arm files, read at call time so a test can point the driver at a copy.
 ARMS_DIR = Path(__file__).parent / "arms"
+#: The arms' frozen shard schedule: ``tlog.training.v2`` (not the legacy pool the round-2
+#: schedule walks), drawn with the arms' own seed at ``INTERLEAVE_WIDTH`` shards.
+ARM_SCHEDULE_SEED = "clean-tlog-arms-2026-12:schedule"
+SCHEDULE_PATH = Path(__file__).parent.parent / "tadabur" / "tlog" / "training_schedule.v2.json"
 #: The arms the driver runs. The file set is the list, and it is what ``keeper_export`` also
 #: names a NAS folder by, so a name cannot walk out of the checkpoint root.
 ARM_NAMES = tuple(sorted(path.stem for path in ARMS_DIR.glob("*.json")))

@@ -18,22 +18,25 @@ import gzip
 import json
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 ARM_TIMING = Path(__file__).parent / "arm_timing"
 ROOT = ARM_TIMING / "2026-12-18"
 ROOT_600 = ARM_TIMING / "2026-12-18-600"
 ARMS = ("control", "labels_sukun")
+ARM_W05 = "labels_sukun_w05"
 LABELLED_WALK_ROWS = 149_543
 WALK_MARGIN = 0.9
 LOSS_WINDOW = (100, 200)
 LOSS_WINDOW_600 = (500, 600)
 TABLE_WINDOW_600 = (300, 600)
+LOGGED_STEP_INTERVAL = 10
 WEIGHT_CLAMP = (0.5, 5.0)
 LABEL_KINDS = ("sub", "sukun", "blank")
 VALIDITY_MAX_SUKUN_CE = 1.0
-RB_MEAN_GAP_MAX = 0.05
-RB_STEP_GAP_MAX = 0.08
+RB_MEAN_GAP_MAX = Decimal("0.05")
+RB_STEP_GAP_MAX = Decimal("0.08")
 NONBLANK_GAP_FLAG_POINTS = 3.0
 SNAPSHOTS = {
     "2026-12-18": ROOT,
@@ -94,9 +97,9 @@ class WeightRule:
 @dataclass(frozen=True)
 class PairedKlGap:
     n_steps: int
-    mean: float
+    mean: Decimal
     last_step: int
-    last: float
+    last: Decimal
 
 
 @dataclass(frozen=True)
@@ -172,11 +175,26 @@ def _window_summary(records: list[dict]) -> WindowSummary:
     )
 
 
+def validate_logged_steps(
+    records: list[dict],
+    steps: int,
+    log_every: int = LOGGED_STEP_INTERVAL,
+) -> None:
+    expected = list(range(log_every, steps + 1, log_every))
+    actual = [record["step"] for record in records]
+    if actual != expected:
+        raise ValueError(
+            f"logged steps must be exactly {expected[0]}–{expected[-1]} every "
+            f"{log_every} steps with no holes or duplicates"
+        )
+
+
 def summarize_arm(arm_dir: Path, window: tuple[int, int] = LOSS_WINDOW) -> ArmSummary:
     timing = _load_json(arm_dir / "timing.json")
     config = _load_json(arm_dir / "run_config.json")
     records = _load_records(arm_dir)
     steps = timing["steps"]
+    validate_logged_steps(records, steps, config.get("log_every", LOGGED_STEP_INTERVAL))
     elapsed_s = timing["elapsed_s"]
     steps_per_s = steps / elapsed_s
     rows_per_step = _consumed_rows(arm_dir) / steps
@@ -218,27 +236,43 @@ def weight_rule(summary: ArmSummary) -> WeightRule:
     )
 
 
+def _logged_gap(label_record: dict, control_record: dict) -> Decimal:
+    return (
+        Decimal(str(label_record["logit_loss"]))
+        - Decimal(str(control_record["logit_loss"]))
+    )
+
+
 def paired_kl_gap(
     labels: list[dict],
     control: list[dict],
     window: tuple[int, int] = LOSS_WINDOW_600,
 ) -> PairedKlGap:
-    labels_by_step = {record["step"]: record for record in _in_window(labels, window)}
-    control_by_step = {record["step"]: record for record in _in_window(control, window)}
-    if labels_by_step.keys() != control_by_step.keys():
-        raise ValueError("the arms did not log the same steps in the window")
-    steps = sorted(labels_by_step)
-    if not steps:
-        raise ValueError(f"no paired logged steps in {window}")
+    start, end = window
+    expected_steps = list(range(start, end + 1, LOGGED_STEP_INTERVAL))
+    labels_window = _in_window(labels, window)
+    control_window = _in_window(control, window)
+    if [record["step"] for record in labels_window] != expected_steps:
+        raise ValueError(
+            f"labels logged steps must be exactly {start}–{end} every "
+            f"{LOGGED_STEP_INTERVAL} steps"
+        )
+    if [record["step"] for record in control_window] != expected_steps:
+        raise ValueError(
+            f"control logged steps must be exactly {start}–{end} every "
+            f"{LOGGED_STEP_INTERVAL} steps"
+        )
+    labels_by_step = {record["step"]: record for record in labels_window}
+    control_by_step = {record["step"]: record for record in control_window}
     gaps = [
-        labels_by_step[step]["logit_loss"] - control_by_step[step]["logit_loss"]
-        for step in steps
+        _logged_gap(labels_by_step[step], control_by_step[step])
+        for step in expected_steps
     ]
     return PairedKlGap(
-        n_steps=len(steps),
-        mean=sum(gaps) / len(gaps),
-        last_step=steps[-1],
-        last=gaps[-1],
+        n_steps=len(expected_steps),
+        mean=sum(gaps, Decimal(0)) / Decimal(len(gaps)),
+        last_step=end,
+        last=_logged_gap(labels_by_step[end], control_by_step[end]),
     )
 
 
@@ -321,13 +355,58 @@ def _fmt_signed(value: float | None, digits: int = 2) -> str:
     return "—" if value is None else f"{value:+.{digits}f}"
 
 
-def render_readout_600(root: Path = ROOT_600) -> str:
+@dataclass(frozen=True)
+class EvaluationHeadings:
+    validity: str
+    rb: str
+    reported: str
+    ra: str
+    agreement: str
+    rule: str
+    table: str
+
+
+def _verdict(passed: bool) -> str:
+    return "PASS" if passed else "FAIL"
+
+
+def _rates_lines(
+    summaries: dict[str, ArmSummary],
+    arms: tuple[str, ...],
+    heading: str,
+) -> list[str]:
+    lines = [
+        "",
+        heading,
+        "",
+        "Step cap = floor(0.9 × 149,543 / tlog rows per step). GPU-hours at cap = step cap / "
+        "steps per second / 3600.",
+        "",
+        "| arm | steps | elapsed (s) | steps/s | tlog rows/step | step cap | GPU-hours at cap |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for arm in arms:
+        summary = summaries[arm]
+        lines.append(
+            f"| {arm} | {summary.steps} | {summary.elapsed_s:.1f} | "
+            f"{summary.steps_per_s:.3f} | {summary.rows_per_step:.2f} | "
+            f"{summary.step_cap:,} | {summary.gpu_hours:.2f} |"
+        )
+    return lines
+
+
+def _evaluation_lines(
+    labels: ArmSummary,
+    control: ArmSummary,
+    *,
+    arm_label: str,
+    column_label: str,
+    headings: EvaluationHeadings,
+    rule_note: str,
+) -> list[str]:
     window = LOSS_WINDOW_600
-    table_window = TABLE_WINDOW_600
     start, end = window
-    summaries = {arm: summarize_arm(root / arm, window) for arm in ARMS}
-    labels = summaries["labels_sukun"]
-    control = summaries["control"]
+    table_start, table_end = TABLE_WINDOW_600
     weight = weight_rule(labels)
     paired = paired_kl_gap(labels.records, control.records, window)
     halves = sukun_ce_halves(labels.records, window)
@@ -344,59 +423,10 @@ def render_readout_600(root: Path = ROOT_600) -> str:
     blank_gap = _gap_points(
         labels.window.student_blank_ratio, control.window.student_blank_ratio)
     control_by_step = {record["step"]: record for record in control.records}
-    table_start, table_end = table_window
-
-    def verdict(passed: bool) -> str:
-        return "PASS" if passed else "FAIL"
 
     lines = [
-        "# #346 600-step timing readout — 2026-12-18",
         "",
-        "Both arms ran the 600-step provisional timing on cuda-dev from main `af01e3ed` "
-        "(`SUKUN_MARGIN = 8`), exit 0, and consumed the same `tlog.training.v2` schedule on "
-        "the 149,543-row labelled walk. `labels_sukun` ran with provisional "
-        "`label_ce_weight` 1.0. The committed run files are under `control/` and "
-        "`labels_sukun/` (timing, config, provenance, metrics, frame manifest, consumed rows, "
-        "log); no checkpoints or audio are committed. The 200-step readout "
-        "(`2026-12-18/readout.md`) stays byte-identical; its `label_ce_weight` 0.5 is void "
-        "because that window is saturated (decision 2026-12-18, item 6).",
-        "",
-        "Regenerate this readout from the repository root with "
-        "`(cd tools && python -m training.arm_timing_readout --snapshot 2026-12-18-600)`; "
-        "`tools/training/test_arm_timing_readout.py` checks it reproduces from the committed "
-        "records.",
-        "",
-        "## 1. Rules (decision 2026-12-18, item 3)",
-        "",
-        "**Window fixed now: logged steps 500–600.** No extension, no moving it afterwards.",
-        "",
-        "- **Validity:** mean sukun CE < 1.0 nat. Also report the first-half and second-half "
-        "means.",
-        "- **R-b (the only stop rail):** mean paired KL gap (labels_sukun − control) ≤ 0.05, "
-        "and the step-600 gap ≤ 0.08.",
-        "- **Reported only:** clipped count and |g| ratio (R-a), non-blank agreement gap, "
-        "blank-ratio gap. A non-blank agreement gap > 3 points triggers an architect review "
-        "before #345 signs.",
-        "",
-        "## 2. Rates and step cap",
-        "",
-        "Step cap = floor(0.9 × 149,543 / tlog rows per step). GPU-hours at cap = step cap / "
-        "steps per second / 3600.",
-        "",
-        "| arm | steps | elapsed (s) | steps/s | tlog rows/step | step cap | GPU-hours at cap |",
-        "|---|---:|---:|---:|---:|---:|---:|",
-    ]
-    for arm in ARMS:
-        summary = summaries[arm]
-        lines.append(
-            f"| {arm} | {summary.steps} | {summary.elapsed_s:.1f} | "
-            f"{summary.steps_per_s:.3f} | {summary.rows_per_step:.2f} | "
-            f"{summary.step_cap:,} | {summary.gpu_hours:.2f} |"
-        )
-
-    lines += [
-        "",
-        f"## 3. Validity: sukun CE over logged steps {start}–{end}",
+        headings.validity,
         "",
         "Sukun CE is `label_ce_sukun`, the mean sukun-frame CE over logged rows that had "
         "sukun frames. First half = the first "
@@ -407,38 +437,37 @@ def render_readout_600(root: Path = ROOT_600) -> str:
         "| window | logged rows | sukun CE (nats) | mean < 1.0 nat |",
         "|---|---:|---:|:---:|",
         f"| {start}–{end} | {labels.window.n_steps} | {_fmt(sukun_mean, 4)} | "
-        f"{verdict(validity_pass)} |",
+        f"{_verdict(validity_pass)} |",
         f"| first half {halves.first_steps[0]}–{halves.first_steps[1]} | "
         f"{halves.first_rows} | {_fmt(halves.first_mean, 4)} | — |",
         f"| second half {halves.second_steps[0]}–{halves.second_steps[1]} | "
         f"{halves.second_rows} | {_fmt(halves.second_mean, 4)} | — |",
         "",
         f"Validity rail (mean sukun CE < {VALIDITY_MAX_SUKUN_CE:.1f} nat): "
-        f"{verdict(validity_pass)}.",
+        f"{_verdict(validity_pass)}.",
         "",
-        f"## 4. R-b (the only stop rail): paired KL gap",
+        headings.rb,
         "",
-        "Gap = `labels_sukun` − `control` on the same logged step (`logit_loss`).",
+        f"Gap = `{arm_label}` − `control` on the same logged step (`logit_loss`).",
         "",
         "| check | threshold | value | result |",
         "|---|---:|---:|:---:|",
         f"| mean paired KL gap over {start}–{end} ({paired.n_steps} steps) | "
-        f"≤ {RB_MEAN_GAP_MAX:.2f} | {paired.mean:.4f} | {verdict(mean_gap_pass)} |",
+        f"≤ {RB_MEAN_GAP_MAX:.2f} | {paired.mean:.4f} | {_verdict(mean_gap_pass)} |",
         f"| step-{paired.last_step} KL gap | ≤ {RB_STEP_GAP_MAX:.2f} | {paired.last:.4f} | "
-        f"{verdict(step_gap_pass)} |",
-        f"| R-b (both) | — | — | {verdict(rb_pass)} |",
+        f"{_verdict(step_gap_pass)} |",
+        f"| R-b (both) | — | — | {_verdict(rb_pass)} |",
         "",
-        "## 5. Reported only",
+        headings.reported,
         "",
-        "### R-a: clipping and |g|",
+        headings.ra,
         "",
         "`clipped` is `grad_norm_preclip > max_grad_norm`; metrics log every 10 steps.",
         "",
         "| arm | clipped logged steps (500–600) | logged steps | mean \\|g\\| | max \\|g\\| |",
         "|---|---:|---:|---:|---:|",
     ]
-    for arm in ARMS:
-        summary = summaries[arm]
+    for arm, summary in (("control", control), (arm_label, labels)):
         lines.append(
             f"| {arm} | {summary.window.clipped_steps} | {summary.window.n_steps} | "
             f"{_fmt(summary.window.mean_grad_norm, 3)} | "
@@ -446,14 +475,14 @@ def render_readout_600(root: Path = ROOT_600) -> str:
         )
     lines += [
         "",
-        f"- \\|g\\| ratio, labels_sukun / control: mean {_fmt(mean_g_ratio, 3)}×, "
+        f"- \\|g\\| ratio, {arm_label} / control: mean {_fmt(mean_g_ratio, 3)}×, "
         f"max {_fmt(max_g_ratio, 3)}×.",
         "",
-        "### Agreement and blank ratio",
+        headings.agreement,
         "",
-        "Gaps = labels_sukun − control in percentage points (mean over 500–600).",
+        f"Gaps = {arm_label} − control in percentage points (mean over 500–600).",
         "",
-        "| metric | labels_sukun | control | gap (points) |",
+        f"| metric | {arm_label} | control | gap (points) |",
         "|---|---:|---:|---:|",
         f"| non-blank agreement | {_fmt(labels.window.nonblank_agreement, 4)} | "
         f"{_fmt(control.window.nonblank_agreement, 4)} | {_fmt_signed(nonblank_gap)} |",
@@ -467,12 +496,11 @@ def render_readout_600(root: Path = ROOT_600) -> str:
         f"{'YES' if nonblank_flag else 'NO'} "
         f"({_fmt(None if nonblank_gap is None else abs(nonblank_gap), 2)} points).",
         "",
-        "## 6. label_ce_weight (architect r13 rule) — reported only",
+        headings.rule,
         "",
         "Rule: mean KL (`logit_loss`) ÷ mean pooled label CE (`sukun_ce_loss`) over logged "
         f"timing steps {start}–{end}, rounded to 1 significant figure, clamped to [0.5, 5]. "
-        "Reported only; #345 registers `label_ce_weight` 1.0. The 200-step readout's 0.5 is "
-        "void (saturated window).",
+        f"{rule_note}",
         "",
         f"- mean KL over steps {start}–{end}: {weight.kl:.6f}",
         f"- mean pooled label CE over steps {start}–{end}: {weight.pooled_ce:.6f}",
@@ -480,14 +508,15 @@ def render_readout_600(root: Path = ROOT_600) -> str:
         f"- 1 significant figure: {weight.one_sig_fig:g}",
         f"- clamped `label_ce_weight`: {weight.weight:g}",
         "",
-        f"## 7. Logged steps {table_start}–{table_end}: both arms",
+        headings.table,
         "",
         "Control logs no label CE (`label_ce_*` are null), so per-term CE columns are "
-        "`labels_sukun` only. `|g|` is `grad_norm_preclip`; metrics log every 10 steps.",
+        f"`{arm_label}` only. `|g|` is `grad_norm_preclip`; metrics log every 10 steps.",
         "",
-        "| step | labels sub CE (frames) | labels sukun CE (frames) | labels blank CE "
-        "(frames) | labels KL | control KL | labels kl_tlog | control kl_tlog | "
-        "labels \\|g\\| | control \\|g\\| | labels clipped | control clipped |",
+        f"| step | {column_label} sub CE (frames) | {column_label} sukun CE (frames) | "
+        f"{column_label} blank CE (frames) | {column_label} KL | control KL | "
+        f"{column_label} kl_tlog | control kl_tlog | {column_label} \\|g\\| | "
+        f"control \\|g\\| | {column_label} clipped | control clipped |",
         "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|:---:|",
     ]
     for record in labels.records:
@@ -512,6 +541,100 @@ def render_readout_600(root: Path = ROOT_600) -> str:
             "yes" if other["clipped"] else "no",
         ]
         lines.append("| " + " | ".join(cells) + " |")
+    return lines
+
+
+def render_readout_600(root: Path = ROOT_600) -> str:
+    window = LOSS_WINDOW_600
+    start, end = window
+    table_start, table_end = TABLE_WINDOW_600
+    summaries = {arm: summarize_arm(root / arm, window) for arm in (*ARMS, ARM_W05)}
+    labels = summaries["labels_sukun"]
+    control = summaries["control"]
+    labels_w05 = summaries[ARM_W05]
+
+    lines = [
+        "# #346 600-step timing readout — 2026-12-18",
+        "",
+        "Both arms ran the 600-step provisional timing on cuda-dev from main `af01e3ed` "
+        "(`SUKUN_MARGIN = 8`), exit 0, and consumed the same `tlog.training.v2` schedule on "
+        "the 149,543-row labelled walk. `labels_sukun` ran with provisional "
+        "`label_ce_weight` 1.0. The committed run files are under `control/` and "
+        "`labels_sukun/` (timing, config, provenance, metrics, frame manifest, consumed rows, "
+        "log); no checkpoints or audio are committed. The 200-step readout "
+        "(`2026-12-18/readout.md`) stays byte-identical; its `label_ce_weight` 0.5 is void "
+        "because that window is saturated (decision 2026-12-18, item 6). A branch-4 "
+        "re-timing of `labels_sukun` at provisional `label_ce_weight` 0.5 is committed under "
+        "`labels_sukun_w05/` and evaluated in §8 against the same control run.",
+        "",
+        "Regenerate this readout from the repository root with "
+        "`(cd tools && python -m training.arm_timing_readout --snapshot 2026-12-18-600)`; "
+        "`tools/training/test_arm_timing_readout.py` checks it reproduces from the committed "
+        "records.",
+        "",
+        "## 1. Rules (decision 2026-12-18, item 3)",
+        "",
+        "**Window fixed now: logged steps 500–600.** No extension, no moving it afterwards.",
+        "",
+        "- **Validity:** mean sukun CE < 1.0 nat. Also report the first-half and second-half "
+        "means.",
+        "- **R-b (the only stop rail):** mean paired KL gap (labels_sukun − control) ≤ 0.05, "
+        "and the step-600 gap ≤ 0.08.",
+        "- **Reported only:** clipped count and |g| ratio (R-a), non-blank agreement gap, "
+        "blank-ratio gap. A non-blank agreement gap > 3 points triggers an architect review "
+        "before #345 signs.",
+    ]
+    lines += _rates_lines(summaries, ARMS, "## 2. Rates and step cap")
+    lines += _evaluation_lines(
+        labels,
+        control,
+        arm_label="labels_sukun",
+        column_label="labels",
+        headings=EvaluationHeadings(
+            validity=f"## 3. Validity: sukun CE over logged steps {start}–{end}",
+            rb="## 4. R-b (the only stop rail): paired KL gap",
+            reported="## 5. Reported only",
+            ra="### R-a: clipping and |g|",
+            agreement="### Agreement and blank ratio",
+            rule="## 6. label_ce_weight (architect r13 rule) — reported only",
+            table=f"## 7. Logged steps {table_start}–{table_end}: both arms",
+        ),
+        rule_note=(
+            "Reported only; #345 registers `label_ce_weight` 1.0. The 200-step readout's "
+            "0.5 is void (saturated window)."
+        ),
+    )
+    lines += [
+        "",
+        "## 8. Evaluation at label_ce_weight 0.5 (labels_sukun_w05, same control run)",
+        "",
+        "Section 1 rules apply unchanged. Control is the same committed control run; "
+        "`labels_sukun_w05` ran the 600-step provisional timing at `label_ce_weight` 0.5.",
+    ]
+    lines += _rates_lines(
+        summaries, ("control", ARM_W05), "### 8.1 Rates and step cap")
+    lines += _evaluation_lines(
+        labels_w05,
+        control,
+        arm_label=ARM_W05,
+        column_label="w05",
+        headings=EvaluationHeadings(
+            validity=f"### 8.2 Validity: sukun CE over logged steps {start}–{end}",
+            rb="### 8.3 R-b (the only stop rail): paired KL gap",
+            reported="### 8.4 Reported only",
+            ra="#### R-a: clipping and |g|",
+            agreement="#### Agreement and blank ratio",
+            rule="### 8.5 label_ce_weight (architect r13 rule) — reported only",
+            table=(
+                f"### 8.6 Logged steps {table_start}–{table_end}: "
+                f"{ARM_W05} against the same control"
+            ),
+        ),
+        rule_note=(
+            "Reported only; #345 registers `label_ce_weight` 1.0 with the pre-registered "
+            "0.5 step (decision 2026-12-18, item 5)."
+        ),
+    )
     return "\n".join(lines) + "\n"
 
 

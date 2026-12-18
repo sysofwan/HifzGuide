@@ -1,6 +1,6 @@
 # #346 600-step timing readout — 2026-12-18
 
-Both arms ran the 600-step provisional timing on cuda-dev from main `af01e3ed` (`SUKUN_MARGIN = 8`), exit 0, and consumed the same `tlog.training.v2` schedule on the 149,543-row labelled walk. `labels_sukun` ran with provisional `label_ce_weight` 1.0. The committed run files are under `control/` and `labels_sukun/` (timing, config, provenance, metrics, frame manifest, consumed rows, log); no checkpoints or audio are committed. The 200-step readout (`2026-12-18/readout.md`) stays byte-identical; its `label_ce_weight` 0.5 is void because that window is saturated (decision 2026-12-18, item 6).
+Both arms ran the 600-step provisional timing on cuda-dev from main `af01e3ed` (`SUKUN_MARGIN = 8`), exit 0, and consumed the same `tlog.training.v2` schedule on the 149,543-row labelled walk. `labels_sukun` ran with provisional `label_ce_weight` 1.0. The committed run files are under `control/` and `labels_sukun/` (timing, config, provenance, metrics, frame manifest, consumed rows, log); no checkpoints or audio are committed. The 200-step readout (`2026-12-18/readout.md`) stays byte-identical; its `label_ce_weight` 0.5 is void because that window is saturated (decision 2026-12-18, item 6). A branch-4 re-timing of `labels_sukun` at provisional `label_ce_weight` 0.5 is committed under `labels_sukun_w05/` and evaluated in §8 against the same control run.
 
 Regenerate this readout from the repository root with `(cd tools && python -m training.arm_timing_readout --snapshot 2026-12-18-600)`; `tools/training/test_arm_timing_readout.py` checks it reproduces from the committed records.
 
@@ -115,3 +115,111 @@ Control logs no label CE (`label_ce_*` are null), so per-term CE columns are `la
 | 580 | — (0) | 0.2258 (8) | 0.2049 (37) | 0.6415 | 0.5605 | 0.7621 | 0.6353 | 4.473 | 1.679 | no | no |
 | 590 | — (0) | 0.0723 (18) | 0.0583 (51) | 0.7384 | 0.5899 | 0.8396 | 0.6463 | 2.340 | 1.417 | no | no |
 | 600 | — (0) | 0.4023 (33) | 0.1528 (139) | 0.5696 | 0.4522 | 0.6294 | 0.4819 | 2.747 | 1.262 | no | no |
+
+## 8. Evaluation at label_ce_weight 0.5 (labels_sukun_w05, same control run)
+
+Section 1 rules apply unchanged. Control is the same committed control run; `labels_sukun_w05` ran the 600-step provisional timing at `label_ce_weight` 0.5.
+
+### 8.1 Rates and step cap
+
+Step cap = floor(0.9 × 149,543 / tlog rows per step). GPU-hours at cap = step cap / steps per second / 3600.
+
+| arm | steps | elapsed (s) | steps/s | tlog rows/step | step cap | GPU-hours at cap |
+|---|---:|---:|---:|---:|---:|---:|
+| control | 600 | 961.0 | 0.624 | 8.95 | 15,040 | 6.69 |
+| labels_sukun_w05 | 600 | 983.8 | 0.610 | 8.94 | 15,060 | 6.86 |
+
+### 8.2 Validity: sukun CE over logged steps 500–600
+
+Sukun CE is `label_ce_sukun`, the mean sukun-frame CE over logged rows that had sukun frames. First half = the first 5 logged rows (steps 500–540); second half = the remaining 6 logged rows (steps 550–600).
+
+| window | logged rows | sukun CE (nats) | mean < 1.0 nat |
+|---|---:|---:|:---:|
+| 500–600 | 11 | 0.2987 | PASS |
+| first half 500–540 | 5 | 0.2815 | — |
+| second half 550–600 | 6 | 0.3130 | — |
+
+Validity rail (mean sukun CE < 1.0 nat): PASS.
+
+### 8.3 R-b (the only stop rail): paired KL gap
+
+Gap = `labels_sukun_w05` − `control` on the same logged step (`logit_loss`).
+
+| check | threshold | value | result |
+|---|---:|---:|:---:|
+| mean paired KL gap over 500–600 (11 steps) | ≤ 0.05 | 0.0623 | FAIL |
+| step-600 KL gap | ≤ 0.08 | 0.0528 | PASS |
+| R-b (both) | — | — | FAIL |
+
+### 8.4 Reported only
+
+#### R-a: clipping and |g|
+
+`clipped` is `grad_norm_preclip > max_grad_norm`; metrics log every 10 steps.
+
+| arm | clipped logged steps (500–600) | logged steps | mean \|g\| | max \|g\| |
+|---|---:|---:|---:|---:|
+| control | 0 | 11 | 1.497 | 1.875 |
+| labels_sukun_w05 | 1 | 11 | 2.535 | 5.847 |
+
+- \|g\| ratio, labels_sukun_w05 / control: mean 1.693×, max 3.118×.
+
+#### Agreement and blank ratio
+
+Gaps = labels_sukun_w05 − control in percentage points (mean over 500–600).
+
+| metric | labels_sukun_w05 | control | gap (points) |
+|---|---:|---:|---:|
+| non-blank agreement | 0.8299 | 0.8565 | -2.66 |
+| student blank ratio | 0.6804 | 0.6671 | +1.33 |
+| teacher blank ratio | 0.6898 | 0.6898 | +0.00 |
+
+Flag (|non-blank agreement gap| > 3 points): NO (2.66 points).
+
+### 8.5 label_ce_weight (architect r13 rule) — reported only
+
+Rule: mean KL (`logit_loss`) ÷ mean pooled label CE (`sukun_ce_loss`) over logged timing steps 500–600, rounded to 1 significant figure, clamped to [0.5, 5]. Reported only; #345 registers `label_ce_weight` 1.0 with the pre-registered 0.5 step (decision 2026-12-18, item 5).
+
+- mean KL over steps 500–600: 0.642993
+- mean pooled label CE over steps 500–600: 0.172035
+- unclamped ratio: 3.737559
+- 1 significant figure: 4
+- clamped `label_ce_weight`: 4
+
+### 8.6 Logged steps 300–600: labels_sukun_w05 against the same control
+
+Control logs no label CE (`label_ce_*` are null), so per-term CE columns are `labels_sukun_w05` only. `|g|` is `grad_norm_preclip`; metrics log every 10 steps.
+
+| step | w05 sub CE (frames) | w05 sukun CE (frames) | w05 blank CE (frames) | w05 KL | control KL | w05 kl_tlog | control kl_tlog | w05 \|g\| | control \|g\| | w05 clipped | control clipped |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|:---:|
+| 300 | — (0) | 0.8059 (41) | 0.2026 (113) | 0.7687 | 0.6816 | 0.8663 | 0.7591 | 2.758 | 1.833 | no | no |
+| 310 | — (0) | 0.5496 (12) | 0.5228 (36) | 0.6627 | 0.6020 | 0.7788 | 0.6964 | 3.302 | 1.921 | no | no |
+| 320 | — (0) | 0.6270 (15) | 0.1935 (65) | 0.8695 | 0.8226 | 1.0394 | 0.9770 | 3.089 | 1.980 | no | no |
+| 330 | — (0) | 0.6973 (41) | 0.1497 (137) | 0.5644 | 0.5125 | 0.6539 | 0.5963 | 1.766 | 1.156 | no | no |
+| 340 | — (0) | 0.7498 (20) | 0.1034 (112) | 0.7030 | 0.6392 | 0.8091 | 0.7274 | 2.129 | 1.599 | no | no |
+| 350 | 0.0762 (1) | 0.2502 (14) | 0.0944 (21) | 0.7161 | 0.6487 | 0.8496 | 0.7606 | 2.902 | 1.663 | no | no |
+| 360 | — (0) | 0.0236 (20) | 0.1356 (54) | 0.3790 | 0.3514 | 0.3936 | 0.3620 | 1.929 | 0.963 | no | no |
+| 370 | 6.4482 (1) | 0.4133 (32) | 0.1533 (126) | 0.5726 | 0.5052 | 0.6642 | 0.5703 | 2.289 | 1.731 | no | no |
+| 380 | — (0) | 0.4279 (21) | 0.1194 (139) | 0.5424 | 0.4897 | 0.6406 | 0.5765 | 1.544 | 0.940 | no | no |
+| 390 | — (0) | 0.2647 (16) | 0.2579 (56) | 0.7569 | 0.6907 | 0.7944 | 0.7367 | 3.290 | 1.833 | no | no |
+| 400 | — (0) | 0.0864 (7) | 0.2828 (14) | 0.7258 | 0.6581 | 0.8668 | 0.7618 | 3.916 | 2.091 | no | no |
+| 410 | — (0) | 0.2947 (26) | 0.1386 (122) | 0.4646 | 0.4255 | 0.5286 | 0.4859 | 1.835 | 1.143 | no | no |
+| 420 | — (0) | 0.0555 (30) | 0.0997 (92) | 0.5715 | 0.5299 | 0.6299 | 0.5719 | 1.811 | 1.361 | no | no |
+| 430 | — (0) | 0.4427 (32) | 0.1145 (75) | 0.5850 | 0.5587 | 0.6631 | 0.6209 | 2.397 | 1.519 | no | no |
+| 440 | — (0) | 0.4579 (13) | 0.1653 (46) | 0.5193 | 0.4717 | 0.5543 | 0.5182 | 2.423 | 1.061 | no | no |
+| 450 | 0.0204 (1) | 0.1006 (9) | 0.0916 (32) | 0.6831 | 0.6300 | 0.7205 | 0.6567 | 2.018 | 1.604 | no | no |
+| 460 | — (0) | 0.1566 (2) | 0.1406 (8) | 0.7680 | 0.7236 | 0.9482 | 0.8785 | 2.971 | 1.380 | no | no |
+| 470 | — (0) | 0.2412 (22) | 0.1495 (72) | 0.5261 | 0.5076 | 0.6379 | 0.6101 | 1.815 | 1.086 | no | no |
+| 480 | — (0) | 0.0161 (8) | 0.0425 (29) | 0.6538 | 0.5851 | 0.7511 | 0.6713 | 1.745 | 1.258 | no | no |
+| 490 | — (0) | 0.2822 (20) | 0.2684 (64) | 0.4826 | 0.4223 | 0.5641 | 0.4936 | 4.963 | 1.151 | no | no |
+| 500 | — (0) | 0.8591 (22) | 0.0810 (181) | 0.4239 | 0.3782 | 0.4603 | 0.4124 | 1.829 | 1.280 | no | no |
+| 510 | — (0) | 0.2557 (9) | 0.1201 (34) | 0.6088 | 0.5615 | 0.7326 | 0.6800 | 2.244 | 1.246 | no | no |
+| 520 | — (0) | 0.0855 (18) | 0.0827 (113) | 0.7931 | 0.7163 | 0.9096 | 0.7985 | 2.359 | 1.875 | no | no |
+| 530 | — (0) | 0.1750 (8) | 0.2331 (35) | 0.6926 | 0.6514 | 0.8083 | 0.7380 | 2.789 | 1.540 | no | no |
+| 540 | — (0) | 0.0323 (17) | 0.1122 (102) | 0.5671 | 0.5496 | 0.6222 | 0.5702 | 1.734 | 1.791 | no | no |
+| 550 | — (0) | 0.1316 (22) | 0.1494 (85) | 0.7815 | 0.6994 | 0.9100 | 0.8027 | 2.034 | 1.477 | no | no |
+| 560 | — (0) | 0.0979 (8) | 0.0901 (18) | 0.7991 | 0.7196 | 0.9019 | 0.7965 | 1.998 | 1.577 | no | no |
+| 570 | — (0) | 0.7905 (12) | 0.1804 (32) | 0.5971 | 0.5093 | 0.6836 | 0.5622 | 5.847 | 1.321 | yes | no |
+| 580 | — (0) | 0.2671 (8) | 0.2290 (37) | 0.6126 | 0.5605 | 0.7228 | 0.6353 | 3.142 | 1.679 | no | no |
+| 590 | — (0) | 0.1371 (18) | 0.0720 (51) | 0.6921 | 0.5899 | 0.7779 | 0.6463 | 1.897 | 1.417 | no | no |
+| 600 | — (0) | 0.4539 (33) | 0.2172 (139) | 0.5050 | 0.4522 | 0.5601 | 0.4819 | 2.009 | 1.262 | no | no |

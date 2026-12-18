@@ -1,0 +1,37 @@
+{
+  "steps": 200,
+  "elapsed_s": 356.16376090049744,
+  "steps_per_s": 0.5615394432446894,
+  "projected_wall_s": 35616.376090049744,
+  "arm": "labels_sukun",
+  "mechanics_sha256": "825dbe71fcb6e5319ada6e95c642e7417073a39cdeb29dc037b4e44ffe8da177",
+  "tlog_rows_per_step": 9.07,
+  "projected_walk_rows": 181400,
+  "loss_magnitudes": {
+    "n_steps": 20,
+    "logit_loss": 0.835323,
+    "sukun_ce_loss": 6.462217,
+    "kl_tlog": 0.9928834408521652,
+    "kl_tadabur": 0.3682085037231445,
+    "label_ce_sub": 8.707165,
+    "label_ce_sukun": 28.723624,
+    "label_ce_blank": 0.120858
+  },
+  "loss_window_100_200": {
+    "n_steps": 11,
+    "logit_loss": 0.7615836363636362,
+    "sukun_ce_loss": 6.310015454545455,
+    "kl_tlog": 0.9092809124426409,
+    "kl_tadabur": 0.31645141541957855,
+    "label_ce_sub": 8.707165,
+    "label_ce_sukun": 27.684661818181816,
+    "label_ce_blank": 0.1234327272727273,
+    "label_frames_sub": 3,
+    "label_frames_sukun": 258,
+    "label_frames_blank": 950
+  },
+  "provisional": {
+    "steps": 20000,
+    "label_ce_weight": 1.0
+  }
+}

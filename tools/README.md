@@ -384,7 +384,12 @@ number this work is accountable for. See ADR-0010.
   under `(split:shard_file, row)`, so a tlog draw cannot collide with a Tadabur row's; the
   stream stops when either side runs out and never emits a short or skewed batch.
   `per_source_stats` reports KL, blank ratios and the collapse margin per source from the same
-  weighted KL the step optimised. `distill_train --mix tlog=24,tadabur=8` builds it; a mixed
+  weighted KL the step optimised. `tlog_haraka_stats` is a sibling over the same logits: on
+  tlog frames whose teacher argmax is fatha, damma or kasra, it logs
+  `haraka_agreement_tlog` (student folded argmax is the same haraka),
+  `haraka_wrong_tlog` (a different haraka) and `haraka_frames_tlog` (eligible frame count);
+  blank, sukun and consonants are neither, and zero eligible frames logs null shares.
+  `distill_train --mix tlog=24,tadabur=8` builds it; a mixed
   run refuses `--resume`, because its consumed-keys log cannot be replayed without duplicating
   rows. `--tlog-after <committed keys>` starts the tlog walk past a prefix a later round
   continues from (round 3: `tadabur/tlog/consumed/consonant2.jsonl.gz`, the frozen schedule's
@@ -418,7 +423,13 @@ number this work is accountable for. See ADR-0010.
   another arm, other mechanics, or under provisional values, and a projected walk past the
   labelled rows. Give the gate
   its own scratch `--out-dir` — the timed prefix also writes the run's provenance,
-  `run_config.json` and `metrics.jsonl`, which a real run must not share. A 44-class
+  `run_config.json` and `metrics.jsonl`, which a real run must not share; a timing run
+  refuses an output directory that already holds `metrics.jsonl`, `timing.json` or
+  `tlog_consumed.jsonl.gz`, because those files are appended and the reporter reads the whole
+  file. The 600-step readout's control haraka stop rail passes when mean haraka agreement over
+  logged steps 500–600 is above its 10–100 mean or mean wrong-haraka share is below its
+  10–100 mean; missing values read NO DATA, never PASS, and provisional snapshots render no
+  haraka section. A 44-class
   checkpoint decodes through `Decoder.load(..., tau_s=...)`, the sukun gate the arm chose.
   The keeper is the **final step** (no "best" checkpoint): at most two rolling
   `checkpoint.step<N>.pt` snapshots stay, and

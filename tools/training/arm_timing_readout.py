@@ -243,7 +243,7 @@ def haraka_lines(records: list[dict]) -> list[str]:
         f"Rail verdict: {check.verdict}",
     ]
     if check.verdict == "NO DATA":
-        lines += ["", "No eligible logged steps in one or both windows."]
+        lines += ["", "One or both windows have no recorded haraka values."]
     return lines
 
 

@@ -14,8 +14,8 @@ The committed fresh.look manifests are replayed through Muraja at :data:`PIN_COM
 Each word row holds the kept grade's directed consonant mismatches (``pairs``), its tashkeel
 errors split into the six haraka swaps and drops, and the eligible mushaf fatha/damma/kasra
 slots (the final consonant's row leaves ayah-final words, waqf words and the item's last graded
-word; و ا ء ي rows stay). Rates and the paired surah-clustered difference are the #348 readout's
-shared functions.
+word; a trailing bare ن/ں row, or a tanween نِ row at a waqf, is trimmed first; و ا ء ي rows
+stay). Rates and the paired surah-clustered difference are the #348 readout's shared functions.
 """
 
 from __future__ import annotations
@@ -233,12 +233,26 @@ def _is_marker_row(row: str) -> bool:
     return bool(row) and all(char in MADD_MARKERS for char in row)
 
 
-def _final_group(rows: Sequence[str]) -> int | None:
-    """The final consonant's group after the pin's connection and marker trimming."""
+def _eligible_end(rows: Sequence[str], *, exempt_final: bool, waqf: bool,
+                  has_tanween: bool) -> tuple[int, int | None]:
+    """The row count left after the pin's trims and the excluded final group, if any.
+
+    Mirrors the pin's ``waqfTrimCount`` (``QuranFollowAlong+WordScoring.swift`` :93-122, applied
+    at :454-460): at a waqf (a waqf sign or the item's last graded word) a trailing bare ``ن``
+    or ``ں`` row is trimmed, and so is a trailing ``نِ`` row of a stamped-tanween word.
+    Connection rows and madd/ghunna markers leave before the final consonant is chosen.
+    """
+    if not exempt_final:
+        return len(rows), None
     end = len(rows)
     while end > 0 and (_is_connection_row(rows[end - 1]) or _is_marker_row(rows[end - 1])):
         end -= 1
-    return end - 1 if end > 0 else None
+    if waqf and rows and (
+            rows[-1] in ("ن", "ں") or (has_tanween and rows[-1] == "نِ")):
+        end = min(end, len(rows) - 1)
+    while end > 0 and _is_marker_row(rows[end - 1]):
+        end -= 1
+    return end, end - 1 if end > 0 else None
 
 
 def _carrier(row: str) -> bool:
@@ -247,6 +261,13 @@ def _carrier(row: str) -> bool:
 
 def _has_waqf_sign(printed: str) -> bool:
     return any("\u06d6" <= char <= "\u06db" for char in printed)
+
+
+TANWEEN_MARKS = frozenset("\u064b\u064c\u064d\u08f0\u08f1\u08f2")
+
+
+def _has_tanween(printed: str) -> bool:
+    return any(char in TANWEEN_MARKS for char in printed)
 
 
 def _pairs(errors: Sequence[Mapping]) -> list[list[str]]:
@@ -267,27 +288,29 @@ def _raw_tashkeel(errors: Sequence[Mapping]) -> list[list]:
 
 
 def _slot_outcomes(rows: Sequence[str], raw_tashkeel: Sequence[Sequence],
-                   *, exempt_final: bool) -> list[dict]:
-    excluded = _final_group(rows) if exempt_final else None
+                   *, exempt_final: bool, waqf: bool = False,
+                   has_tanween: bool = False) -> list[dict]:
+    end, excluded = _eligible_end(rows, exempt_final=exempt_final, waqf=waqf,
+                                  has_tanween=has_tanween)
     by_group: dict[int, list[tuple[str, str | None]]] = {}
     for expected, heard, group in raw_tashkeel:
         if expected in HARAKAS:
             by_group.setdefault(group, []).append((expected, heard))
     outcomes = []
-    for group, row in enumerate(rows):
+    for group, row in enumerate(rows[:end]):
         if group == excluded or not row or row[-1] not in HARAKA_BY_CHAR:
             continue
         mark = HARAKA_BY_CHAR[row[-1]]
         carrier = _carrier(row)
         applicable = [heard for expected, heard in by_group.get(group, ()) if expected == mark]
         if not applicable:
-            outcome, heard = ("unobserved", None) if carrier else ("matched", mark)
+            outcome, heard = "no_reported_error", None
         else:
             heard = applicable[0]
             if heard is None:
-                outcome, heard = ("unobserved", None) if carrier else ("dropped", None)
+                outcome = "no_reported_error" if carrier else "dropped"
             elif heard == mark:
-                outcome = "matched"
+                outcome, heard = "no_reported_error", None
             elif heard in HARAKAS:
                 outcome = "swapped"
             else:
@@ -335,12 +358,12 @@ def item_rows(item: Mapping, result: Mapping, scoring: mp.Scoring, *,
                 causes = list(flag.causes)
             errors = grade["errors"]
             raw_tashkeel = _raw_tashkeel(errors)
-            exempt_final = (
-                word == len(phonemes)
-                or _has_waqf_sign(printed_of(word))
-                or word == last_graded
-            )
-            outcomes = _slot_outcomes(rows_for_word, raw_tashkeel, exempt_final=exempt_final)
+            printed = printed_of(word)
+            waqf = word == last_graded or _has_waqf_sign(printed)
+            exempt_final = waqf or word == len(phonemes)
+            outcomes = _slot_outcomes(
+                rows_for_word, raw_tashkeel, exempt_final=exempt_final, waqf=waqf,
+                has_tanween=_has_tanween(printed))
             row.update({
                 "flagged": flagged,
                 "causes": causes,
@@ -543,6 +566,8 @@ def _event_set(rows: Sequence[Mapping], unit: Unit) -> set:
 def paired_difference(base: Sequence[Mapping], h448: Sequence[Mapping], unit: Unit, *,
                       replicates: int = REPLICATES) -> dict:
     """h448 − base per 1,000, each over its own graded rows, one shared surah bootstrap draw."""
+    if replicates < 2:
+        raise ValueError(f"a bootstrap needs at least two replicates, not {replicates}")
     base_rate = rate(base, unit)
     h448_rate = rate(h448, unit)
     if base_rate["denominator"] == 0 or h448_rate["denominator"] == 0:
@@ -787,9 +812,17 @@ def _markdown(record: Mapping) -> str:
         f"Tashkeel errors on consonant-flagged words are listed by the kept grade at both "
         f"commits: {record['tashkeel_listed_on_consonant_flagged']}. Slots count every "
         "phoneme_groups row ending in fatha/damma/kasra; the final consonant row leaves "
-        "ayah-final words, words with a waqf sign and each item's last graded word. "
+        "ayah-final words, words with a waqf sign and each item's last graded word. At a waqf "
+        "(a waqf sign or the item's last graded word) a trailing bare ن or ں row, or a trailing "
+        "نِ row when the printed text carries tanween, is trimmed before the final consonant is "
+        "chosen; trimmed rows are neither the final consonant nor slots. An eligible slot whose "
+        "group carries no listed tashkeel error is `no_reported_error` with no heard mark "
+        "(carrier or not); swapped, dropped and other marks are as listed. "
         "Swap denominators keep و ا ء ي carriers; only drop denominators leave them. "
-        "A heard sukun and a mushaf-sukun expected mark are neither swaps nor drops.",
+        "A heard sukun and a mushaf-sukun expected mark are neither swaps nor drops. "
+        "Remaining approximations: the scorer's real transcription end is proxied by the item's "
+        "last graded word, and the scorer's shaddah isSameGroup suppression can hide a tashkeel "
+        "error the kept grade's list does not repeat.",
         "",
         "## Guards",
         "",

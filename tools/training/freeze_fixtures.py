@@ -129,7 +129,7 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
         },
         "pins": {
             "muraja_commit": _hex("2", 40),
-            "muraja_regression_commit": "028bc51",
+            "muraja_regression_commit": "028bc513eeb233caa7240a5c37c423da59f3d9d7",
             "harness_binary_sha256": _hex("3"),
             "quran_db_sha256": _hex("4"),
             "base_model": {"hub_id": "obadx/muaalem-model-v3_2",
@@ -149,8 +149,9 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
                                   "files": [{"path": "tools/tadabur/exposure/h448.json",
                                              "sha256": _hex("9")}]},
         },
-        "decode": {name: {"mode": "checks", "weights_dtype": "bf16", "batch_size": 16,
-                          "device_type": "cuda", "autocast": True} for name in DECODE_SETS},
+        "decode": {name: {"mode": "muraja-app-checks-v2", "weights_dtype": "bf16",
+                          "batch_size": 16, "device_type": "cuda", "autocast": True}
+                   for name in DECODE_SETS},
         "preconditions": {
             "look_mistakes_sitting_last_commit": _hex("e", 40),
             "deliberate_takes_sitting_last_commit": _hex("f", 40),
@@ -175,7 +176,7 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
         "g1": {"cells": ["consonant", "shaddah", "skipped", "unrecorded"], "n": 100, "x": 50,
                "se_bootstrap": 0.05, "se_binomial": 0.04, "se_used": 0.05, "p_10": 0.9,
                "p_15": 0.95, "margin_pts": -10, "stop_reason": "power", "blocks": 2,
-               "listening_minutes": 120, "owner_amendment": None},
+               "listening_minutes": None, "owner_amendment": None},
         "g2": g2,
         "g3": {"gap_pts": 1.0, "se3": 0.5, "m3_pts": 1.0 + 3.6 * 0.5, "p_pass": 0.9},
         "g6": {"se_per_1000": 1.0, "margin_per_1000": 3.0 * 1.0},

@@ -45,15 +45,17 @@ A8_H448_CHECK_SITES = 443
 #:   pinned.) Candidate/harness/quran.db digests are not fixed here: they are recorded inputs.
 #: prereg §2: keepers.*.weights ("ema"), keepers.*.ema_decay (0.999). Steps are the committed
 #:   arm files', not a literal.
-#: prereg §3: decode.*.mode ("checks"); tau_s (value 0.5, reported [0.1, 0.9]);
-#:   ungradable.rule. pins.muraja_commit = 18d300b4 is conditional (#3 allows a later commit
-#:   only if #361 needs one), so it is shape-checked. Base/h448 decode dtype, batch size,
-#:   device and autocast are the committed decodes' fingerprint, not literals in the text.
+#: prereg §3: decode.*.mode (the recorded fingerprint's versioned APP_CHECKS value,
+#:   muraja-app-checks-v2); tau_s (value 0.5, reported [0.1, 0.9]); ungradable.rule.
+#:   pins.muraja_commit = 18d300b4 is conditional (§3 allows a later commit only if #361 needs
+#:   one), so it is shape-checked. Base/h448 decode dtype, batch size, device and autocast are
+#:   the committed decodes' fingerprint, not literals in the text.
 #: prereg §4: tau.no_dial_row; tau.values [2, 4, 8] is conditional on the one owner replacement.
 #: prereg §5.1: h1.bar_point, h1.bar_upper. H2-H5 are reported, nothing the record repeats.
 #: prereg §5.2: g1.cells, g7.seed, g7.sample_size, g7.excluded_words_from. Margins, ceilings and
 #:   demotion thresholds are rule identities below, not literals.
-#: prereg §6: pins.muraja_regression_commit (028bc51), g2.planning_discordant_per_100 (40),
+#: prereg §6: pins.muraja_regression_commit (028bc51, recorded in full as
+#:   028bc513eeb233caa7240a5c37c423da59f3d9d7), g2.planning_discordant_per_100 (40),
 #:   statistics.bound (2.5/97.5 percentiles, type 7), the power floor 0.85 (rule identity).
 #: prereg §7: statistics.replicates (10000), statistics.seed, statistics.clusters.
 #: prereg §8-§9: nothing the record repeats (reported lines and disclosures).
@@ -77,7 +79,8 @@ SIGNED_CONSTANTS = (
      "prereg §1 teacher"),
     ("pins.h448_sha256",
      "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a", "prereg §1"),
-    ("pins.muraja_regression_commit", "028bc51", "prereg §6"),
+    ("pins.muraja_regression_commit", "028bc513eeb233caa7240a5c37c423da59f3d9d7",
+     "prereg §6 (full recorded id)"),
     ("keepers.control.weights", "ema", "prereg §2"),
     ("keepers.labels_sukun.weights", "ema", "prereg §2"),
     ("keepers.control.ema_decay", 0.999, "prereg §2"),
@@ -96,9 +99,9 @@ SIGNED_CONSTANTS = (
      "097181fd5d56316c057c5f615812e262ab73bcf4a788d6f5e75ef67cd3576bb0", "amendment A8"),
     ("inputs.listening_verdicts.sha256",
      "447ffc05633231f7f9d1ffcd404144445254344146fec5c856f92124d80c060d", "amendment A8"),
-    ("decode.fresh_look.mode", "checks", "prereg §3"),
-    ("decode.deliberate_takes.mode", "checks", "prereg §3"),
-    ("decode.qdat.mode", "checks", "prereg §3"),
+    ("decode.fresh_look.mode", "muraja-app-checks-v2", "prereg §3 (APP_CHECKS)"),
+    ("decode.deliberate_takes.mode", "muraja-app-checks-v2", "prereg §3 (APP_CHECKS)"),
+    ("decode.qdat.mode", "muraja-app-checks-v2", "prereg §3 (APP_CHECKS)"),
     ("statistics.replicates", 10000, "prereg §7"),
     ("statistics.seed", "clean-tlog-verdict-2026-12", "prereg §7"),
     ("statistics.bound", "type7 2.5/97.5", "prereg §6"),
@@ -444,8 +447,10 @@ def _check_g1(record: dict) -> None:
     _strings(g1["cells"], "g1.cells")
     for name in ("n", "x", "margin_pts", "blocks"):
         _int(g1[name], f"g1.{name}")
-    for name in ("se_bootstrap", "se_binomial", "se_used", "p_10", "p_15", "listening_minutes"):
+    for name in ("se_bootstrap", "se_binomial", "se_used", "p_10", "p_15"):
         _number(g1[name], f"g1.{name}")
+    if g1["listening_minutes"] is not None:
+        _number(g1["listening_minutes"], "g1.listening_minutes")
     _string(g1["stop_reason"], "g1.stop_reason")
     if g1["owner_amendment"] is not None:
         amendment = _object(g1["owner_amendment"], "g1.owner_amendment",
@@ -691,6 +696,12 @@ def _check_g1_rules(record: dict) -> None:
             _fail("g1.owner_amendment.margin_pts", "must equal g1.margin_pts")
     if g1["stop_reason"] not in ("power", "cap"):
         _fail("g1.stop_reason", "must be 'power' or 'cap'")
+    minutes = g1["listening_minutes"]
+    if g1["stop_reason"] == "cap":
+        if minutes is None or minutes < 240:
+            _fail("g1.listening_minutes", "a cap stop needs a recorded number >= 240")
+    elif minutes is not None and minutes > 240:
+        _fail("g1.listening_minutes", "a power stop cannot record more than the 240-minute cap")
     if g1["stop_reason"] != "cap" and g1["n"] < 30:
         _fail("g1.n", "must be at least 30 unless the stop reason is 'cap'")
 

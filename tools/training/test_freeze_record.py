@@ -295,7 +295,6 @@ def test_a_value_of_the_wrong_type_is_refused_naming_its_key(dotted, value):
 
 
 @pytest.mark.parametrize("dotted, value", [
-    ("g1.stop_reason", "cap"),
     ("g1.x", 0),
     ("power.product", 0.0),
     ("power.h4", 0.1),
@@ -401,7 +400,8 @@ def test_a_g1_owner_amendment_names_its_date():
 
 def test_g1_stops_below_30_only_at_the_listening_cap():
     _refused(_with_g1(fixtures.valid_record(), n=29, stop_reason="power"), "g1.n")
-    _accepted(_with_g1(fixtures.valid_record(), n=29, stop_reason="cap"))
+    _accepted(_with_g1(fixtures.valid_record(), n=29, stop_reason="cap",
+                       listening_minutes=240))
     _accepted(_with_g1(fixtures.valid_record(), n=30, stop_reason="power"))
 
 

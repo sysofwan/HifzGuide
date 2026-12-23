@@ -223,7 +223,9 @@ SIGNED_FIELD_MUTATIONS = (
     ("pins.base_model.revision", "01a1ef9fbe40d144ef845101e89ff924aed3fef5", "deadbeef"),
     ("pins.h448_sha256",
      "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a", "0" * 64),
-    ("pins.muraja_regression_commit", "028bc51", "deadbee"),
+    ("pins.muraja_regression_commit",
+     "028bc513eeb233caa7240a5c37c423da59f3d9d7",
+     "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
     ("keepers.control.weights", "ema", "raw"),
     ("keepers.labels_sukun.weights", "ema", "raw"),
     ("keepers.control.ema_decay", 0.999, 0.99),
@@ -242,9 +244,9 @@ SIGNED_FIELD_MUTATIONS = (
      "097181fd5d56316c057c5f615812e262ab73bcf4a788d6f5e75ef67cd3576bb0", "0" * 64),
     ("inputs.listening_verdicts.sha256",
      "447ffc05633231f7f9d1ffcd404144445254344146fec5c856f92124d80c060d", "0" * 64),
-    ("decode.fresh_look.mode", "checks", "app_checks"),
-    ("decode.deliberate_takes.mode", "checks", "app_checks"),
-    ("decode.qdat.mode", "checks", "app_checks"),
+    ("decode.fresh_look.mode", "muraja-app-checks-v2", "checks"),
+    ("decode.deliberate_takes.mode", "muraja-app-checks-v2", "checks"),
+    ("decode.qdat.mode", "muraja-app-checks-v2", "checks"),
     ("statistics.replicates", 10000, 10001),
     ("statistics.seed", "clean-tlog-verdict-2026-12", "clean-tlog-verdict-2026-13"),
     ("statistics.bound", "type7 2.5/97.5", "type7 2.5/98"),
@@ -303,3 +305,70 @@ def test_a_signed_field_changed_alone_is_refused_as_a_signed_constant(
     holder[leaf] = mutant
     with pytest.raises(ValueError, match=re.escape(dotted) + r".*signed constant"):
         freeze_record.validate(record)
+
+
+# --- R4.1: committed fingerprint mode and full regression commit id -----------------------------
+
+
+def test_the_committed_base_report_decode_fingerprint_is_a_valid_record_entry():
+    report = json.loads(
+        (Path(__file__).resolve().parents[1] / "tadabur" / "confidence_dial" / "base"
+         / "report.json").read_text(encoding="utf-8"))
+    fingerprint = report["producer"]["fingerprints"]["checks"]
+    record = fixtures.valid_record()
+    record["decode"]["fresh_look"] = {
+        field: fingerprint[field]
+        for field in ("mode", "weights_dtype", "batch_size", "device_type", "autocast")
+    }
+    assert fingerprint["mode"] == "muraja-app-checks-v2"
+
+    assert freeze_record.validate(record) is None
+
+
+def test_the_full_recorded_regression_commit_id_is_accepted():
+    record = fixtures.valid_record()
+    record["pins"]["muraja_regression_commit"] = (
+        "028bc513eeb233caa7240a5c37c423da59f3d9d7")
+
+    assert freeze_record.validate(record) is None
+
+
+# --- R4.2: cap stop minutes and power-stop ceiling ---------------------------------------------
+
+
+def test_an_early_claimed_cap_is_refused():
+    record = fixtures.valid_record()
+    record["g1"].update(n=5, x=4, stop_reason="cap", listening_minutes=10)
+
+    with pytest.raises(ValueError, match=r"g1\.listening_minutes"):
+        freeze_record.validate(record)
+
+
+def test_a_cap_stop_without_recorded_minutes_is_refused():
+    record = fixtures.valid_record()
+    record["g1"].update(stop_reason="cap", listening_minutes=None)
+
+    with pytest.raises(ValueError, match=r"g1\.listening_minutes"):
+        freeze_record.validate(record)
+
+
+def test_a_power_stop_over_the_cap_is_refused():
+    record = fixtures.valid_record()
+    record["g1"].update(stop_reason="power", listening_minutes=300)
+
+    with pytest.raises(ValueError, match=r"g1\.listening_minutes"):
+        freeze_record.validate(record)
+
+
+@pytest.mark.parametrize("stop_reason, minutes, accepted", [
+    ("power", None, True), ("power", 240, True), ("cap", 240, True),
+    ("cap", 239, False), ("power", 241, False),
+])
+def test_listening_minutes_against_the_signed_cap(stop_reason, minutes, accepted):
+    record = fixtures.valid_record()
+    record["g1"].update(stop_reason=stop_reason, listening_minutes=minutes)
+    if accepted:
+        assert freeze_record.validate(record) is None
+    else:
+        with pytest.raises(ValueError, match=r"g1\.listening_minutes"):
+            freeze_record.validate(record)

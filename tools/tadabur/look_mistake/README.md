@@ -38,6 +38,21 @@ and the blind page. The second half puts the owner's rows in
   cuda-dev (the alignment needs the base teacher and the clip cache) and fetched back. Of the
   150 drawn words, 146 play their aligned word and 4 play the whole clip with the word
   highlighted: **2.7% fallback** (3 below the confidence gate, 1 whose excerpt covers the clip).
+- `verdicts.jsonl` — the owner's 150 pilot answers, committed byte-identical to the sitting's
+  backup.
+- `power.json` — the registered power check's `--json` line over the committed pilot draw and
+  verdicts (`python -m tadabur.look_mistake_power --draw-dir tadabur/look_mistake --verdicts
+  tadabur/look_mistake/verdicts.jsonl --json`).
+- `readout.json` and `readout.md` — the deterministic yield readout: counts by stratum and kind,
+  Wilson intervals, timing, the `none` miss bound and the A3 scale-up decision. Rebuild both and
+  `tools/tadabur/truth_sites/tlog_mistakes.jsonl` from the committed inputs with:
+
+  ```bash
+  python -m tadabur.look_mistake_readout
+  ```
+
+  `--sitting-minutes M` fills seconds per snip and mistakes per owner-hour when the owner
+  records the sitting time.
 - `extension_1/` — the first nested-prefix extension block (#381, amendment 1 A3): the full
   150 -> 195 serving set in the same six files (`allocation.json`, `draw.json`, `key.jsonl`,
   `worklist.jsonl`, `order.jsonl`, `provenance.json`). The frozen pilot's bytes and its

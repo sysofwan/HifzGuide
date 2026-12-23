@@ -33,6 +33,7 @@ import torch
 
 from tadabur.audio import read_audio
 from tadabur.panel_seal import SealedPanelError
+from tadabur.phoneme_vocab import FOLD_ONLY_TAU_S
 from training.decode_evalset import levenshtein  # noqa: F401  (its callers import it from here)
 from training.decoding import (
     PROTOCOL_VERSION,
@@ -424,6 +425,7 @@ def run_evalset(args, device) -> None:
         SeamlessM4TFeatureExtractor.from_pretrained(TEACHER_MODEL_ID),
         device,
         batch_size,
+        tau_s=args.tau_s,
     )
     clips_dir = Path(args.eval_set) / CLIPS_DIRNAME
 
@@ -599,6 +601,14 @@ def main() -> None:
         "batch sizes. Only the --audio-root path needs this set explicitly.",
     )
     parser.add_argument(
+        "--tau-s",
+        type=float,
+        default=FOLD_ONLY_TAU_S,
+        help="sukun gate threshold for a 44-class student's two-step decode. The default "
+        "1.0 never promotes a frame, so the student's ids stay comparable with the 43-class "
+        "teacher's; a 43-class student ignores it.",
+    )
+    parser.add_argument(
         "--no-flush-tail",
         dest="flush_tail",
         action="store_false",
@@ -680,7 +690,9 @@ def main() -> None:
     extractor = SeamlessM4TFeatureExtractor.from_pretrained(TEACHER_MODEL_ID)
     batch_size = args.batch_size or 16
     teacher_decoder = Decoder(TEACHER_MODEL_ID, load_teacher(device), extractor, device, batch_size)
-    student_decoder = Decoder(args.checkpoint, student, extractor, device, batch_size)
+    student_decoder = Decoder(
+        args.checkpoint, student, extractor, device, batch_size, tau_s=args.tau_s
+    )
 
     # Default is the *validation* side -- the same hash split training used, so no clip the
     # student was fit on can inflate the number. --split train scores seen clips instead,

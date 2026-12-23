@@ -48,7 +48,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .phoneme_vocab import PHONEME_ID_TO_CHAR, PHONEME_PAD_ID
+from .phoneme_vocab import PHONEME_PAD_ID, STUDENT_ID_TO_CHAR
 from .smith_waterman import smith_waterman
 
 # A mapped pause must land within this many reference phonemes of a word edge to be a
@@ -159,7 +159,7 @@ def collapse_with_times(
         if cid != previous:
             previous = cid
             if cid != PHONEME_PAD_ID:
-                chars.append(PHONEME_ID_TO_CHAR[cid])
+                chars.append(STUDENT_ID_TO_CHAR[cid])
                 times.append(k * seconds_per_frame)
     return "".join(chars), times
 

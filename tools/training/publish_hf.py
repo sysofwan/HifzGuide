@@ -61,7 +61,7 @@ from pathlib import Path
 from transformers import SeamlessM4TFeatureExtractor
 
 from tadabur.muaalem import Wav2Vec2BertForMultilevelCTC, Wav2Vec2BertForMultilevelCTCConfig
-from tadabur.phoneme_vocab import PHONEME_ID_TO_CHAR
+from tadabur.phoneme_vocab import STUDENT_ID_TO_CHAR
 from training.distill_student import (
     DEPLOYED_FEATURE_FRAMES,
     DEPLOYED_LOGIT_FRAMES,
@@ -520,8 +520,11 @@ def export_and_publish(
     note(f"Shape contract OK: (1, {frames}, {classes})")
     revision = resolve_teacher_revision(run_config, teacher_revision)
 
-    model.config.id2label = {i: ch for i, ch in enumerate(PHONEME_ID_TO_CHAR)}
-    model.config.label2id = {ch: i for i, ch in enumerate(PHONEME_ID_TO_CHAR)}
+    # The student vocabulary is the teacher's 43 classes plus sukun, so its prefix is the
+    # teacher's vocabulary: slice to the checkpoint's head width.
+    vocabulary = STUDENT_ID_TO_CHAR[:classes]
+    model.config.id2label = {i: ch for i, ch in enumerate(vocabulary)}
+    model.config.label2id = {ch: i for i, ch in enumerate(vocabulary)}
 
     staging = prepare_staging(out_dir)
     staging.mkdir(parents=True)
@@ -537,7 +540,7 @@ def export_and_publish(
 
     (staging / "phoneme_vocab.json").write_text(
         json.dumps(
-            {"id_to_char": list(PHONEME_ID_TO_CHAR), "pad_id": 0, "pad_token": "[PAD]"},
+            {"id_to_char": list(vocabulary), "pad_id": 0, "pad_token": "[PAD]"},
             ensure_ascii=False,
             indent=2,
         ),
@@ -553,7 +556,7 @@ def export_and_publish(
         "hidden_size": spec.hidden_size,
         "intermediate_size": spec.intermediate_size,
         "num_attention_heads": spec.num_attention_heads,
-        "num_phoneme_classes": NUM_PHONEME_CLASSES,
+        "num_phoneme_classes": classes,
         "deployed_feature_frames": DEPLOYED_FEATURE_FRAMES,
         "deployed_logit_frames": DEPLOYED_LOGIT_FRAMES,
         "feature_input_dim": FEATURE_INPUT_DIM,

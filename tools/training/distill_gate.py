@@ -44,6 +44,7 @@ import torch
 
 from tadabur.audio import read_audio
 from tadabur.panel_seal import SealedPanelError
+from tadabur.phoneme_vocab import FOLD_ONLY_TAU_S
 from training.decoding import Decoder, load_student_from_checkpoint, tokens_to_phonemes
 from training.distill_data import SAMPLE_RATE, discover_clips, split_clips
 from training.distill_eval import check_split_matches_checkpoint
@@ -217,6 +218,14 @@ def main() -> None:
         help="windows per forward. Lower it (4 or less) to run alongside a training job; "
         "both models must be resident and a training run may leave under 2 GB free.",
     )
+    parser.add_argument(
+        "--tau-s",
+        type=float,
+        default=FOLD_ONLY_TAU_S,
+        help="sukun gate threshold for a 44-class student's two-step decode. The default "
+        "1.0 never promotes a frame, so the student's ids stay comparable with the 43-class "
+        "teacher's; a 43-class student ignores it.",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
@@ -238,7 +247,9 @@ def main() -> None:
     teacher_decoder = Decoder(
         TEACHER_MODEL_ID, load_teacher(device), extractor, device, args.batch_size
     )
-    student_decoder = Decoder(args.checkpoint, student, extractor, device, args.batch_size)
+    student_decoder = Decoder(
+        args.checkpoint, student, extractor, device, args.batch_size, tau_s=args.tau_s
+    )
     references = load_reference_phonemes()
 
     train_clips, val_clips = split_clips(discover_clips(args.audio_root), args.val_fraction)

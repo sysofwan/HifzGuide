@@ -468,6 +468,55 @@ def test_the_architect_review_flag_uses_exact_decimal_means(tmp_path):
     assert "architect review required" in reported
 
 
+def _set_nonblank_by_step(arm_dir: Path, value_for_step) -> None:
+    path = arm_dir / "metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    for row in rows:
+        if 500 <= row["step"] <= 600:
+            row["nonblank_agreement"] = value_for_step(row["step"])
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+
+def test_a_missing_or_nonfinite_paired_nonblank_value_makes_the_review_incomplete(tmp_path):
+    for name, corrupt in (
+        ("missing", lambda record: record.pop("nonblank_agreement")),
+        ("nan", lambda record: record.update(nonblank_agreement=float("nan"))),
+        ("inf", lambda record: record.update(nonblank_agreement=float("inf"))),
+    ):
+        root = _launch_pair(tmp_path / name)
+        _set_nonblank_by_step(root / "control", lambda step: 0.72)
+        _set_nonblank_by_step(
+            root / "labels_sukun", lambda step: 0.90 if step == 600 else 0.74)
+        baseline = readout.render_launch_readout(root)
+        assert "Flag (|non-blank agreement gap| > 3 points): YES" in baseline
+
+        path = root / "labels_sukun" / "metrics.jsonl"
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip()]
+        corrupt(next(row for row in rows if row["step"] == 600))
+        path.write_text("\n".join(json.dumps(row) for row in rows) + "\n",
+                        encoding="utf-8")
+        text = readout.render_launch_readout(root)
+        reported = text[text.index("## 5. Reported only"):text.index("## 6.")]
+        assert "Flag (|non-blank agreement gap| > 3 points): NO DATA" in reported
+        assert "launch review incomplete" in reported
+        assert "Overall: PASS" not in text
+        assert "Overall: FAIL" in text
+
+
+def test_the_architect_review_flag_at_equality_with_recurring_means(tmp_path):
+    root = _launch_pair(tmp_path)
+    _set_nonblank_by_step(
+        root / "control", lambda step: 0.0801 if step <= 550 else 0.0800)
+    _set_nonblank_by_step(
+        root / "labels_sukun", lambda step: 0.1101 if step <= 550 else 0.1100)
+    text = readout.render_launch_readout(root)
+    reported = text[text.index("## 5. Reported only"):text.index("## 6.")]
+    assert "Flag (|non-blank agreement gap| > 3 points): NO (3.00 points)." in reported
+    assert "architect review" not in reported
+
+
 def _run_logged_mixed_step(tmp_path: Path, monkeypatch, name: str, *, no_op: bool) -> dict:
     import random
 

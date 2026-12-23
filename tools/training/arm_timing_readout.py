@@ -197,17 +197,6 @@ def _decimal_mean(values: list[Decimal]) -> Decimal | None:
     return sum(values, Decimal(0)) / Decimal(len(values)) if values else None
 
 
-def _exact_key_mean(
-    records: list[dict], window: tuple[int, int], key: str
-) -> Decimal | None:
-    values = [
-        Decimal(str(record[key]))
-        for record in _in_window(records, window)
-        if record.get(key) is not None
-    ]
-    return _decimal_mean(values)
-
-
 def _valid_share(value: object) -> bool:
     return (
         isinstance(value, (int, float))
@@ -482,6 +471,59 @@ def _logged_gap(label_record: dict, control_record: dict) -> Decimal:
     return (
         Decimal(str(label_record["logit_loss"]))
         - Decimal(str(control_record["logit_loss"]))
+    )
+
+
+@dataclass(frozen=True)
+class PairedNonblankGap:
+    n_steps: int
+    gap: Decimal | None
+    flag: bool
+
+
+def paired_nonblank_gap(
+    labels: list[dict],
+    control: list[dict],
+    window: tuple[int, int] = LOSS_WINDOW_600,
+) -> PairedNonblankGap:
+    """Paired non-blank agreement gap in points, exact over the logged steps.
+
+    Every paired step must have a finite agreement share in [0, 1] in both arms; otherwise
+    the check is incomplete (gap None) rather than comparing unequal subsets. The > 3 point
+    flag compares the sum of the signed paired point gaps with 3 × n before dividing, so
+    recurring means cannot round across the equality boundary.
+    """
+    start, end = window
+    expected_steps = list(range(start, end + 1, LOGGED_STEP_INTERVAL))
+    labels_window = _in_window(labels, window)
+    control_window = _in_window(control, window)
+    if [record["step"] for record in labels_window] != expected_steps:
+        raise ValueError(
+            f"labels logged steps must be exactly {start}–{end} every "
+            f"{LOGGED_STEP_INTERVAL} steps"
+        )
+    if [record["step"] for record in control_window] != expected_steps:
+        raise ValueError(
+            f"control logged steps must be exactly {start}–{end} every "
+            f"{LOGGED_STEP_INTERVAL} steps"
+        )
+    labels_by_step = {record["step"]: record for record in labels_window}
+    control_by_step = {record["step"]: record for record in control_window}
+    gaps: list[Decimal] = []
+    for step in expected_steps:
+        label_value = labels_by_step[step].get("nonblank_agreement")
+        control_value = control_by_step[step].get("nonblank_agreement")
+        if not _valid_share(label_value) or not _valid_share(control_value):
+            return PairedNonblankGap(n_steps=len(expected_steps), gap=None, flag=False)
+        gaps.append(
+            (Decimal(str(label_value)) - Decimal(str(control_value))) * Decimal(100)
+        )
+    total = sum(gaps, Decimal(0))
+    threshold = Decimal(str(NONBLANK_GAP_FLAG_POINTS)) * Decimal(len(expected_steps))
+    return PairedNonblankGap(
+        n_steps=len(expected_steps),
+        gap=total / Decimal(len(expected_steps)),
+        flag=abs(total) > threshold,
     )
 
 
@@ -1125,19 +1167,9 @@ def render_launch_readout(root: Path) -> str:
     )
     mean_g_ratio = _ratio(labels.window.mean_grad_norm, control.window.mean_grad_norm)
     max_g_ratio = _ratio(labels.window.max_grad_norm, control.window.max_grad_norm)
-    nonblank_labels = _exact_key_mean(labels.records, window, "nonblank_agreement")
-    nonblank_control = _exact_key_mean(control.records, window, "nonblank_agreement")
-    nonblank_gap_decimal = (
-        None if nonblank_labels is None or nonblank_control is None
-        else (nonblank_labels - nonblank_control) * Decimal(100)
-    )
-    nonblank_gap = (
-        None if nonblank_gap_decimal is None else float(nonblank_gap_decimal)
-    )
-    nonblank_flag = (
-        nonblank_gap_decimal is not None
-        and abs(nonblank_gap_decimal) > Decimal(str(NONBLANK_GAP_FLAG_POINTS))
-    )
+    nonblank = paired_nonblank_gap(labels.records, control.records, window)
+    nonblank_gap = None if nonblank.gap is None else float(nonblank.gap)
+    nonblank_flag = nonblank.flag
     blank_gap = _gap_points(
         labels.window.student_blank_ratio, control.window.student_blank_ratio)
     teacher_blank_gap = _gap_points(
@@ -1214,8 +1246,19 @@ def render_launch_readout(root: Path) -> str:
             f"{_fmt(window_summary.mean_grad_norm, 3)} | "
             f"{_fmt(window_summary.max_grad_norm, 3)} |"
         )
-    flag = "YES" if nonblank_flag else ("NO DATA" if nonblank_gap is None else "NO")
-    review = " — architect review required before launch." if nonblank_flag else "."
+    review_incomplete = nonblank.gap is None
+    if review_incomplete:
+        flag = "NO DATA"
+        review = (
+            " — launch review incomplete: non-blank agreement is missing or invalid on at "
+            "least one paired step in 500–600."
+        )
+    elif nonblank_flag:
+        flag = "YES"
+        review = " — architect review required before launch."
+    else:
+        flag = "NO"
+        review = "."
     lines += [
         "",
         f"- \\|g\\| ratio, labels_sukun / control: mean {_fmt(mean_g_ratio, 3)}×, "
@@ -1249,8 +1292,17 @@ def render_launch_readout(root: Path) -> str:
         failed.append("haraka check")
     if not gpu_pass:
         failed.append("GPU-hours budget")
-    if failed:
+    if failed and review_incomplete:
+        lines.append(
+            "Overall: FAIL — stop rail(s) failed: " + ", ".join(failed)
+            + "; non-blank agreement review incomplete."
+        )
+    elif failed:
         lines.append("Overall: FAIL — stop rail(s) failed: " + ", ".join(failed) + ".")
+    elif review_incomplete:
+        lines.append(
+            "Overall: FAIL — non-blank agreement review incomplete; launch not cleared."
+        )
     else:
         lines.append("Overall: PASS — every stop rail passed.")
     return "\n".join(lines) + "\n"

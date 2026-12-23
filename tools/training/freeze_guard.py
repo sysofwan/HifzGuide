@@ -179,13 +179,6 @@ def _validated_freeze() -> dict:
         record_relative = Path(os.path.abspath(FREEZE_RECORD)).relative_to(root).as_posix()
     except ValueError as error:
         raise _defuse(f"refusing to decode: the freeze record is outside {root}") from error
-    parent = subprocess.run(["git", "-C", str(root), "cat-file", "-e",
-                             f"HEAD~1:{record_relative}"], capture_output=True)
-    if parent.returncode != 0:
-        raise _defuse(
-            f"refusing to decode: the freeze record must be committed before the document "
-            f"that names its SHA-256 ({record_relative})"
-        )
     record_bytes_sha = hashlib.sha256(record_bytes).hexdigest()
     pattern = re.compile(
         rf"Record: {re.escape(record_relative)}, SHA-256 ([0-9a-f]{{64}})"

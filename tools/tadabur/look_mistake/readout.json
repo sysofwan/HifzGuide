@@ -1,0 +1,206 @@
+{
+  "answered": 150,
+  "decision": {
+    "bar": 0.85,
+    "check_10_passes": false,
+    "check_15_passes": true,
+    "extension_1_needed": false,
+    "extension_1_served": false,
+    "freeze_performed": false,
+    "g1_margin_pts": 15,
+    "minimum_n": 30,
+    "n": 42,
+    "p10": 0.7294446706405034,
+    "p15": 0.9710663261672398,
+    "replaces": "the issue's \"~60 confirmed mistakes\" target",
+    "rule": "clean-tlog-preregistration amendment 1 A3: stop at the first block boundary with P(15 pts) >= 0.85 and n >= 30",
+    "stop": true
+  },
+  "headline": {
+    "answered": 130,
+    "correct": 70,
+    "different_text": 5,
+    "haraka": {
+      "by_stratum": {
+        "base_flagged:consonant": 3,
+        "base_flagged:shaddah": 3,
+        "base_flagged:skipped": 0,
+        "base_flagged:tashkeel": 1,
+        "base_flagged:unrecorded": 0
+      },
+      "label": "wrong or dropped vowel, not separable from the verdicts",
+      "mistakes": 7
+    },
+    "kinds": {
+      "added": 0,
+      "haraka": 7,
+      "letter": 29,
+      "shaddah": 3,
+      "skipped": 5
+    },
+    "mistake": 43,
+    "unclear": 12,
+    "unclear_rate": {
+      "unclear": 0.09230769230769231,
+      "with_different_text": 0.13076923076923078
+    }
+  },
+  "none": {
+    "answered": 20,
+    "mistakes": 0,
+    "wilson95": [
+      0.0,
+      0.161130125495
+    ]
+  },
+  "power": {
+    "answered": 150,
+    "block_boundary": true,
+    "drawn": 150,
+    "grading_commit": "028bc513eeb233caa7240a5c37c423da59f3d9d7",
+    "h448_ungraded_mistakes": 2,
+    "n": 42,
+    "none": {
+      "answered": 20,
+      "mistakes": 0,
+      "retained": 0
+    },
+    "p10": 0.7294446706405034,
+    "p15": 0.9710663261672398,
+    "replicates": 10000,
+    "retention": 0.9504579086252394,
+    "se": 0.038893339450360206,
+    "se_binomial": 0.038893339450360206,
+    "se_bootstrap": 0.033905153717005254,
+    "stop": true,
+    "tashkeel": {
+      "answered": 3,
+      "mistakes": 1,
+      "retained": 1
+    },
+    "undefined_replicates": 0,
+    "x": 40
+  },
+  "strata": {
+    "base_flagged:consonant": {
+      "answered": 99,
+      "correct": 53,
+      "different_text": 5,
+      "kinds": {
+        "added": 0,
+        "haraka": 3,
+        "letter": 26,
+        "shaddah": 0,
+        "skipped": 4
+      },
+      "mistake": 33,
+      "unclear": 8,
+      "yield": {
+        "answered": 99,
+        "mistakes": 33,
+        "rate": 0.3333333333333333,
+        "wilson95": [
+          0.248236761464,
+          0.430881416394
+        ]
+      }
+    },
+    "base_flagged:shaddah": {
+      "answered": 9,
+      "correct": 3,
+      "different_text": 0,
+      "kinds": {
+        "added": 0,
+        "haraka": 3,
+        "letter": 1,
+        "shaddah": 3,
+        "skipped": 0
+      },
+      "mistake": 6,
+      "unclear": 0,
+      "yield": {
+        "answered": 9,
+        "mistakes": 6,
+        "rate": 0.6666666666666666,
+        "wilson95": [
+          0.354197347499,
+          0.879418401317
+        ]
+      }
+    },
+    "base_flagged:skipped": {
+      "answered": 10,
+      "correct": 8,
+      "different_text": 0,
+      "kinds": {
+        "added": 0,
+        "haraka": 0,
+        "letter": 1,
+        "shaddah": 0,
+        "skipped": 1
+      },
+      "mistake": 2,
+      "unclear": 0,
+      "yield": {
+        "answered": 10,
+        "mistakes": 2,
+        "rate": 0.2,
+        "wilson95": [
+          0.056680947981,
+          0.509843153279
+        ]
+      }
+    },
+    "base_flagged:tashkeel": {
+      "answered": 3,
+      "correct": 2,
+      "different_text": 0,
+      "kinds": {
+        "added": 0,
+        "haraka": 1,
+        "letter": 0,
+        "shaddah": 0,
+        "skipped": 0
+      },
+      "mistake": 1,
+      "unclear": 0,
+      "yield": {
+        "answered": 3,
+        "mistakes": 1,
+        "rate": 0.3333333333333333,
+        "wilson95": [
+          0.061490315276,
+          0.792345044874
+        ]
+      }
+    },
+    "base_flagged:unrecorded": {
+      "answered": 9,
+      "correct": 4,
+      "different_text": 0,
+      "kinds": {
+        "added": 0,
+        "haraka": 0,
+        "letter": 1,
+        "shaddah": 0,
+        "skipped": 0
+      },
+      "mistake": 1,
+      "unclear": 4,
+      "yield": {
+        "answered": 9,
+        "mistakes": 1,
+        "rate": 0.1111111111111111,
+        "wilson95": [
+          0.019890371327,
+          0.435006214768
+        ]
+      }
+    }
+  },
+  "timing": {
+    "mistakes_per_owner_hour": null,
+    "seconds_per_snip": null,
+    "sitting_minutes": null
+  }
+}

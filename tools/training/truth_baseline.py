@@ -169,7 +169,8 @@ def comparisons(models: Sequence[str]) -> list[tuple[str, str]]:
 
 def truth_site_files(directory: Path = TRUTH_SITES_DIR) -> list[Path]:
     """Every truth-site file: ``<name>.jsonl`` with no dot in the name."""
-    return sorted(p for p in directory.glob("*.jsonl") if "." not in p.stem)
+    from tadabur.truth_sites import truth_site_files as discover
+    return discover(directory)
 
 
 def load_sites(paths: Sequence[Path]) -> list[TruthSite]:

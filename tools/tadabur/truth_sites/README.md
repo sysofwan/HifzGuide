@@ -17,6 +17,7 @@ loader are in [`tools/tadabur/truth_sites.py`](../truth_sites.py).
 | `p35_fixtures.relocation.jsonl` | every fixture's re-location: outcome, segment span, realized reference, base decode, site ids |
 | `p35_fixtures.summary.json` | kept / dropped per bucket and verdict, sites per stratum, the decode fingerprint |
 | `ship_a_verified.jsonl` | Ship A's answered worklist sites (#61): every `new_audit` row of `../ship_a/worklist.jsonl` with the owner's verdict as `heard` (`python -m tadabur.ship_a_verified build`, #90); each site's frame, half and design weight are in `../ship_a/verified_design.jsonl` |
+| `tlog_mistakes.jsonl` | the owner's confirmed listening mistakes on the look-mistake draw (#380/#381); its own followalong-prereg §9 schema, not read by `load_truth_sites` (below) |
 
 QUD's sites (`source: qud`, #144) live apart, in
 [`../qud_eval/pilot/truth_sites/`](../qud_eval/README.md), gzipped: they sit on QUD ayat, not
@@ -84,6 +85,30 @@ listening session (#87) replaces it with a verdict. A scorer treats `pending` li
 - **a checksum mismatch** when `audio_dir` is given. Every item's `<audio_dir>/<audio_filename>` must hash to its recorded `audio_sha256`, and an item with no checksum fails, because it cannot be verified.
 
 `write_truth_sites` runs the same checks before it writes anything, then writes atomically.
+
+## `tlog_mistakes.jsonl`: listening-verdict rows (#380/#381)
+
+This file is **not** in the truth-site schema above and is not read by `load_truth_sites`: the
+owner's look-mistake page answers a whole word (verdict, kinds, `whole_played`), not a
+site-level `mark` / `prescribed` / `heard`. It holds one row per confirmed mistake, sorted by
+`id`, carrying the followalong pre-registration §9 provenance, `verdict`, `kinds`,
+`whole_played`, the word, `group_key`, `stratum` and `CC-BY-4.0`; no audio, note, weight, π or
+model grade is committed. Regenerate it with `python -m tadabur.look_mistake_readout`
+(`../look_mistake/README.md`).
+
+The §9 names map to the committed fields as follows:
+
+| §9 name | committed field | meaning |
+|---|---|---|
+| `shard` | `shard_file` (and `split`) | the worklist clip's full shard name (e.g. `clean-00217-of-00411`) and its split (`clean` / `unclean`) |
+| `word` | `word_index` | the printed word's 0-based position in the whole ayah |
+| `(surah, ayah)` | `surah`, `ayah` | integer surah and ayah numbers |
+| `audio_path` | `audio_path` | the worklist's `audio_filename` |
+
+`row` is the clip's row within its shard, `start_sample`–`end_sample` is the snip span (or the
+whole clip for a fallback snip), `dataset_revision` is tlog's pinned revision, and `id`,
+`group_key`, `stratum`, `verdict`, `kinds` and `whole_played` bind the row to the draw and the
+owner's answer.
 
 ## `waqf_boundaries.jsonl`: the adjudicated waqf boundaries
 

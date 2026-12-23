@@ -45,9 +45,14 @@ import torch
 from tadabur.audio import read_audio
 from tadabur.panel_seal import SealedPanelError
 from tadabur.phoneme_vocab import FOLD_ONLY_TAU_S
-from training.decoding import Decoder, load_student_from_checkpoint, tokens_to_phonemes
+from training.decoding import (
+    Decoder,
+    load_student_from_checkpoint,
+    refuse_arm_checkpoint,
+    tokens_to_phonemes,
+)
 from training.distill_data import SAMPLE_RATE, discover_clips, split_clips
-from training.distill_eval import check_split_matches_checkpoint
+from training.distill_eval import check_split_matches_checkpoint, report_threshold
 
 # ``tadabur_spk0039_S5_A31_60e0c708_000042.wav`` -> surah index 5 (0-based), ayah 31.
 CLIP_NAME_PATTERN = re.compile(r"_S(\d+)_A(\d+)_")
@@ -232,6 +237,7 @@ def main() -> None:
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is required")
     device = torch.device("cuda")
+    refuse_arm_checkpoint(args.checkpoint, "distill_gate")
 
     from transformers import SeamlessM4TFeatureExtractor
 
@@ -292,7 +298,13 @@ def main() -> None:
             print(f"  {index}/{len(clips)} clips", flush=True)
 
     report = compare_gates(pairs)
-    payload = {"preset": preset, "step": step, "skipped": skipped, **report.as_dict()}
+    payload = {
+        "preset": preset,
+        "step": step,
+        "skipped": skipped,
+        **report_threshold(student, args.tau_s),
+        **report.as_dict(),
+    }
 
     if args.json:
         print(json.dumps(payload, indent=2))

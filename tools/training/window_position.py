@@ -133,7 +133,12 @@ def main() -> None:
         read_clip_audio,
         scoring_batch_size,
     )
-    from training.decoding import Decoder, load_student_from_checkpoint, window_audio
+    from training.decoding import (
+        Decoder,
+        load_student_from_checkpoint,
+        refuse_arm_checkpoint,
+        window_audio,
+    )
     from training.distill_student import TEACHER_MODEL_ID
     from training.distill_train import load_teacher
 
@@ -148,6 +153,7 @@ def main() -> None:
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    refuse_arm_checkpoint(args.checkpoint, "window_position")
     evalset = load_manifest(args.eval_set)
     check_provenance(evalset, TEACHER_MODEL_ID)
     batch_size = scoring_batch_size(evalset, args.batch_size)

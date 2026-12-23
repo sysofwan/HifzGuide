@@ -309,6 +309,98 @@ independently assess how the corpus's non-commercial term applies.
 See `NOTICE.md` for full upstream notices and the Muaalem paper and Tadabur dataset citations.
 """
 
+MODEL_CARD_TEMPLATE_44 = """\
+---
+license: agpl-3.0
+base_model: {teacher_model_id}
+base_model_relation: finetune
+language: ar
+library_name: transformers
+pipeline_tag: automatic-speech-recognition
+tags:
+  - quran
+  - phoneme-recognition
+  - ctc
+  - wav2vec2-bert
+  - distillation
+---
+
+# {repo_name}
+
+A size-distilled, teacher-initialised student of the **Muaalem** Quran phoneme-recognition
+model, built for real-time, on-device Quran recitation-checking applications, as part of
+[HifzGuide](https://github.com/sysofwan/HifzGuide).
+
+| Architecture | Student | Teacher: [`{teacher_model_id}`]({teacher_model_id_url}) |
+|---|---|---|
+| Backbone | Wav2Vec2-BERT | Wav2Vec2-BERT |
+| Parameters | **{param_count:,}** | ~{teacher_param_count:,} |
+| Encoder layers | 24 | 24 |
+| `hidden_size` | {hidden_size} | 1024 |
+| CTC heads | `phonemes` only | Phoneme identity + 10 *sifat* attributes |
+| Positional encoding | Rotary | `relative_key` |
+
+The student reduces width only: `intermediate_size={intermediate_size}`,
+`num_attention_heads={num_attention_heads}`. It decodes only `phonemes`:
+**{num_phoneme_classes} CTC classes**, {classes_note}. The teacher's one-layer,
+stride-2 adapter topology preserves the frame-rate contract
+`({deployed_feature_frames}, {feature_input_dim}) -> ({deployed_logit_frames}, {num_phoneme_classes})`;
+adapter weights necessarily differ with hidden size.
+
+## Loading
+
+The custom `Wav2Vec2BertForMultilevelCTC` architecture is vendored verbatim from
+MIT-licensed [`obadx/quran-muaalem`](https://github.com/obadx/quran-muaalem).
+Load with `trust_remote_code=True`; `phoneme_vocab.json` maps ids to characters.
+{decode_guide}
+
+`{feature_extractor_type}` produces slightly fewer than {deployed_feature_frames} frames
+from 5 s of audio; the fixed `({deployed_feature_frames}, {feature_input_dim})`
+training/evaluation window comes from HifzGuide's own mel front-end
+(`mel_filters.bin`/`window.bin`), not raw feature-extractor output.
+
+## Training configuration
+
+Read from the checkpoint's recorded run metadata. No accuracy or deployment claims are
+made for this stage here.
+
+{training_facts}
+
+## License
+
+Weights, configuration and this README are **AGPL-3.0** (`LICENSE`), matching HifzGuide.
+The vendored architecture and model lineage from `{teacher_model_id}` and
+`facebook/w2v-bert-2.0` retain their original **MIT** terms, which permit relicensing
+the combined work.
+
+See `NOTICE.md` for full upstream notices and the Muaalem paper and Tadabur dataset citations.
+"""
+
+
+TRAINING_FACT_KEYS = (
+    "arm", "preset", "steps", "batch_size", "grad_accum", "learning_rate",
+    "warmup_steps", "cooldown_steps", "logit_weight", "feature_weight",
+    "ctc_weight", "hard_weight", "label_ce_weight", "temperature",
+    "nonblank_weight", "confirm_weight", "ema_decay", "hop_seconds", "seed",
+    "augment", "mix", "teacher_revision",
+)
+
+
+def _training_facts(run_config: dict, step: int, weights: str) -> str:
+    """A 44-class card's training facts, read only from the checkpoint's recorded config."""
+    lines = [f"- checkpoint step: {step}", f"- weights: {weights}"]
+    for key in TRAINING_FACT_KEYS:
+        if key not in run_config:
+            continue
+        value = run_config[key]
+        if value is None or value in ("", {}, []):
+            continue
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, sort_keys=True)
+        lines.append(f"- `{key}`: `{value}`")
+    return "\n".join(lines)
+
+
 NOTICE_TEMPLATE = """\
 # Third-party notices
 
@@ -635,10 +727,16 @@ def export_and_publish(
         "weights": weights,
         "checkpoint_sha256": checkpoint_sha256,
         "augmentation": (run_config.get("augment") or {}).get("version"),
+        "training_facts": _training_facts(run_config, step, weights),
         **_decode_fields(classes, repo_id),
     }
     values = chosen["values"](fields)
-    (staging / "README.md").write_text(_render(chosen["card"], values), encoding="utf-8")
+    card = (
+        MODEL_CARD_TEMPLATE_44
+        if classes == NUM_STUDENT_CLASSES
+        else chosen["card"]
+    )
+    (staging / "README.md").write_text(_render(card, values), encoding="utf-8")
     (staging / "NOTICE.md").write_text(_render(chosen["notice"], values), encoding="utf-8")
     shutil.copyfile(chosen["license"], staging / "LICENSE")
     shutil.copyfile(GITATTRIBUTES_PATH, staging / ".gitattributes")

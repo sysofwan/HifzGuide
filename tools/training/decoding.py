@@ -868,6 +868,49 @@ def load_student_from_checkpoint(checkpoint_path: Path, device, use_ema: bool = 
 # --- The interface ---------------------------------------------------------------------
 
 
+def student_head_classes(model) -> int | None:
+    """The phoneme head's width when ``model`` exposes it, else ``None``."""
+    head = getattr(model, "level_to_lm_head", None)
+    try:
+        if head is not None and PHONEME_LEVEL in head:
+            return int(head[PHONEME_LEVEL].out_features)
+    except (KeyError, AttributeError, TypeError):
+        pass
+    sizes = getattr(getattr(model, "config", None), "level_to_vocab_size", None)
+    if isinstance(sizes, dict) and PHONEME_LEVEL in sizes:
+        return int(sizes[PHONEME_LEVEL])
+    return None
+
+
+def _canonical_reported_tau_s(reported: Sequence[float]) -> tuple[float, ...]:
+    """Reported thresholds ascending and unique, so the fingerprint matches the streams."""
+    values = tuple(float(tau) for tau in reported)
+    if len(set(values)) != len(values):
+        raise ValueError(
+            f"reported_tau_s must not contain duplicate thresholds, got {tuple(reported)}"
+        )
+    return tuple(sorted(values))
+
+
+def refuse_arm_checkpoint(model_ref, context: str) -> None:
+    """Refuse a registered #346 arm on a path that builds Decoder directly from a checkpoint.
+
+    ``Decoder.load`` runs the freeze guard before loading weights; a tool that constructs
+    ``Decoder(...)`` directly from a checkpoint path bypasses it. Such a path has no
+    evaluation-set identity for the guard to judge, so every registered arm is refused.
+    """
+    from training.freeze_guard import _identity
+
+    identity = _identity(model_ref)
+    if identity.startswith("arm:"):
+        arm = identity.removeprefix("arm:")
+        raise SystemExit(
+            f"refusing to decode #346 arm {arm} ({model_ref}) via {context}: this path "
+            "builds Decoder directly from a checkpoint and has no evaluation_set for the "
+            "freeze guard; use Decoder.load(..., evaluation_set=...) on a named set"
+        )
+
+
 def shared_extractor(decoders: Iterable["Decoder"]):
     """The feature extractor decoders may share a check pass on: the first one's.
 
@@ -917,7 +960,7 @@ class Decoder:
         self.device = torch.device(device)
         self.batch_size = batch_size
         self.tau_s = tau_s
-        self.reported_tau_s = tuple(reported_tau_s)
+        self.reported_tau_s = _canonical_reported_tau_s(reported_tau_s)
         self._width = self._head_classes()
 
     @property
@@ -927,16 +970,7 @@ class Decoder:
 
     def _head_classes(self) -> int | None:
         """The phoneme head's width when the model exposes it, else None."""
-        head = getattr(self.model, "level_to_lm_head", None)
-        try:
-            if head is not None and "phonemes" in head:
-                return int(head["phonemes"].out_features)
-        except (KeyError, AttributeError, TypeError):
-            pass
-        sizes = getattr(getattr(self.model, "config", None), "level_to_vocab_size", None)
-        if isinstance(sizes, dict) and PHONEME_LEVEL in sizes:
-            return int(sizes[PHONEME_LEVEL])
-        return None
+        return student_head_classes(self.model)
 
     def fingerprint(self, mode: str) -> DecodeFingerprint:
         """The identity of a decode this decoder makes in ``mode`` (``SPANS`` or a stream).
@@ -999,6 +1033,7 @@ class Decoder:
         from transformers import SeamlessM4TFeatureExtractor
 
         device = torch.device(device)
+        reported_tau_s = _canonical_reported_tau_s(reported_tau_s)
         if weights_dtype not in WEIGHTS_DTYPES:
             raise ValueError(f"weights_dtype must be one of {sorted(WEIGHTS_DTYPES)}")
         if device.type != "cuda" and weights_dtype != "fp32":

@@ -381,6 +381,11 @@ def test_a_44_class_stage_card_documents_the_two_step_sukun_decode(tmp_path, ext
     with pytest.MonkeyPatch.context() as patch:
         patch.setitem(ds.PRESETS, TINY, SPEC)
         path = _checkpoint(tmp_path, _state(NUM_STUDENT_CLASSES, seed=11))
+        payload = torch.load(path, weights_only=False)
+        payload["config"].update(
+            {"arm": "labels_sukun", "steps": 15060, "label_ce_weight": 0.25, "batch_size": 32}
+        )
+        torch.save(payload, path)
         out = tmp_path / "arm44-stage"
         publish_hf.export_and_publish(
             checkpoint_path=path, out_dir=out, repo_id="owner/arm44", profile="agpl",
@@ -392,3 +397,12 @@ def test_a_44_class_stage_card_documents_the_two_step_sukun_decode(tmp_path, ext
     assert "id 43 as sukun" in card
     assert "tau_s = 0.5" in card
     assert "sigmoid(z_sukun - z_blank) > tau_s" in card
+    # No unverified results, deployment claims or hard-coded training recipe.
+    for stale in ("94.87%", "94.97%", "CoreML export was numerically verified", "40,000"):
+        assert stale not in card
+    # Training facts come from the checkpoint's recorded run metadata.
+    assert "`arm`: `labels_sukun`" in card
+    assert "`steps`: `15060`" in card
+    assert "`label_ce_weight`: `0.25`" in card
+    assert "`batch_size`: `32`" in card
+    assert "- checkpoint step: 3" in card

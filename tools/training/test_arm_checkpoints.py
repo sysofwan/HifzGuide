@@ -303,3 +303,42 @@ def test_an_unknown_width_model_that_decodes_43_class_gains_no_gate_in_its_finge
     assert fingerprint.tau_s is None and fingerprint.reported_tau_s == ()
     assert "tau_s" not in fingerprint.as_dict()
     assert "reported_tau_s" not in fingerprint.as_dict()
+
+
+def test_reported_thresholds_are_canonicalised_and_duplicates_refused():
+    from types import SimpleNamespace
+
+    from training.test_decoding import _PairExtractor
+
+    class _Head44:
+        level_to_lm_head = {"phonemes": SimpleNamespace(out_features=NUM_STUDENT_CLASSES)}
+
+        def parameters(self):
+            return iter([torch.zeros(1)])
+
+        def __call__(self, features, attention_mask=None, return_dict=True):
+            return {"logits": {"phonemes": torch.zeros(
+                features.shape[0], 125, NUM_STUDENT_CLASSES)}}
+
+    unsorted = dc.Decoder(
+        "h44", _Head44(), _PairExtractor(), CPU, batch_size=3,
+        tau_s=0.5, reported_tau_s=(0.9, 0.1),
+    )
+    sorted_one = dc.Decoder(
+        "h44", _Head44(), _PairExtractor(), CPU, batch_size=3,
+        tau_s=0.5, reported_tau_s=(0.1, 0.9),
+    )
+
+    assert unsorted.reported_tau_s == (0.1, 0.9)
+    assert unsorted.fingerprint(dc.APP_CHECKS).reported_tau_s == (0.1, 0.9)
+    unsorted.fingerprint(dc.APP_CHECKS).check_comparable(
+        sorted_one.fingerprint(dc.APP_CHECKS), "two decodes"
+    )
+    record = unsorted.app_check_streams(np.zeros(3 * SAMPLE_RATE, dtype=np.float32))
+    assert [entry["tau_s"] for entry in record["checks_reported_tau_s"]] == [0.1, 0.9]
+
+    with pytest.raises(ValueError, match="duplicate"):
+        dc.Decoder(
+            "h44", _Head44(), _PairExtractor(), CPU, tau_s=0.5,
+            reported_tau_s=(0.9, 0.1, 0.1),
+        )

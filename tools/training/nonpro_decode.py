@@ -71,7 +71,9 @@ def run_shard(name: str, shard_index: int, out_dir: Path, cache_dir: Path) -> No
     out_dir.mkdir(parents=True, exist_ok=True)
     dataset = DATASETS[name]
     shard = dataset.shards[shard_index]
-    decoders = load_decoders(lambda model: identity_path(out_dir, name, model))
+    evaluation_set = "qdat" if name == "qdat" else None
+    decoders = load_decoders(lambda model: identity_path(out_dir, name, model),
+                             evaluation_set=evaluation_set)
     paths = {model: decodes_path(out_dir, name, shard_index, model) for model in decoders}
     timing = decode_recordings(recordings(dataset, shard, cache_dir), decoders, paths,
                                f"{name} {shard}")

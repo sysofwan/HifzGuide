@@ -124,8 +124,8 @@ def repo(tmp_path, monkeypatch):
     return root
 
 
-def _freeze(root, state: str) -> None:
-    """Put the freeze doc in ``state``: only ``committed`` is a freeze."""
+def _stub_freeze(root, state: str) -> None:
+    """The retired stub: a lone ``.md`` reading ``frozen``, with no record. It is never a freeze."""
     doc = root / "docs" / FREEZE_NAME
     if state == "missing":
         return
@@ -217,6 +217,16 @@ def _publish(root, record_text: str, *, md="committed", record="committed", note
     _put(root, FREEZE_NAME, note.format(name=RECORD_NAME, sha=sha), md)
 
 
+def _freeze(root, state: str) -> None:
+    """Put a complete, valid freeze pair in place, with the ``.md`` in ``state``: only
+    ``committed`` is a freeze. Its keepers are placeholders, so it is for tests whose model is
+    refused for another reason (an unknown identity, an unknown set); a test that asks whether
+    an arm is let through uses ``keepers`` and :func:`_publish`."""
+    if state == "missing":
+        return
+    _publish(root, _record_text(fixtures.valid_record()), md=state)
+
+
 @pytest.fixture
 def keepers(tmp_path):
     """Each arm's keeper: a checkpoint with EMA weights, as the freeze names it."""
@@ -253,21 +263,22 @@ def _h448(tmp_path, monkeypatch):
 @pytest.mark.parametrize("state", NOT_FROZEN)
 @pytest.mark.parametrize("arm", ARMS)
 def test_an_arm_is_refused_on_an_evaluation_set_until_the_freeze_is_committed_and_unmodified(
-        tmp_path, repo, weights_must_not_load, arm, state):
-    checkpoint = _checkpoint(tmp_path / "run" / "checkpoint.pt", arm=arm)
-    _freeze(repo, state)
+        repo, keepers, weights_must_not_load, arm, state):
+    """The keeper and its EMA weights are what a valid freeze admits, so only the ``.md``'s
+    state can be the reason."""
+    _publish(repo, _record_text(_record(keepers)), md=state)
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
-        _load(checkpoint, "fresh.look")
+        _load(getattr(keepers, arm), "fresh.look", use_ema=True)
 
 
 @pytest.mark.parametrize("evaluation_set", SETS)
 def test_an_arm_is_refused_on_every_evaluation_set_before_the_freeze(
         tmp_path, repo, weights_must_not_load, evaluation_set):
-    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
+    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control", ema=True)
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
-        _load(checkpoint, evaluation_set)
+        _load(checkpoint, evaluation_set, use_ema=True)
 
 
 @pytest.mark.parametrize("use_ema", [False, True])
@@ -318,10 +329,10 @@ def test_a_checkpoint_in_an_arm_directory_with_no_arm_in_its_config_has_an_unkno
 @pytest.mark.parametrize("directory", ["h448_stream", "base", "baselines/h448"])
 def test_an_arm_in_a_baseline_directory_is_still_an_arm(
         tmp_path, repo, weights_must_not_load, directory):
-    checkpoint = _checkpoint(tmp_path / directory / "checkpoint.pt", arm="control")
+    checkpoint = _checkpoint(tmp_path / directory / "checkpoint.pt", arm="control", ema=True)
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
-        _load(checkpoint, "fresh.look")
+        _load(checkpoint, "fresh.look", use_ema=True)
 
 
 @pytest.mark.parametrize("state", ["missing", "committed"])
@@ -411,15 +422,13 @@ def test_a_checkpoint_that_is_not_h448_is_not_a_baseline_whatever_its_path_says(
 
 
 @pytest.mark.parametrize("name", ["fresh_look", "FRESH.LOOK", "", "confirm", "train"])
-def test_an_unknown_evaluation_set_is_refused_for_every_model(tmp_path, repo, name):
+def test_an_unknown_evaluation_set_is_refused_for_every_model(repo, frozen, name):
+    """Under a valid freeze, with EMA weights: the keeper would pass on any real set."""
     from training import freeze_guard
 
-    _freeze(repo, "committed")
-    arm = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
-
-    for model in (BASE_MODEL, arm):
+    for model in (BASE_MODEL, frozen.control):
         with pytest.raises(REFUSED, match="evaluation set"):
-            freeze_guard.require_frozen(model, name)
+            freeze_guard.require_frozen(model, name, use_ema=True)
 
 
 def test_the_guard_names_every_evaluation_set_the_preregistration_lists():
@@ -445,9 +454,8 @@ def test_the_guard_takes_no_bypass():
     assert parameters["use_ema"].default is False
     load = inspect.signature(dc.Decoder.load).parameters
     assert load["evaluation_set"].default is None
-    assert load["non_evaluation"].default is None
     assert set(load) == {"model_ref", "device", "weights_dtype", "batch_size", "use_ema",
-                         "revision", "tau_s", "evaluation_set", "non_evaluation"}
+                         "revision", "tau_s", "evaluation_set"}
     decoders = inspect.signature(ed.load_decoders).parameters
     assert decoders["evaluation_set"].default is None
     assert set(decoders) == {"identity_path", "models", "evaluation_set"}
@@ -472,16 +480,20 @@ def test_load_decoders_refuses_an_arm_before_the_freeze_and_before_any_identity_
 # --- reviewer r1 regressions ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("head", ["missing", "committed"])
-def test_a_symlinked_freeze_doc_is_not_a_freeze(tmp_path, repo, weights_must_not_load, head):
-    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
-    if head == "committed":
-        _freeze(repo, "committed")
-        (repo / "docs" / FREEZE_NAME).unlink()
-    (repo / "docs" / FREEZE_NAME).symlink_to(repo / "README.md")
+@pytest.mark.parametrize("head", ["never committed", "committed then swapped"])
+def test_a_symlinked_freeze_doc_is_not_a_freeze(repo, keepers, weights_must_not_load, head):
+    """The link points at a copy with the right ``Record:`` line, and the keeper asks for its EMA
+    weights under a valid record: only the link can be the reason."""
+    text = _record_text(_record(keepers))
+    _publish(repo, text, md="committed" if head == "committed then swapped" else "missing")
+    note = NOTE.format(name=RECORD_NAME, sha=hashlib.sha256(text.encode("utf-8")).hexdigest())
+    copy = repo / "note-copy.md"
+    copy.write_text(note, encoding="utf-8")
+    (repo / "docs" / FREEZE_NAME).unlink(missing_ok=True)
+    (repo / "docs" / FREEZE_NAME).symlink_to(copy)
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
-        _load(checkpoint, "fresh.look")
+        _load(keepers.control, "fresh.look", use_ema=True)
 
 
 @pytest.mark.parametrize("kind", ["directory", "symlink"])
@@ -522,15 +534,15 @@ def test_load_decoders_guards_an_unknown_export_before_checking_pins(
     assert not identity.exists()
 
 
+@pytest.mark.parametrize("name", [FREEZE_NAME, RECORD_NAME])
 def test_an_assume_unchanged_freeze_file_edited_locally_is_refused(
-        tmp_path, repo, weights_must_not_load):
-    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
-    _freeze(repo, "committed")
-    _git(repo, "update-index", "--assume-unchanged", f"docs/{FREEZE_NAME}")
-    (repo / "docs" / FREEZE_NAME).write_text("moved the bars\n", encoding="utf-8")
+        repo, keepers, weights_must_not_load, name):
+    _publish(repo, _record_text(_record(keepers)))
+    _git(repo, "update-index", "--assume-unchanged", f"docs/{name}")
+    (repo / "docs" / name).write_text("moved the bars\n", encoding="utf-8")
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
-        _load(checkpoint, "fresh.look")
+        _load(keepers.control, "fresh.look", use_ema=True)
 
 
 def test_a_checkpoint_whose_config_module_is_unavailable_has_an_unknown_identity(
@@ -662,7 +674,7 @@ def test_a_record_staged_but_uncommitted_leaves_the_committed_md_without_a_freez
 
 def test_an_arm_is_refused_when_only_the_md_is_committed(repo, keepers, weights_must_not_load):
     """The stub ``.md`` the guard used to accept no longer unblocks a decode."""
-    _freeze(repo, "committed")
+    _stub_freeze(repo, "committed")
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
         _load(keepers.control, "fresh.look", use_ema=True)
@@ -791,7 +803,7 @@ def _pre_freeze_states(repo, keepers, name: str) -> None:
     if name == "nothing":
         return
     if name == "stub md only":
-        _freeze(repo, "committed")
+        _stub_freeze(repo, "committed")
     elif name == "json only":
         _put(repo, RECORD_NAME, _record_text(_record(keepers)), "committed")
     elif name == "md claiming another digest":
@@ -916,7 +928,7 @@ def test_ship_a_clips_is_an_evaluation_set():
 def test_an_arm_is_refused_on_ship_a_clips_before_a_valid_freeze(
         repo, keepers, weights_must_not_load, arm, state):
     if state != "missing":
-        _freeze(repo, "committed")
+        _stub_freeze(repo, "committed")
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
         _load(getattr(keepers, arm), "ship_a_clips", use_ema=True)
@@ -1034,28 +1046,26 @@ def test_ship_a_mining_scan_does_not_refuse_the_h448_baseline(
 
 
 # =================================================================================================
-# Principal r11 §1: the loader refuses an arm by default. The guard was opt-in
-# (``evaluation_set=None`` skipped it), so a tool that never named a set could decode an arm's
-# intermediate step or live weights on evaluation audio. Now ``Decoder.load`` refuses a #346 arm
-# (read from the checkpoint's own config, as the guard does) when it is given no ``evaluation_set``,
-# unless the caller passes ``non_evaluation="<reason>"``: an explicit, non-empty claim that the
-# audio is no evaluation set. Giving both is a ``ValueError``. The refusal says "refusing", names
-# ``evaluation_set`` and ``non_evaluation``, and comes before any weight is loaded. A file that is
-# no arm (unknown, h448, a hub id) loads as before, whatever ``non_evaluation`` says.
+# Principal r11 §1 and reviewer r1 R1.2: the loader refuses an arm by default, with no exception.
+# The guard was opt-in (``evaluation_set=None`` skipped it), so a tool that never named a set could
+# decode an arm's intermediate step or live weights on evaluation audio. Now ``Decoder.load``
+# refuses a #346 arm (read from the checkpoint's own config, as the guard does) whenever it is
+# given no ``evaluation_set``: before and after the freeze, for a keeper or a snapshot, live or
+# EMA. There is no ``non_evaluation`` parameter or any other way round it; a future caller that
+# needs one is a new, reviewed change. The refusal says "refusing", names ``evaluation_set`` and
+# comes before any weight is loaded. A file that is no arm (unknown, h448, a hub id) loads as before.
 # =================================================================================================
-
-REASON = "training-time gate on held-out validation clips"
 
 
 @pytest.mark.parametrize("use_ema", [False, True])
 @pytest.mark.parametrize("arm", ARMS)
-def test_an_arm_is_refused_when_no_evaluation_set_and_no_reason_is_given(
+def test_an_arm_is_refused_when_no_evaluation_set_is_given(
         tmp_path, repo, weights_must_not_load, arm, use_ema):
     checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm=arm, ema=True)
 
     with pytest.raises(REFUSED, match="refusing") as refusal:
         dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", use_ema=use_ema)
-    assert "evaluation_set" in str(refusal.value) and "non_evaluation" in str(refusal.value)
+    assert "evaluation_set" in str(refusal.value)
 
 
 @pytest.mark.parametrize("arm", ARMS)
@@ -1064,44 +1074,27 @@ def test_a_frozen_keeper_is_still_refused_with_no_evaluation_set(frozen, weights
         dc.Decoder.load(getattr(frozen, arm), CPU, weights_dtype="fp32", use_ema=True)
 
 
-@pytest.mark.parametrize("use_ema", [False, True])
+@pytest.mark.parametrize("reason", ["training-time gate on held-out validation clips", "", "x"])
 @pytest.mark.parametrize("arm", ARMS)
-def test_an_arm_loads_for_non_evaluation_audio_with_an_explicit_reason(
-        tmp_path, repo, arm, use_ema):
-    """No freeze doc is needed: the reason is a claim about the audio, and the entry-point test
-    pins which modules may make it."""
+def test_there_is_no_way_to_name_a_non_evaluation_reason(
+        tmp_path, repo, weights_must_not_load, arm, reason):
+    """The loader takes no such keyword: it is a ``TypeError``, whoever passes it."""
     checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm=arm, ema=True)
 
-    decoder = dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", use_ema=use_ema,
-                              non_evaluation=REASON)
-
-    assert decoder.model_ref == str(checkpoint)
-
-
-@pytest.mark.parametrize("reason", ["", "   ", "\n"])
-def test_an_empty_reason_is_no_reason(tmp_path, repo, weights_must_not_load, reason):
-    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
-
-    with pytest.raises(REFUSED):
+    with pytest.raises(TypeError):
         dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", non_evaluation=reason)
 
 
-def test_an_evaluation_set_and_a_non_evaluation_reason_together_are_contradictory(
-        tmp_path, frozen, weights_must_not_load):
-    with pytest.raises(ValueError):
-        dc.Decoder.load(frozen.control, CPU, weights_dtype="fp32", use_ema=True,
-                        evaluation_set="qdat", non_evaluation=REASON)
-    with pytest.raises(ValueError):
-        dc.Decoder.load(_checkpoint(tmp_path / "other.pt"), CPU, weights_dtype="fp32",
-                        evaluation_set="qdat", non_evaluation=REASON)
+def test_the_loader_has_no_non_evaluation_parameter_or_kwargs_to_smuggle_one():
+    parameters = inspect.signature(dc.Decoder.load).parameters
+    assert "non_evaluation" not in parameters
+    assert not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"non_evaluation": REASON}])
-def test_a_file_that_is_no_arm_loads_with_no_evaluation_set_whatever_the_reason(tmp_path, kwargs):
+def test_a_file_that_is_no_arm_loads_with_no_evaluation_set(tmp_path):
     checkpoint = _checkpoint(tmp_path / "unknown.pt")
 
-    assert dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", **kwargs).model_ref == str(
-        checkpoint)
+    assert dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32").model_ref == str(checkpoint)
 
 
 def test_a_non_evaluation_reason_does_not_unlock_an_evaluation_set_for_an_arm(
@@ -1144,6 +1137,7 @@ def _truth_baseline_decode(model_ref, tmp_path, **kwargs):
 
     store = tb.Store(tmp_path / "cache", {"spans": tb.SPANS}, lambda decoder, span: {})
     items = {"site": SimpleNamespace(audio_sha256="0" * 64)}
+    kwargs.setdefault("use_ema", True)
     return tb.update_cache(store, "model", str(model_ref), items, {}, tmp_path, **kwargs)
 
 
@@ -1191,3 +1185,16 @@ def test_a_tool_that_reaches_the_ship_a_clips_still_decodes_with_h448(
 
     with pytest.raises(Reached):
         DECODERS[tool](h448, tmp_path)
+
+
+def test_truth_baseline_lets_a_frozen_keeper_with_ema_weights_reach_the_loader(
+        tmp_path, frozen, weights_reached):
+    """So its refusal before the freeze (above) is the freeze's, not the EMA flag's."""
+    with pytest.raises(Reached):
+        _truth_baseline_decode(frozen.control, tmp_path)
+
+
+def test_truth_baseline_refuses_a_frozen_keeper_on_live_weights(
+        tmp_path, frozen, weights_must_not_load):
+    with pytest.raises(REFUSED, match=r"(?i)\bEMA\b"):
+        _truth_baseline_decode(frozen.control, tmp_path, use_ema=False)

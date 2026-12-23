@@ -11,7 +11,11 @@ computed here by the same expression the identity states, so a validator compari
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import math
+import subprocess
+from pathlib import Path
 
 #: The pinned documents (SHA-256 of the committed files; the parent is the owner-signed draft).
 PREREGISTRATION_SHA256 = "b76f0b1b10128c2f87c4762a0b50ed76eaa00edba21a7e3b1203a5bc553f6615"
@@ -27,6 +31,22 @@ A8_DIGESTS = {
 }
 #: ``training/arms/*.json``'s ``steps``: what both keepers registered.
 ARM_STEPS = 15060
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ARM_FILE_PATHS = {"control": "tools/training/arms/control.json",
+                  "labels_sukun": "tools/training/arms/labels_sukun.json"}
+
+
+@functools.cache
+def committed_arm_file_digests() -> dict[str, str]:
+    """SHA-256 of each arm file as committed at HEAD: what ``inputs.arm_file_<arm>`` binds to."""
+    return {
+        arm: hashlib.sha256(subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "show", f"HEAD:{path}"], check=True,
+            capture_output=True).stdout).hexdigest()
+        for arm, path in ARM_FILE_PATHS.items()
+    }
+
 
 #: Every name ``inputs`` must carry, each ``{"path": ..., "sha256": ...}``.
 INPUT_NAMES = (
@@ -102,6 +122,8 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
                     "labels_sukun": _keeper(labels_sukun_sha256, "labels_sukun")},
         "inputs": {
             **{name: {"path": f"data/{name}.json", "sha256": _hex("a")} for name in INPUT_NAMES},
+            **{f"arm_file_{arm}": {"path": ARM_FILE_PATHS[arm], "sha256": digest}
+               for arm, digest in committed_arm_file_digests().items()},
             # A directory is hashed by listing the files used.
             "exposure_registry": {"path": "tools/tadabur/exposure", "sha256": _hex("a"),
                                   "files": [{"path": "tools/tadabur/exposure/h448.json",

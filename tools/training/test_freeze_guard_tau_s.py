@@ -1,8 +1,9 @@
-"""The guard allows a ``labels_sukun`` arm only at the ``tau_s`` values the freeze records.
+"""The guard allows a ``labels_sukun`` arm only at the signed ``tau_s`` schedule.
 
-Principal r11 §2 edit (b): prereg §3 makes tau_s untunable. The record's ``tau_s.value`` and
-``tau_s.reported`` are the allowed values; any other value on an evaluation set is refused
-before any weight is loaded (and the allowed set is the record's, not a hard-coded list).
+Principal r11 §2 edit (b) and reviewer r1 R1.3: prereg §3 makes tau_s untunable, 0.5 with 0.1 and
+0.9 reported. The schema (``freeze_record.validate``) fixes exactly that schedule, so a record
+cannot move it; the guard allows those three values on an evaluation set and refuses any other
+before any weight is loaded.
 """
 
 from __future__ import annotations
@@ -131,14 +132,20 @@ def test_a_labels_sukun_decode_at_another_tau_s_is_refused_before_weights_load(
     assert FREEZE_NAME in str(refusal.value)
 
 
-def test_the_allowed_tau_s_values_are_the_records_not_a_fixed_list(
-        repo, keeper, weights_reached):
-    _publish_freeze(repo, keeper, tau_s={"value": 0.5, "reported": [0.2, 0.8]})
+@pytest.mark.parametrize("tau_s", [0.1, 0.2, 0.5, 0.7, 0.8, 0.9])
+@pytest.mark.parametrize("record_tau_s", [
+    {"value": 0.7, "reported": [0.1, 0.9]},
+    {"value": 0.5, "reported": [0.2, 0.8]},
+    {"value": 0.5, "reported": [0.1, 0.9, 0.7]},
+], ids=["another value", "other reported thresholds", "an extra reported threshold"])
+def test_a_record_cannot_authorise_a_threshold_the_signed_schedule_does_not_have(
+        repo, keeper, weights_must_not_load, record_tau_s, tau_s):
+    """Prereg §3 fixes tau_s 0.5 and reports 0.1 and 0.9: the schema refuses any other
+    schedule, so the freeze is invalid and nothing decodes under it, at any threshold."""
+    _publish_freeze(repo, keeper, tau_s=record_tau_s)
 
     with pytest.raises(REFUSED, match="tau_s"):
-        _load(keeper, 0.1)
-    with pytest.raises(Reached):
-        _load(keeper, 0.2)
+        _load(keeper, tau_s)
 
 
 def test_load_decoders_forwards_and_checks_a_specs_tau_s(repo, keeper, weights_must_not_load):
@@ -174,3 +181,74 @@ def test_a_control_arm_is_not_bound_to_the_labels_sukun_tau_s_values(
     with pytest.raises(Reached):
         dc.Decoder.load(control, CPU, weights_dtype="fp32", use_ema=True, tau_s=0.7,
                         evaluation_set="qdat")
+
+
+# --- reviewer r1 R1.7: a threshold-bearing spec goes through identity writing ---------------------
+
+
+class _GatedDecoder:
+    """A decoder at ``tau_s`` whose fingerprint is the frozen protocol's, as a real one's would be."""
+
+    def __init__(self, ref: str, tau_s: float):
+        self.ref, self.tau_s = ref, tau_s
+
+    def fingerprint(self, mode: str):
+        from training import truth_baseline as tb
+        from training.decoding import DecodeFingerprint
+
+        return DecodeFingerprint(
+            model=self.ref, mode=mode, weights_dtype=tb.WEIGHTS_DTYPE, batch_size=tb.BATCH_SIZE,
+            device_type=tb.DEVICE_TYPE, autocast=tb.DEVICE_TYPE == "cuda",
+            policy=tb.INFERENCE_POLICY, tau_s=self.tau_s)
+
+
+def _fake_loader(monkeypatch, decoded_at: float):
+    monkeypatch.setattr(dc.Decoder, "load", classmethod(
+        lambda cls, model_ref, device, **kw: _GatedDecoder(model_ref, decoded_at)))
+
+
+def test_load_decoders_writes_the_identity_of_a_decoder_at_the_specs_tau_s(
+        tmp_path, keeper, monkeypatch):
+    _fake_loader(monkeypatch, 0.5)
+    identity = tmp_path / "arm.identity.json"
+
+    decoders = ed.load_decoders(lambda name: identity,
+                                {"arm": ed.ModelSpec(str(keeper), use_ema=True, tau_s=0.5)})
+
+    assert decoders["arm"].tau_s == 0.5
+    record = json.loads(identity.read_text(encoding="utf-8"))
+    assert {fingerprint["tau_s"] for fingerprint in record["fingerprints"].values()} == {0.5}
+    assert record["identity"]["weights"] == "ema"
+
+
+def test_load_decoders_refuses_a_decoder_whose_gate_is_not_the_specs(
+        tmp_path, keeper, monkeypatch):
+    _fake_loader(monkeypatch, 0.7)
+    identity = tmp_path / "arm.identity.json"
+
+    with pytest.raises(ValueError):
+        ed.load_decoders(lambda name: identity,
+                         {"arm": ed.ModelSpec(str(keeper), use_ema=True, tau_s=0.5)})
+
+    assert not identity.exists()
+
+
+def test_a_spec_with_no_tau_s_keeps_the_pre_arm_fingerprint(tmp_path, keeper, monkeypatch):
+    """A 43-class decoder has no gate: its fingerprint has no ``tau_s`` key and still matches."""
+    from training import truth_baseline as tb
+    from training.decoding import DecodeFingerprint
+
+    class Ungated:
+        def fingerprint(self, mode):
+            return DecodeFingerprint(
+                model=str(keeper), mode=mode, weights_dtype=tb.WEIGHTS_DTYPE,
+                batch_size=tb.BATCH_SIZE, device_type=tb.DEVICE_TYPE,
+                autocast=tb.DEVICE_TYPE == "cuda", policy=tb.INFERENCE_POLICY)
+
+    monkeypatch.setattr(dc.Decoder, "load", classmethod(lambda cls, model_ref, device, **kw: Ungated()))
+    identity = tmp_path / "arm.identity.json"
+
+    ed.load_decoders(lambda name: identity, {"arm": ed.ModelSpec(str(keeper))})
+
+    record = json.loads(identity.read_text(encoding="utf-8"))
+    assert all("tau_s" not in fingerprint for fingerprint in record["fingerprints"].values())

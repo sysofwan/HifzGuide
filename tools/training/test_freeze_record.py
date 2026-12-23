@@ -26,6 +26,13 @@ Contract this file pins
   references, the look-mistake frame, Ship A's sites and guards, staged-audio registry, the G1
   power record, ``exposure_registry.files``), ``decode`` (a fingerprint per baseline decode set),
   ``preconditions`` (A5), ``g1.listening_minutes`` and ``power.h4`` / ``power.h5`` (reported).
+* Reviewer r1 (R1.3, R1.5, R1.6, R1.8) tightens that: ``tau_s`` is the signed schedule (value 0.5,
+  reported [0.1, 0.9]) and nothing else; no number anywhere is NaN or infinite; a bar's power is
+  one number (``power.per_bar.<BAR>`` equals the bar's own ``p_pass`` for G2, G3, G8, G9 and X1);
+  the keepers' steps and ``inputs.arm_file_<arm>.sha256`` are bound to the arm files **as
+  committed at HEAD** (read through ``freeze_record.ARMS_DIR``'s git checkout, never the working
+  tree); every digest is 64 lowercase hex and every commit id 7-40 lowercase hex, so an empty or
+  malformed identifier is refused.
 * A G1 margin outside what the power rules give is recorded only with a dated owner amendment
   ``g1.owner_amendment = {date, margin_pts, reason}`` whose ``margin_pts`` is ``g1.margin_pts``.
 """
@@ -290,8 +297,6 @@ def test_a_value_of_the_wrong_type_is_refused_naming_its_key(dotted, value):
 @pytest.mark.parametrize("dotted, value", [
     ("g1.stop_reason", "cap"),
     ("g1.x", 0),
-    ("g3.p_pass", 0.0),
-    ("g2.p_pass", 0.0),
     ("power.product", 0.0),
     ("power.h4", 0.1),
     ("power.h5", 0.0),
@@ -530,10 +535,10 @@ def test_a_replaced_tau_still_has_three_values():
 
 def test_every_bar_has_power_at_least_85_percent_unless_an_owner_amendment_names_it():
     record = fixtures.valid_record()
-    record["power"]["per_bar"]["G3"] = 0.849
+    record["power"]["per_bar"]["G3"] = record["g3"]["p_pass"] = 0.849
     _refused(record, "power.per_bar")
 
-    record["power"]["per_bar"]["G3"] = 0.85
+    record["power"]["per_bar"]["G3"] = record["g3"]["p_pass"] = 0.85
     _accepted(record)
 
 
@@ -544,7 +549,7 @@ def test_every_bar_has_power_at_least_85_percent_unless_an_owner_amendment_names
 ])
 def test_a_remedy_excuses_only_the_bar_it_names_and_only_as_an_owner_amendment(remedy, valid):
     record = fixtures.valid_record()
-    record["power"]["per_bar"]["G3"] = 0.5
+    record["power"]["per_bar"]["G3"] = record["g3"]["p_pass"] = 0.5
     record["remedies"] = [remedy]
     if valid:
         _accepted(record)
@@ -570,3 +575,219 @@ def test_the_fixture_derives_its_floats_by_the_stated_identities():
 
     assert math.isclose(record["g3"]["m3_pts"], record["g3"]["gap_pts"] + 3.6 * record["g3"]["se3"])
     assert math.isclose(record["g8"]["margin"], 3.6 * record["g8"]["se_confirm_1"])
+
+
+# --- reviewer r1: R1.3 the signed sukun gate schedule -----------------------------------------------
+
+
+@pytest.mark.parametrize("value", [0.7, 0.4, 0.51, 0.0, 1.0, 5])
+def test_tau_s_value_is_the_signed_0_5_and_nothing_else(value):
+    _refused(_set(fixtures.valid_record(), "tau_s.value", value), "tau_s.value")
+
+
+@pytest.mark.parametrize("reported", [[0.2, 0.8], [0.1], [0.9, 0.1], [0.1, 0.9, 0.5], [], [0.1, 0.5]])
+def test_tau_s_reported_are_the_signed_0_1_and_0_9_and_nothing_else(reported):
+    _refused(_set(fixtures.valid_record(), "tau_s.reported", reported), "tau_s.reported")
+
+
+# --- R1.5: no non-finite number, one probability per bar ---------------------------------------------
+
+NON_FINITE = [float("nan"), float("inf"), float("-inf")]
+
+
+@pytest.mark.parametrize("value", NON_FINITE, ids=["nan", "inf", "-inf"])
+@pytest.mark.parametrize("dotted", [
+    "power.per_bar.G3", "power.per_bar.G1", "power.product", "power.h4", "g3.p_pass", "g1.p_10",
+    "g1.se_bootstrap", "g6.se_per_1000", "h1.se_look", "h1.bar_point", "tau_s.value",
+    "flag_cause_split.tashkeel_only_share", "x1.p_pass", "g8.se_confirm_1", "g8.h448_look_rate"])
+def test_a_non_finite_number_is_refused_wherever_it_is(dotted, value):
+    _refused(_set(fixtures.valid_record(), dotted, value), dotted)
+
+
+def test_a_record_read_back_from_json_with_a_nan_is_refused():
+    text = json.dumps(fixtures.valid_record()).replace('"G3": 0.9', '"G3": NaN')
+    assert "NaN" in text
+
+    _refused(json.loads(text), "power.per_bar.G3")
+
+
+BAR_SECTIONS = {"G2": "g2", "G3": "g3", "G8": "g8", "G9": "g9", "X1": "x1"}
+
+
+@pytest.mark.parametrize("bar", BAR_SECTIONS)
+def test_a_bars_power_is_one_number_in_both_places(bar):
+    section = BAR_SECTIONS[bar]
+    record = fixtures.valid_record()
+    record[section]["p_pass"] = 0.0
+
+    with pytest.raises(ValueError, match=rf"{section}\.p_pass|power\.per_bar\.{bar}"):
+        freeze_record.validate(record)
+
+    record["power"]["per_bar"][bar] = 0.0
+    with pytest.raises(ValueError, match=rf"power\.per_bar|{section}\.p_pass"):
+        freeze_record.validate(record)  # now agreeing, and below 0.85 with no remedy
+
+    record["remedies"] = [{"kind": "owner_amendment", "bar": bar, "commit": "a" * 40,
+                           "date": "2026-12-24"}]
+    _accepted(record)
+
+
+@pytest.mark.parametrize("bar", BAR_SECTIONS)
+def test_a_per_bar_power_below_its_sections_p_pass_is_refused_even_when_the_section_is_high(bar):
+    record = fixtures.valid_record()
+    record["power"]["per_bar"][bar] = 0.5
+    record["remedies"] = [{"kind": "owner_amendment", "bar": bar, "commit": "a" * 40,
+                           "date": "2026-12-24"}]
+
+    with pytest.raises(ValueError, match=rf"{BAR_SECTIONS[bar]}\.p_pass|power\.per_bar\.{bar}"):
+        freeze_record.validate(record)
+
+
+# --- R1.6: arm steps and arm-file digests are the arm files as committed ----------------------------
+
+
+def _arms_checkout(tmp_path, monkeypatch, *, steps: int = fixtures.ARM_STEPS) -> Path:
+    """A throwaway git checkout whose committed arm files register ``steps``; ``ARMS_DIR`` is
+    pointed at it, so no real arm file or checkpoint is involved."""
+    import subprocess
+
+    root = tmp_path / "arms-checkout"
+    arms = root / "tools" / "training" / "arms"
+    arms.mkdir(parents=True)
+    for arm in ("control", "labels_sukun"):
+        (arms / f"{arm}.json").write_text(
+            json.dumps({"arm": arm, "steps": steps, "ema_decay": 0.999}, sort_keys=True) + "\n",
+            encoding="utf-8")
+    git = ["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=t@example.com",
+           "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "-q"], check=True, capture_output=True)
+    subprocess.run([*git, "add", "."], check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-qm", "arms"], check=True, capture_output=True)
+    monkeypatch.setattr(freeze_record, "ARMS_DIR", arms)
+    return arms
+
+
+def _bound_record(arms: Path, *, steps: int = fixtures.ARM_STEPS) -> dict:
+    """A record whose keepers and arm-file digests follow the arm files committed in ``arms``."""
+    import subprocess
+
+    record = fixtures.valid_record()
+    for arm in ("control", "labels_sukun"):
+        committed = subprocess.run(["git", "-C", str(arms.parents[2]), "show",
+                                    f"HEAD:tools/training/arms/{arm}.json"],
+                                   check=True, capture_output=True).stdout
+        record["inputs"][f"arm_file_{arm}"]["sha256"] = hashlib.sha256(committed).hexdigest()
+        record["keepers"][arm].update(step=steps, registered_steps=steps)
+    return record
+
+
+def _drift(arms: Path, steps: int = 5) -> None:
+    """Edit the working-tree arm files without committing."""
+    for arm in ("control", "labels_sukun"):
+        (arms / f"{arm}.json").write_text(
+            json.dumps({"arm": arm, "steps": steps, "ema_decay": 0.999}, sort_keys=True) + "\n",
+            encoding="utf-8")
+
+
+def test_a_record_that_follows_the_committed_arm_files_is_valid(tmp_path, monkeypatch):
+    arms = _arms_checkout(tmp_path, monkeypatch)
+
+    _accepted(_bound_record(arms))
+
+
+def test_local_drift_in_the_arm_files_does_not_change_what_is_valid(tmp_path, monkeypatch):
+    arms = _arms_checkout(tmp_path, monkeypatch)
+    record = _bound_record(arms)
+    _drift(arms, steps=5)
+
+    _accepted(record)
+
+
+@pytest.mark.parametrize("arm", ["control", "labels_sukun"])
+def test_a_record_naming_the_drifted_steps_is_refused(tmp_path, monkeypatch, arm):
+    arms = _arms_checkout(tmp_path, monkeypatch)
+    _drift(arms, steps=5)
+    record = _bound_record(arms)
+    record["keepers"][arm].update(step=5, registered_steps=5)
+
+    _refused(record, f"keepers.{arm}")
+
+
+@pytest.mark.parametrize("arm", ["control", "labels_sukun"])
+def test_a_record_binding_the_drifted_arm_file_bytes_is_refused(tmp_path, monkeypatch, arm):
+    arms = _arms_checkout(tmp_path, monkeypatch)
+    record = _bound_record(arms)
+    _drift(arms, steps=5)
+    record["inputs"][f"arm_file_{arm}"]["sha256"] = hashlib.sha256(
+        (arms / f"{arm}.json").read_bytes()).hexdigest()
+
+    _refused(record, f"inputs.arm_file_{arm}")
+
+
+@pytest.mark.parametrize("arm", ["control", "labels_sukun"])
+def test_an_arm_file_digest_that_is_not_the_committed_one_is_refused(tmp_path, monkeypatch, arm):
+    arms = _arms_checkout(tmp_path, monkeypatch)
+    record = _bound_record(arms)
+    record["inputs"][f"arm_file_{arm}"]["sha256"] = "a" * 64
+
+    _refused(record, f"inputs.arm_file_{arm}")
+
+
+def test_a_record_registering_other_steps_than_the_committed_arm_files_is_refused(
+        tmp_path, monkeypatch):
+    arms = _arms_checkout(tmp_path, monkeypatch, steps=15000)
+    record = _bound_record(arms, steps=fixtures.ARM_STEPS)
+
+    _refused(record, "keepers.control")
+
+
+def test_a_committed_arm_file_that_registers_other_steps_is_followed(tmp_path, monkeypatch):
+    """The 15,060 is the committed files', not a constant of the schema."""
+    arms = _arms_checkout(tmp_path, monkeypatch, steps=15000)
+
+    _accepted(_bound_record(arms, steps=15000))
+
+
+# --- R1.8: identifiers are digests and commits, not just strings --------------------------------------
+
+DIGEST_PATHS = (
+    "pins.harness_binary_sha256", "pins.quran_db_sha256", "pins.h448_sha256",
+    "keepers.control.sha256", "keepers.labels_sukun.sha256",
+    "keepers.control.completion_sha256", "keepers.control.run_config_sha256",
+    "keepers.control.provenance_sha256", "keepers.labels_sukun.completion_sha256",
+    "keepers.labels_sukun.run_config_sha256", "keepers.labels_sukun.provenance_sha256",
+    "inputs.label_set_manifest.sha256", "inputs.fresh_meta.sha256",
+    "inputs.exposure_registry.sha256", "inputs.arm_log_control.sha256",
+)
+COMMIT_PATHS = (
+    "generator.git_commit", "pins.muraja_commit", "pins.muraja_regression_commit",
+    "pins.base_model.revision", "preconditions.look_mistakes_sitting_last_commit",
+    "preconditions.deliberate_takes_sitting_last_commit",
+)
+
+
+@pytest.mark.parametrize("digest", ["", " ", "abc", "g" * 64, "A" * 64, "a" * 63, "a" * 65],
+                         ids=["empty", "blank", "short", "not hex", "uppercase", "63", "65"])
+@pytest.mark.parametrize("dotted", DIGEST_PATHS)
+def test_a_digest_that_is_not_64_lowercase_hex_is_refused(dotted, digest):
+    _refused(_set(fixtures.valid_record(), dotted, digest), dotted)
+
+
+def test_an_exposure_registry_file_needs_a_real_digest_too():
+    record = fixtures.valid_record()
+    record["inputs"]["exposure_registry"]["files"][0]["sha256"] = ""
+
+    _refused(record, "inputs.exposure_registry.files")
+
+
+@pytest.mark.parametrize("commit", ["", " ", "not-a-commit", "g" * 40, "a" * 6, "a" * 41],
+                         ids=["empty", "blank", "words", "not hex", "6 digits", "41 digits"])
+@pytest.mark.parametrize("dotted", COMMIT_PATHS)
+def test_a_commit_that_is_not_7_to_40_lowercase_hex_is_refused(dotted, commit):
+    _refused(_set(fixtures.valid_record(), dotted, commit), dotted)
+
+
+@pytest.mark.parametrize("commit", ["028bc51", "a" * 40])
+@pytest.mark.parametrize("dotted", COMMIT_PATHS)
+def test_a_short_or_full_commit_id_is_accepted(dotted, commit):
+    _accepted(_set(fixtures.valid_record(), dotted, commit))

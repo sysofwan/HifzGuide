@@ -18,12 +18,11 @@ Contract this file pins
 * Every other decode call sits in a module listed in :data:`NOT_EVALUATION`, whose entries are
   reviewed (a reason each) and may not go stale (the module must still make a decode call).
 * A literal ``evaluation_set="<name>"`` names one of ``freeze_guard.EVALUATION_SETS``.
-* ``Decoder.load`` refuses a #346 arm that is given no ``evaluation_set`` unless the caller passes
-  ``non_evaluation="<reason>"`` (principal r11 §1). Only the modules in
-  :data:`MAY_PASS_NON_EVALUATION` may pass it, each with a literal, non-empty reason; the Ship A
-  clips (A8's four lists, all 526 of ``ship_a/worklist.jsonl``) are an evaluation set, so no
-  module that reaches them (``truth_baseline``, ``haraka_gap``, ``shaddah_probe_run``,
-  ``ship_a_mining``) may be on it.
+* ``Decoder.load`` refuses a #346 arm that is given no ``evaluation_set``, with no exception
+  (principal r11 §1, reviewer r1 R1.2): there is no ``non_evaluation`` parameter, and no call or
+  definition under ``tools/`` mentions one. The Ship A clips (A8's four lists, all 526 of
+  ``ship_a/worklist.jsonl``) are an evaluation set, so ``truth_baseline``, ``haraka_gap`` and
+  ``pool_stream`` pass ``evaluation_set="ship_a_clips"``.
 """
 
 from __future__ import annotations
@@ -81,14 +80,6 @@ NOT_EVALUATION = {
     "tadabur/synthetic_edits.py": "synthetic edits of mining clips, base teacher",
     "tadabur/tlog_ident_decode.py": "whole-clip identification, base teacher at its pinned commit",
 }
-
-
-#: The modules that may load an arm for non-evaluation audio by passing ``non_evaluation=``.
-#: Empty today: no tool that calls ``Decoder.load`` has been shown to need it (the training-time
-#: gates and evals build ``Decoder(...)`` from ``load_student_from_checkpoint``, which the loader's
-#: refusal does not touch). Adding a module is a reviewed claim that none of its audio is an
-#: evaluation set, so it needs the architect's confirmation.
-MAY_PASS_NON_EVALUATION: tuple[str, ...] = ()
 
 
 #: The loader names importable from each module leaf; an alias is resolved to the canonical name.
@@ -317,30 +308,45 @@ def test_pool_stream_decodes_the_ship_a_clips_under_that_name():
     assert names == {"ship_a_clips"}
 
 
-def _non_evaluation_keywords(call: ast.Call) -> list[ast.keyword]:
-    return [keyword for keyword in call.keywords if keyword.arg == "non_evaluation"]
+def _non_evaluation_names(tree: ast.AST) -> list[int]:
+    """Lines of a keyword argument, a parameter or a ``**``-forwarded dict key named ``non_evaluation``."""
+    lines = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "non_evaluation":
+            lines.append(node.value.lineno)
+        elif isinstance(node, ast.arg) and node.arg == "non_evaluation":
+            lines.append(node.lineno)
+        elif isinstance(node, ast.Constant) and node.value == "non_evaluation":
+            lines.append(node.lineno)
+    return lines
 
 
-def test_a_literal_non_evaluation_reason_is_detected():
-    call = ast.parse("Decoder.load(ref, non_evaluation='gate')").body[0].value
-    assert _non_evaluation_keywords(call)
+def test_a_non_evaluation_name_is_detected_as_a_keyword_a_parameter_or_a_dict_key():
+    for source in ("Decoder.load(ref, non_evaluation='gate')",
+                   "def load(ref, *, non_evaluation=None): pass",
+                   "Decoder.load(ref, **{'non_evaluation': 'gate'})"):
+        assert _non_evaluation_names(ast.parse(source)), source
 
 
-def test_only_reviewed_modules_pass_a_non_evaluation_reason_and_each_gives_a_literal_one():
-    offenders, vague = [], []
-    for module, calls in decode_calls().items():
-        for call in calls:
-            for keyword in _non_evaluation_keywords(call):
-                value = keyword.value
-                if module not in MAY_PASS_NON_EVALUATION:
-                    offenders.append(f"{module}:{call.lineno}")
-                if not (isinstance(value, ast.Constant) and isinstance(value.value, str)
-                        and value.value.strip()):
-                    vague.append(f"{module}:{call.lineno}")
-    assert not offenders, f"modules not allowed to pass non_evaluation=: {offenders}"
-    assert not vague, f"non_evaluation= must be a literal non-empty reason: {vague}"
+def test_nothing_under_tools_offers_or_passes_a_non_evaluation_reason():
+    offenders = []
+    for path in sorted(TOOLS.rglob("*.py")):
+        relative = path.relative_to(TOOLS).as_posix()
+        if path.name.startswith("test_") or path.name == "conftest.py" or ".venv" in relative:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+        offenders += [f"{relative}:{line}" for line in _non_evaluation_names(tree)]
+    assert not offenders, f"the loader has no non-evaluation exception: {offenders}"
 
 
-def test_the_non_evaluation_allow_list_names_only_modules_that_still_decode():
-    assert set(MAY_PASS_NON_EVALUATION) <= set(decode_calls())
-    assert not set(MAY_PASS_NON_EVALUATION) & set(MUST_GUARD)
+@pytest.mark.parametrize("module", ["training/truth_baseline.py", "training/haraka_gap.py"])
+def test_a_tool_that_reaches_the_ship_a_clips_decodes_them_under_that_name(module):
+    """Both decode A8's clips with a caller-chosen model; they pass ``ship_a_clips`` rather
+    than check an identity themselves (brief, R1.2)."""
+    assert module in MUST_GUARD
+    names = {
+        keyword.value.value
+        for call in decode_calls()[module] for keyword in call.keywords
+        if keyword.arg == "evaluation_set" and isinstance(keyword.value, ast.Constant)
+    }
+    assert names == {"ship_a_clips"}

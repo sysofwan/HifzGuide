@@ -538,6 +538,8 @@ def run_evalset(args, device) -> None:
 
     print(f"\nPhoneme-decode agreement -- {payload['preset']} @ step {step} "
           f"({payload['weights']} weights) vs the cached teacher")
+    if threshold:
+        print(f"  sukun threshold (tau_s)  {threshold['tau_s']}")
     for name, report in reports.items():
         print(
             f"  [{name}] {report.num_clips} clips / {report.num_reciters} reciters\n"
@@ -756,13 +758,14 @@ def main() -> None:
             print(f"  {index}/{len(clips)} clips", flush=True)
 
     report = compare_streams(pairs)
+    threshold = report_threshold(student, args.tau_s)
     payload = {
         "checkpoint": str(args.checkpoint),
         "preset": preset,
         "step": step,
         "split": args.split,
         **report.as_dict(),
-        **report_threshold(student, args.tau_s),
+        **threshold,
     }
 
     if args.json:
@@ -770,6 +773,8 @@ def main() -> None:
         return
 
     print(f"\nConfirmed-stream agreement -- {preset} @ step {step} [{args.split}]")
+    if threshold:
+        print(f"  sukun threshold (tau_s)  {threshold['tau_s']}")
     print(f"  clips evaluated      {report.num_clips}")
     print(f"  exact match          {report.exact_match:.1%}")
     print(f"  char accuracy        {report.char_accuracy:.2%}")

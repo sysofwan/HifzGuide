@@ -298,11 +298,12 @@ def main() -> None:
             print(f"  {index}/{len(clips)} clips", flush=True)
 
     report = compare_gates(pairs)
+    threshold = report_threshold(student, args.tau_s)
     payload = {
         "preset": preset,
         "step": step,
         "skipped": skipped,
-        **report_threshold(student, args.tau_s),
+        **threshold,
         **report.as_dict(),
     }
 
@@ -311,6 +312,8 @@ def main() -> None:
         return
 
     print(f"\nGate-decision agreement -- {preset} @ step {step} [{args.split}]")
+    if threshold:
+        print(f"  sukun threshold (tau_s)  {threshold['tau_s']}")
     print(f"  clips scored          {report.num_clips} ({skipped} skipped)")
     print(f"  SAME decision         {report.decision_agreement:.1%}")
     print(f"    both passed         {report.both_passed}")

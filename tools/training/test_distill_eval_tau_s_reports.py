@@ -162,6 +162,97 @@ def test_gate_report_records_tau_s_only_for_a_44_class_head(monkeypatch, capsys)
             assert payload["tau_s"] == 0.5
 
 
+@pytest.mark.parametrize("classes", [NUM_STUDENT_CLASSES, NUM_PHONEME_CLASSES])
+def test_eval_set_text_report_prints_tau_s_only_for_a_44_class_head(
+    tmp_path, monkeypatch, capsys, classes
+):
+    import training.decode_evalset as de
+
+    monkeypatch.setattr(de, "load_manifest", lambda _p: _EvalSet())
+    monkeypatch.setattr(de, "check_provenance", lambda *a, **k: None)
+    monkeypatch.setattr(de, "scoring_batch_size", lambda *a, **k: 1)
+    monkeypatch.setattr(de, "read_clip_audio", lambda *a, **k: [])
+    monkeypatch.setattr(distill_eval, "Decoder", _Decoder)
+    monkeypatch.setattr(
+        distill_eval, "load_student_from_checkpoint",
+        lambda *a, **k: (_Student(classes), {"preset": "h448"}, 3),
+    )
+    _patch_hub(monkeypatch)
+    args = SimpleNamespace(
+        checkpoint=tmp_path / "student.pt", eval_set=tmp_path, ema=False, batch_size=0,
+        split="dev", compare_decodes=None, save_decodes=None, json=False, tau_s=0.5,
+    )
+
+    distill_eval.run_evalset(args, torch.device("cpu"))
+
+    out = capsys.readouterr().out
+    assert ("tau_s" in out) is (classes == NUM_STUDENT_CLASSES)
+    if classes == NUM_STUDENT_CLASSES:
+        assert "0.5" in out
+
+
+@pytest.mark.parametrize("classes", [NUM_STUDENT_CLASSES, NUM_PHONEME_CLASSES])
+def test_audio_root_text_report_prints_tau_s_only_for_a_44_class_head(
+    tmp_path, monkeypatch, capsys, classes
+):
+    monkeypatch.setattr(distill_eval, "Decoder", _Decoder)
+    monkeypatch.setattr(distill_eval, "check_split_matches_checkpoint", lambda *a, **k: None)
+    monkeypatch.setattr(distill_eval, "discover_clips", lambda _root: [Path("a.wav")])
+    monkeypatch.setattr(
+        distill_eval, "split_clips", lambda _paths, _f: ([], [Path("a.wav")])
+    )
+    monkeypatch.setattr(
+        distill_eval, "load_student_from_checkpoint",
+        lambda *a, **k: (_Student(classes), {"preset": "h448"}, 3),
+    )
+    monkeypatch.setattr(
+        distill_eval, "read_audio",
+        lambda *a, **k: (__import__("numpy").zeros(1600, dtype="float32"), 16000),
+    )
+    _patch_hub(monkeypatch)
+    monkeypatch.setattr(
+        sys, "argv",
+        ["cli.py", "--checkpoint", "student.pt", "--audio-root", str(tmp_path),
+         "--split", "val", "--tau-s", "0.5"],
+    )
+
+    distill_eval.main()
+
+    out = capsys.readouterr().out
+    assert ("tau_s" in out) is (classes == NUM_STUDENT_CLASSES)
+    if classes == NUM_STUDENT_CLASSES:
+        assert "0.5" in out
+
+
+@pytest.mark.parametrize("classes", [NUM_STUDENT_CLASSES, NUM_PHONEME_CLASSES])
+def test_gate_text_report_prints_tau_s_only_for_a_44_class_head(
+    monkeypatch, capsys, classes
+):
+    monkeypatch.setattr(distill_gate, "Decoder", _Decoder)
+    monkeypatch.setattr(distill_gate, "check_split_matches_checkpoint", lambda *a, **k: None)
+    monkeypatch.setattr(distill_gate, "discover_clips", lambda _root: [])
+    import tadabur.reference_phonemes as rp
+
+    monkeypatch.setattr(rp, "load_reference_phonemes", lambda: {})
+    _patch_hub(monkeypatch)
+    monkeypatch.setattr(
+        distill_gate, "load_student_from_checkpoint",
+        lambda *a, **k: (_Student(classes), {"preset": "h448"}, 3),
+    )
+    monkeypatch.setattr(
+        sys, "argv",
+        ["cli.py", "--checkpoint", "student.pt", "--audio-root", "clips",
+         "--tau-s", "0.5"],
+    )
+
+    distill_gate.main()
+
+    out = capsys.readouterr().out
+    assert ("tau_s" in out) is (classes == NUM_STUDENT_CLASSES)
+    if classes == NUM_STUDENT_CLASSES:
+        assert "0.5" in out
+
+
 def test_audio_root_report_records_tau_s_for_a_44_class_head(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(distill_eval, "Decoder", _Decoder)
     monkeypatch.setattr(distill_eval, "check_split_matches_checkpoint", lambda *a, **k: None)

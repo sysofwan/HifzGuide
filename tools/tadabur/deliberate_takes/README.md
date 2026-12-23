@@ -15,7 +15,7 @@ checksums), [`deliberate_takes_ui.py`](../deliberate_takes_ui.py) and
 | file | what it is | written by |
 |---|---|---|
 | `sites.jsonl` | one row per site, each stratum in its salted selection order: the site fields (including `site_word`/`site_index`, the reference word and the exact letter), its `position` and `first_intent` | `python -m tadabur.deliberate_sites` |
-| `summary.json` | the salt, caps, requested counts, every readable site's population per stratum, and the skipped ayat | same |
+| `summary.json` | the salt, first-draw caps, the A4 extension and its cap, counts, every readable site's population per stratum, and the skipped ayat | same |
 | `provenance.json` | no parent, no model; `sites.jsonl`'s checksum | same |
 | `takes.jsonl` | append-only take log: one row per keep or redo | the capture page, copied in after a sitting (below) |
 | `SHA256SUMS` | the audio's digests, `sha256sum` format, sorted by file name | the capture page, copied in after a sitting (below) |
@@ -26,7 +26,7 @@ A **site** is the consonant C1 that turns sakin when its short vowel is dropped,
 index in the ayah's `hafs_segment_reference` reference:
 `site_id = "<stratum>:<surah>:<ayah>:<c1_index>"`.
 
-- **`mid_word` (100 sites, cap 5/surah)** — exactly
+- **`mid_word` (200 sites: cap 5/surah through site 197, then cap 6/surah)** — exactly
   [`plant_sites`](../plant_sites.py): the #335 rule and the same oracle the synthetic plants
   used, so a site here means the same thing it does there.
 - **`final_wasl` (10 sites, cap 2/surah, report-only)** — a dropped word-final short vowel
@@ -51,6 +51,16 @@ population is **1,551 `mid_word`** and **3,236 `final_wasl`** sites over the 1,3
 of the 1,373 in-scope ayat; the seven ayat the phonetizer cannot read (`90:8`, `90:9`,
 `90:10`, `106:1`–`106:4`) are listed in `summary.json` and never fall back to the hand-made
 `FALLBACK_PHONEMES` strings, whose positions are not positions in a real reference.
+
+**The A4 extension (owner amendment 2026-12-23).** `mid_word` grows from 100 to **200** sites
+in a fixed, nested order, keeping the original 110 rows as an exact prefix: sites 101–197
+continue the original cap 5 rule until every surah with five sites is full, and sites 198–200
+are the next three in salted-rank order at cap 6/surah. `final_wasl` stays 10 sites at cap 2.
+The file is the original 110 rows (100 `mid_word`, then 10 `final_wasl`) followed by the 100
+new `mid_word` rows, so the owner meets `final_wasl` after `mid_word` 100 and before 101;
+their takes follow the 220 of the original list. Recording may stop at any whole site
+n ≥ 100 `mid_word` (both takes kept); the pre-registration margin is −20 pts for
+100 ≤ n < 160 and −15 pts for n ≥ 160, and n = 160 is still the original cap 5 draw.
 
 The phrase is five words where the ayah allows it — `start = max(0, min(j - 2, n - 5))`,
 `end = min(n, start + 5)` — the whole ayah when it has three to five words, and no site at all
@@ -125,7 +135,7 @@ cd tools
 python -m tadabur.deliberate_sites
 ```
 
-Needs `quran-transcript`; phonetizes the 1,373 in-scope ayat (about two minutes) and rewrites
+Needs `quran-transcript`; phonetizes the 1,373 in-scope ayat (about a minute) and rewrites
 `sites.jsonl`, `summary.json` and `provenance.json` byte for byte. The site list is committed
 **before** recording and cited in #345.
 

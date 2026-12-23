@@ -19,6 +19,8 @@ these tests pin:
   ``POST /api/take/<url-quoted site_id>/<intent>?device=<label>&kept=true|false`` with the WAV as
   the body; a refusal is a 400 with ``{"error": ...}``.
 * ``main(argv)`` refuses an ``--out-dir`` inside the repo before serving anything.
+* The committed list grew from 110 to 210 sites (the A4 extension, 2026-12-23): a take log
+  recorded against its first 110 rows resumes unchanged on the page that serves all 210.
 
 Synthetic WAVs and a loopback server on an ephemeral port only.
 """
@@ -35,9 +37,9 @@ from urllib.parse import quote
 import pytest
 
 from tadabur.audit_http import serve
-from tadabur.deliberate_sites import FINAL_WASL, MID_WORD, Site, worklist
+from tadabur.deliberate_sites import FINAL_WASL, MID_WORD, Site, read_sites, worklist
 from tadabur.deliberate_takes import TakeStore, check_complete, verify_sums
-from tadabur.deliberate_takes_ui import DeliberateHandler, DeliberateSession, main
+from tadabur.deliberate_takes_ui import SITES_PATH, DeliberateHandler, DeliberateSession, main
 
 from .test_counterfactual_record_ui import browser_wav
 
@@ -208,3 +210,57 @@ def test_main_refuses_an_out_dir_inside_the_repo_before_serving(tmp_path):
     with pytest.raises(SystemExit) as raised:
         main(["--out-dir", str(REPO_ROOT / "tools" / "tadabur" / "deliberate_takes" / "audio")])
     assert raised.value.code != 0
+
+
+# --- the extended list over a take log recorded against the first 110 sites ---------------
+
+FIRST_SITES = 110
+
+
+def _entries(session: DeliberateSession) -> list[tuple[str, str, int, bool]]:
+    return [(e["site_id"], e["intent"], e["order"], e["done"])
+            for e in session.state()["worklist"]]
+
+
+def test_a_take_log_from_the_first_110_sites_resumes_on_the_extended_list(tmp_path):
+    sites = read_sites(SITES_PATH)
+    assert len(sites) == 210
+    log_dir = tmp_path / "takes"
+    first = DeliberateSession(worklist(sites[:FIRST_SITES]), TakeStore(log_dir))
+    assert first.state()["progress"] == {"takes": 220, "kept": 0}
+    first.save_take(sites[0].site_id, "correct", browser_wav(0.6), "mic", kept=False)
+    for entry in first.state()["worklist"]:
+        first.save_take(entry["site_id"], entry["intent"], browser_wav(0.6), "mic", kept=True)
+    rows_before = TakeStore(log_dir).rows()
+    sums_before = (log_dir / "SHA256SUMS").read_bytes()
+    assert len(rows_before) == 221
+
+    extended = DeliberateSession(worklist(sites), TakeStore(log_dir))
+
+    entries = _entries(extended)
+    assert entries[:220] == _entries(first)  # same site_id, intent and order; all done
+    assert all(done for *_, done in entries[:220])
+    assert not any(done for *_, done in entries[220:])
+    assert extended.state()["progress"] == {"takes": 420, "kept": 220}
+    assert TakeStore(log_dir).rows() == rows_before
+    assert (log_dir / "SHA256SUMS").read_bytes() == sums_before
+    assert verify_sums(log_dir) == []
+    check_complete(rows_before, [site.site_id for site in sites[:FIRST_SITES]])
+
+
+def test_the_first_extension_take_is_next_and_saves_with_its_scheduled_order(tmp_path):
+    sites = read_sites(SITES_PATH)
+    assert len(sites) == 210
+    first = DeliberateSession(worklist(sites[:FIRST_SITES]), TakeStore(tmp_path / "takes"))
+    for entry in first.state()["worklist"]:
+        first.save_take(entry["site_id"], entry["intent"], browser_wav(0.6), "mic", kept=True)
+    extended = DeliberateSession(worklist(sites), TakeStore(tmp_path / "takes"))
+    expected = worklist(sites)[220]
+    next_open = next(e for e in extended.state()["worklist"] if not e["done"])
+    assert (next_open["site_id"], next_open["intent"], next_open["order"]) \
+        == (expected.site.site_id, expected.intent, 1)
+    assert expected.site.site_id == sites[FIRST_SITES].site_id and expected.site.stratum == MID_WORD
+    result = extended.save_take(expected.site.site_id, expected.intent, browser_wav(0.6), "mic",
+                                kept=True)
+    assert result["row"]["order"] == 1
+    assert result["progress"] == {"takes": 420, "kept": 221}

@@ -401,8 +401,12 @@ number this work is accountable for. See ADR-0010.
   tlog 24 + Tadabur 8, 2.56 s hop, lr/warmup/cooldown, EMA, `aug94-mixture-v2`, seed, teacher
   pin `01a1ef9`, h448 warm start, `clean_tlog.training`), not in flags. `distill_train.main`
   refuses a non-empty `--arm`: `arm_run` is the only launch path, so the arm file and its
-  guards cannot be bypassed. `steps` and `label_ce_weight` are null there until #345
-  pre-registers them, and a launch refuses while either is null. The owner dropped the
+  guards cannot be bypassed. Both arm files hold #345's pre-registration: `label_ce_weight`
+  0.25 and `steps` 15,040, the pre-registration's expected value. The final `steps` is min
+  over both arms of floor(0.9 × 149,543 / tlog rows per step) from the non-provisional
+  600-step timings, set in the arm files before any full launch; the weight applies to the
+  label arm only (the control records no label CE weight), and a launch refuses while either
+  field is null. The owner dropped the
   43-class labels-only arm: the driver refuses `labels` by name. Each arm warm-starts h448
   with the full-weight folded KL and, on the label arm, the labeller's frame CE over the tlog
   windows' `tlog-labels/1` records (`--label-set`,
@@ -415,19 +419,23 @@ number this work is accountable for. See ADR-0010.
   changes labels and not data. The noise pool is verified against its committed SHAs
   (`training.augmentation.load_training_pool`); a missing one refuses with
   `python -m training.augmentation noise-pool`, the rebuild path.
-  Run `--time-steps 200` first: it writes `timing.json` (`steps`, `steps_per_s`, the projected
-  wall time, the arm, its `mechanics_sha256` and `code_sha`, tlog rows/step, the projected
-  walk, the mean per-step KL/CE `loss_magnitudes` including the per-term
-  `label_ce_sub|sukun|blank` means, and `loss_window_100_200` — the same means plus per-term
-  frame totals over timing steps 100–200, which #345 reads for the `label_ce_weight`
-  proposal) and no checkpoint. The launch readout for the fresh non-provisional 600-step
-  control/labels_sukun pair is
-  `(cd tools && python -m training.arm_timing_readout --launch ROOT)`; it refuses provisional
-  timings, mismatched seed/steps/mechanics/commit, or a label weight other than 0.25, and
-  renders validity, R-b, the control haraka rail, reported-only lines, launch steps and the
-  4–12 GPU-h budget. A full launch passes that report with `--timing` and refuses one measured for
-  another arm, other mechanics, or under provisional values, and a projected walk past the
-  labelled rows. Give the gate
+  A 200-step timing (`--time-steps 200`, the launcher's default) is a smoke check only, not
+  launch evidence: it writes `timing.json` (`steps`, `steps_per_s`, the projected wall time,
+  the arm, its `mechanics_sha256` and `code_sha`, tlog rows/step, the projected walk, the mean
+  per-step KL/CE `loss_magnitudes` including the per-term `label_ce_sub|sukun|blank` means, and
+  `loss_window_100_200` — the same means plus per-term frame totals over timing steps 100–200,
+  which #345 reads for the `label_ce_weight` proposal) and no checkpoint. For the registered
+  pair, run each arm for 600 steps (`--time-steps 600`, or `TIMING_STEPS=600` with the
+  launcher); the launch readout for the fresh non-provisional 600-step control/labels_sukun
+  pair is `(cd tools && python -m training.arm_timing_readout --launch ROOT)`; it refuses
+  provisional timings, mismatched seed/steps/mechanics/commit, or a label weight other than
+  0.25, and renders validity, R-b, the control haraka rail, reported-only lines, launch steps
+  and the 4–12 GPU-h budget. Before `full`, require a passing readout and set the final shared
+  steps (min over both arms of floor(0.9 × 149,543 / tlog rows per step) from the
+  non-provisional 600-step timings) in the arm files. The paired readout is the
+  pre-launch decision; each full arm launch then takes its own arm's 600-step `timing.json` as
+  `--timing`, and refuses one measured for another arm, other mechanics, or under provisional
+  values, and a projected walk past the labelled rows. Give the gate
   its own scratch `--out-dir` — the timed prefix also writes the run's provenance,
   `run_config.json` and `metrics.jsonl`, which a real run must not share; a timing run
   refuses an output directory that already holds `metrics.jsonl`, `timing.json` or

@@ -427,8 +427,7 @@ def test_the_draw_extension_follows_the_first_draw_and_continues_the_original_ca
         per_surah[site.surah] += 1
         tail.append(site)
     assert len(tail) == 4
-    mid = [site for site in grown.selected if site.stratum == MID_WORD]
-    assert mid == cap3 + tail
+    assert grown.selected[len(base.selected):] == cap3[8:] + tail
     assert grown.extensions == {MID_WORD: (16, 4)}
     with pytest.raises(ValueError):
         build_site_list(ayat, _load(text), counts={MID_WORD: 8, FINAL_WASL: 3},

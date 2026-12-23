@@ -1,12 +1,19 @@
 """Refuse to decode a clean-tlog arm on an evaluation set before the freeze (#348).
 
-#345 (§6) requires ``docs/clean-tlog-freeze.md`` to be committed before any trained arm is
-decoded on an evaluation set. This module is the one check every decode entry point calls:
+#345 (§6) and amendment 1 require the committed freeze pair before a trained arm is decoded on
+an evaluation set. This module is the one check every decode entry point calls:
 
+* ``docs/clean-tlog-freeze.md`` and ``docs/clean-tlog-freeze.json`` must each be a committed,
+  unmodified regular file; the ``.md``'s ``Record:`` line must name the JSON's real SHA-256, and
+  :func:`training.freeze_record.validate` must accept the record;
+* a #346 arm -- a checkpoint whose own recorded config names one of the committed arms -- decodes
+  only its freeze-recorded keeper checkpoint (by SHA-256), with its EMA weights
+  (``use_ema=True``; the default is refused); ``labels_sukun`` also decodes only the ``tau_s``
+  values the record names;
 * a pinned baseline -- the base Muaalem hub id or a checkpoint whose SHA-256 is
-  :data:`H448_SHA256` -- may always decode an evaluation set;
-* a #346 arm -- a checkpoint whose own recorded config names one of the committed arms -- is
-  refused unless the freeze doc is committed at HEAD and has no staged or unstaged change;
+  :data:`H448_SHA256` -- decodes every evaluation set except ``fresh.confirm.1``, which is sealed
+  for every model until a valid freeze exists;
+* ``fresh.confirm.2``-``.4`` are held for every model, freeze or not;
 * anything else (an unknown checkpoint, an export of an arm, another hub model) has an
   unestablished identity and is refused on an evaluation set before and after the freeze.
 
@@ -18,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import pickle
 import re
@@ -253,3 +261,26 @@ def require_frozen(model_ref, evaluation_set: str, use_ema: bool = False) -> Non
     if evaluation_set == SEALED_UNTIL_FREEZE:
         _validated_freeze()
     return None
+
+
+def require_tau_s(model_ref, evaluation_set: str, tau_s: float | None) -> None:
+    """Refuse a ``labels_sukun`` arm decoded at a ``tau_s`` outside the freeze record.
+
+    Prereg §3 makes tau_s not tunable: the record's ``tau_s.value`` and ``tau_s.reported`` are
+    the only values a ``labels_sukun`` decode may use. Called after :func:`require_frozen`; it
+    does not change that function's signature (the guard's pinned parameters).
+    """
+    if tau_s is None or evaluation_set not in EVALUATION_SETS:
+        return
+    if _identity(model_ref) != "arm:labels_sukun":
+        return
+    record = _validated_freeze()
+    allowed = [record["tau_s"]["value"], *record["tau_s"]["reported"]]
+    if isinstance(tau_s, bool) or not isinstance(tau_s, (int, float)) or not any(
+        math.isclose(float(tau_s), float(value), rel_tol=1e-9, abs_tol=1e-12)
+        for value in allowed
+    ):
+        raise _defuse(
+            f"refusing to decode #346 arm labels_sukun ({model_ref}) on evaluation set "
+            f"{evaluation_set} at tau_s={tau_s}: the freeze records only tau_s {allowed}"
+        )

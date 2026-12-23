@@ -6,7 +6,7 @@ non-test module under ``tools/`` that loads a model for decoding (``Decoder.load
 ``load_student_from_checkpoint``, ``load_decoders``) must, in each such call, either pass
 ``evaluation_set=`` (the shared check runs before weights load) or be listed in
 :data:`NOT_EVALUATION` with the reason it cannot reach a #345 evaluation set (fresh.look,
-fresh.confirm.*, truth panel, look mistakes, deliberate takes, qdat, probe pairs).
+fresh.confirm.*, truth panel, look mistakes, deliberate takes, qdat, probe pairs, ship_a_clips).
 
 A new decode entry point therefore fails here until someone reviews it. Reading the source is
 GPU-free and needs no torch.
@@ -47,6 +47,8 @@ MUST_GUARD = (
     "training/nonpro_decode.py",        # qdat (and the other non-professional corpora)
     "training/aug_readout_decode.py",   # qdat among #95's readout sets
     "training/external_decode.py",      # load_decoders: the funnel the corpora's decodes share
+    "training/haraka_gap.py",           # Ship A clips (A8) through the pool's segments
+    "training/truth_baseline.py",       # Ship A's truth sites and word sample (A8 clips)
     "tadabur/pool_stream.py",           # Ship A's clips (A8) through the pool's stream protocol
 )
 
@@ -63,11 +65,9 @@ NOT_EVALUATION = {
     "training/window_position.py": "diagnostic on held-out Tadabur validation clips",
     "training/decode_evalset.py": "the teacher decode of the old Tadabur held-out clip set",
     "training/nonpro_gap_decode.py": "#159's Tadabur dev clips; the loader's default base/h448",
-    "training/haraka_gap.py": "mining-pool audio (#85)",
     "training/shaddah_probe_run.py": "mining-pool audio (#86)",
     "training/tashkeel_eval.py": "Tadabur windows of the training labels (#10)",
     "training/mini_flags.py": "an earlier round's confirm population, hub model only (reporting)",
-    "training/truth_baseline.py": "the committed ship-A truth sites (#84/#90), not the #340 panel",
     "training/qud_decode.py": "the QUD pilot mushafs, base and h448 only",
     "training/consonant_baseline.py": "an earlier round's qother half, one pinned baseline",
     "tadabur/tlog_eval_decode.py": "old look/confirm tranches; every checkpoint is pinned by "

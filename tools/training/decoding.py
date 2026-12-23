@@ -979,9 +979,10 @@ class Decoder:
                 "that reconciles them with fp32 features; decode on CUDA or with fp32."
             )
         if evaluation_set is not None:
-            from training.freeze_guard import require_frozen
+            from training.freeze_guard import require_frozen, require_tau_s
 
             require_frozen(model_ref, evaluation_set, use_ema=use_ema)
+            require_tau_s(model_ref, evaluation_set, tau_s)
         else:
             from training.freeze_guard import _identity
 

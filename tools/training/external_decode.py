@@ -110,6 +110,7 @@ class ModelSpec:
     use_ema: bool = False
     step: int | None = None
     recipe: str | None = None
+    tau_s: float | None = None
 
     def identity_extra(self) -> dict:
         """What the identity record adds to :func:`training.truth_baseline.model_identity`:
@@ -177,12 +178,14 @@ def load_decoders(identity_path: Callable[[str], Path],
     from training.decoding import Decoder
 
     if evaluation_set is not None:
-        from training.freeze_guard import require_frozen
+        from training.freeze_guard import require_frozen, require_tau_s
 
     decoders = {}
     for name, spec in models.items():
         if evaluation_set is not None and (spec.step is not None or spec.recipe is not None):
             require_frozen(spec.ref, evaluation_set, use_ema=spec.use_ema)
+        if evaluation_set is not None:
+            require_tau_s(spec.ref, evaluation_set, spec.tau_s)
         if spec.step is not None or spec.recipe is not None:
             step, recipe = checkpoint_facts(Path(spec.ref))
             if spec.step is not None and step != spec.step:
@@ -192,7 +195,7 @@ def load_decoders(identity_path: Callable[[str], Path],
                                  f"not {spec.recipe!r}")
         decoders[name] = Decoder.load(
             spec.ref, DEVICE_TYPE, weights_dtype=WEIGHTS_DTYPE, batch_size=BATCH_SIZE,
-            use_ema=spec.use_ema, evaluation_set=evaluation_set)
+            use_ema=spec.use_ema, tau_s=spec.tau_s, evaluation_set=evaluation_set)
     for name, decoder in decoders.items():
         spec = models[name]
         record = {

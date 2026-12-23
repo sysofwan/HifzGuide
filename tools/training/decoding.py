@@ -174,6 +174,7 @@ from tadabur.phoneme_vocab import (
     NUM_PHONEME_CLASSES,
     NUM_STUDENT_CLASSES,
     STUDENT_ID_TO_CHAR,
+    frame_id_streams,
     student_frame_ids,
 )
 from tadabur.phoneme_vocab import PHONEME_PAD_ID as BLANK_ID
@@ -670,17 +671,25 @@ class DecodeFingerprint:
     # 43-class decode has no gate (None). Stored records written before #346 lack the field
     # and are read as None, which is what they were.
     tau_s: float | None = None
+    #: The thresholds reported beside the primary decode for a 44-class head, ascending.
+    #: Empty for a 43-class decode and omitted from the stored record, like ``tau_s``.
+    reported_tau_s: tuple[float, ...] = ()
 
     def as_dict(self) -> dict:
-        """The stored record: ``tau_s`` only when the decode had a gate.
+        """The stored record: ``tau_s``/``reported_tau_s`` only when the decode had a gate.
 
         A 43-class decode has none, and every artifact stored before the arms has no field
         for one; omitting it keeps those records' key set, so a frozen-protocol check still
-        matches. Every reader treats a missing ``tau_s`` as None.
+        matches. Every reader treats a missing ``tau_s`` as None and a missing
+        ``reported_tau_s`` as empty.
         """
         record = asdict(self)
         if self.tau_s is None:
             del record["tau_s"]
+        if not self.reported_tau_s:
+            del record["reported_tau_s"]
+        else:
+            record["reported_tau_s"] = list(self.reported_tau_s)
         return record
 
     @classmethod
@@ -696,14 +705,17 @@ class DecodeFingerprint:
         unknown = sorted(set(record) - expected)
         # `tau_s` arrived with the 44-class arms (#346); every artifact stored before it is
         # a 43-class decode and carries no gate, so a missing field is that None, not a
-        # malformed record.
-        missing = sorted(expected - set(record) - {"tau_s"})
+        # malformed record. `reported_tau_s` is empty for the same decodes.
+        missing = sorted(expected - set(record) - {"tau_s", "reported_tau_s"})
         if unknown or missing:
             raise ValueError(
                 f"{source} has a malformed decode fingerprint: unknown fields {unknown}, "
                 f"missing {missing}."
             )
-        return cls(**record)
+        stored = dict(record)
+        if "reported_tau_s" in stored:
+            stored["reported_tau_s"] = tuple(stored["reported_tau_s"])
+        return cls(**stored)
 
     def check_comparable(self, other: "DecodeFingerprint", what: str) -> None:
         """Refuse to compare two decodes made under different settings."""
@@ -711,7 +723,7 @@ class DecodeFingerprint:
             f"{name}: {getattr(self, name)!r} vs {getattr(other, name)!r}"
             for name in (
                 "policy", "mode", "weights_dtype", "batch_size", "device_type", "autocast",
-                "tau_s",
+                "tau_s", "reported_tau_s",
             )
             if getattr(self, name) != getattr(other, name)
         ]
@@ -856,6 +868,49 @@ def load_student_from_checkpoint(checkpoint_path: Path, device, use_ema: bool = 
 # --- The interface ---------------------------------------------------------------------
 
 
+def student_head_classes(model) -> int | None:
+    """The phoneme head's width when ``model`` exposes it, else ``None``."""
+    head = getattr(model, "level_to_lm_head", None)
+    try:
+        if head is not None and PHONEME_LEVEL in head:
+            return int(head[PHONEME_LEVEL].out_features)
+    except (KeyError, AttributeError, TypeError):
+        pass
+    sizes = getattr(getattr(model, "config", None), "level_to_vocab_size", None)
+    if isinstance(sizes, dict) and PHONEME_LEVEL in sizes:
+        return int(sizes[PHONEME_LEVEL])
+    return None
+
+
+def _canonical_reported_tau_s(reported: Sequence[float]) -> tuple[float, ...]:
+    """Reported thresholds ascending and unique, so the fingerprint matches the streams."""
+    values = tuple(float(tau) for tau in reported)
+    if len(set(values)) != len(values):
+        raise ValueError(
+            f"reported_tau_s must not contain duplicate thresholds, got {tuple(reported)}"
+        )
+    return tuple(sorted(values))
+
+
+def refuse_arm_checkpoint(model_ref, context: str) -> None:
+    """Refuse a registered #346 arm on a path that builds Decoder directly from a checkpoint.
+
+    ``Decoder.load`` runs the freeze guard before loading weights; a tool that constructs
+    ``Decoder(...)`` directly from a checkpoint path bypasses it. Such a path has no
+    evaluation-set identity for the guard to judge, so every registered arm is refused.
+    """
+    from training.freeze_guard import _identity
+
+    identity = _identity(model_ref)
+    if identity.startswith("arm:"):
+        arm = identity.removeprefix("arm:")
+        raise SystemExit(
+            f"refusing to decode #346 arm {arm} ({model_ref}) via {context}: this path "
+            "builds Decoder directly from a checkpoint and has no evaluation_set for the "
+            "freeze guard; use Decoder.load(..., evaluation_set=...) on a named set"
+        )
+
+
 def shared_extractor(decoders: Iterable["Decoder"]):
     """The feature extractor decoders may share a check pass on: the first one's.
 
@@ -894,7 +949,7 @@ class Decoder:
     """
 
     def __init__(self, model_ref, model, extractor, device, batch_size: int = 16,
-                 tau_s: float | None = None) -> None:
+                 tau_s: float | None = None, reported_tau_s: Sequence[float] = ()) -> None:
         import torch
 
         if batch_size < 1:
@@ -905,21 +960,29 @@ class Decoder:
         self.device = torch.device(device)
         self.batch_size = batch_size
         self.tau_s = tau_s
+        self.reported_tau_s = _canonical_reported_tau_s(reported_tau_s)
+        self._width = self._head_classes()
 
     @property
     def autocast(self) -> bool:
         """Whether forwards run under bf16 autocast -- on CUDA only; CPU has no such path."""
         return self.device.type == "cuda"
 
+    def _head_classes(self) -> int | None:
+        """The phoneme head's width when the model exposes it, else None."""
+        return student_head_classes(self.model)
+
     def fingerprint(self, mode: str) -> DecodeFingerprint:
         """The identity of a decode this decoder makes in ``mode`` (``SPANS`` or a stream).
 
         Read off the decoder as it actually runs rather than from what a caller asked for, so
         the same ``--weights-dtype`` on CPU and on CUDA fingerprints differently, as it decodes
-        differently.
+        differently. A 43-class head has no sukun gate, so a ``tau_s`` handed to it (e.g. a
+        CLI default) is not part of its fingerprint.
         """
         short = {torch_name: key for key, torch_name in WEIGHTS_DTYPES.items()}
         dtypes = {str(p.dtype).removeprefix("torch.") for p in self.model.parameters()}
+        gated = self._width == NUM_STUDENT_CLASSES
         return DecodeFingerprint(
             model=self.model_ref,
             mode=mode,
@@ -927,7 +990,8 @@ class Decoder:
             batch_size=self.batch_size,
             device_type=self.device.type,
             autocast=self.autocast,
-            tau_s=self.tau_s,
+            tau_s=self.tau_s if gated else None,
+            reported_tau_s=self.reported_tau_s if gated else (),
         )
 
     @classmethod
@@ -941,6 +1005,7 @@ class Decoder:
         use_ema: bool = False,
         revision: str | None = None,
         tau_s: float | None = None,
+        reported_tau_s: Sequence[float] = (),
         evaluation_set: str | None = None,
     ) -> "Decoder":
         """Load a hub id, a saved model directory, or a distillation checkpoint file.
@@ -952,9 +1017,11 @@ class Decoder:
         -- and is recorded in the fingerprint's ``model`` as ``<ref>@<revision>``. Without it
         the load is unchanged: the hub's default branch, and the bare reference.
 
-        ``tau_s`` is the sukun gate for a 44-class checkpoint (:class:`Decoder`). It is not
+        ``tau_s`` is the sukun gate for a 44-class checkpoint (:class:`Decoder`); it is not
         checked here -- the head's width is a property of the weights, and the decode raises
         for a 44-class model without it -- so a 43-class load needs no argument.
+        ``reported_tau_s`` are the extra thresholds reported beside the primary decode.
+        With an ``evaluation_set`` every one of them goes through the same freeze guard.
 
         ``evaluation_set`` names the #345 evaluation set this decode is for; ``None`` (training
         and validation data) behaves as before for a non-arm, but a #346 arm is refused with
@@ -966,6 +1033,7 @@ class Decoder:
         from transformers import SeamlessM4TFeatureExtractor
 
         device = torch.device(device)
+        reported_tau_s = _canonical_reported_tau_s(reported_tau_s)
         if weights_dtype not in WEIGHTS_DTYPES:
             raise ValueError(f"weights_dtype must be one of {sorted(WEIGHTS_DTYPES)}")
         if device.type != "cuda" and weights_dtype != "fp32":
@@ -978,6 +1046,8 @@ class Decoder:
 
             require_frozen(model_ref, evaluation_set, use_ema=use_ema)
             require_tau_s(model_ref, evaluation_set, tau_s)
+            for reported in reported_tau_s:
+                require_tau_s(model_ref, evaluation_set, reported)
         else:
             from training.freeze_guard import _identity
 
@@ -1003,7 +1073,7 @@ class Decoder:
             extractor_source, **_revision_kwargs(revision)
         )
         name = model_ref if revision is None else f"{model_ref}@{revision}"
-        return cls(name, model, extractor, device, batch_size, tau_s)
+        return cls(name, model, extractor, device, batch_size, tau_s, reported_tau_s=reported_tau_s)
 
     def _phoneme_logits(self, features, attention_mask=None):
         """The phoneme head's float32 logits, ``(batch, timesteps, classes)``, on the device."""
@@ -1017,6 +1087,15 @@ class Decoder:
             )["logits"][PHONEME_LEVEL]
         return logits.float()
 
+    def _require_tau_s(self) -> float:
+        """The sukun gate a 44-class decode needs; refuse a decoder built without one."""
+        if self.tau_s is None:
+            raise ValueError(
+                "a 44-class student decodes with the two-step decode, which needs tau_s "
+                "(the sukun gate the arm chose); pass tau_s to Decoder"
+            )
+        return self.tau_s
+
     def _frame_ids(self, logits: torch.Tensor) -> np.ndarray:
         """Per-timestep class ids in the student's space, from one batch's logits.
 
@@ -1027,15 +1106,45 @@ class Decoder:
         """
         classes = logits.shape[-1]
         if classes == NUM_PHONEME_CLASSES:
+            self._width = classes
             return logits.argmax(dim=-1).cpu().numpy()
         if classes == NUM_STUDENT_CLASSES:
-            if self.tau_s is None:
-                raise ValueError(
-                    "a 44-class student decodes with the two-step decode, which needs tau_s "
-                    "(the sukun gate the arm chose); pass tau_s to Decoder"
-                )
+            self._width = classes
+            tau_s = self._require_tau_s()
             rows = logits.float().cpu().numpy()
-            return np.stack([student_frame_ids(row, tau_s=self.tau_s) for row in rows])
+            return np.stack([student_frame_ids(row, tau_s=tau_s) for row in rows])
+        raise ValueError(
+            f"the model emits {classes} phoneme classes; expected {NUM_PHONEME_CLASSES} "
+            f"(the teacher's) or {NUM_STUDENT_CLASSES} (+ sukun)"
+        )
+
+    def _frame_id_streams(self, logits: torch.Tensor) -> dict:
+        """Every frame-id stream one batch's logits give: primary, reported, stripped.
+
+        A 43-class head has only its primary rows. A 44-class head adds the ids at each
+        ``reported_tau_s`` and the primary with sukun frames read as blank; all are cut from
+        the same logits, so each equals a decoder built for that stream alone.
+        """
+        classes = logits.shape[-1]
+        if classes == NUM_PHONEME_CLASSES:
+            self._width = classes
+            return {"primary": self._frame_ids(logits)}
+        if classes == NUM_STUDENT_CLASSES:
+            self._width = classes
+            tau_s = self._require_tau_s()
+            rows = logits.float().cpu().numpy()
+            per_row = [
+                frame_id_streams(row, tau_s=tau_s, reported=self.reported_tau_s)
+                for row in rows
+            ]
+            return {
+                "primary": np.stack([stream["primary"] for stream in per_row]),
+                "reported": {
+                    tau: np.stack([stream["reported"][tau] for stream in per_row])
+                    for tau in self.reported_tau_s
+                },
+                "stripped": np.stack([stream["stripped"] for stream in per_row]),
+            }
         raise ValueError(
             f"the model emits {classes} phoneme classes; expected {NUM_PHONEME_CLASSES} "
             f"(the teacher's) or {NUM_STUDENT_CLASSES} (+ sukun)"
@@ -1103,23 +1212,70 @@ class Decoder:
         The features are the model's input, not its output, so batching stays this decoder's
         ``batch_size`` and the fixed 125-timestep check is unchanged.
         """
+        return self._rows_from_pairs_by_stream(pairs)["primary"]
+
+    def _rows_from_pairs_by_stream(
+        self, pairs: Sequence[tuple[object, int]]
+    ) -> dict:
+        """Each stream's check rows from one forward per batch (:meth:`rows_from_pairs`)."""
         import torch
 
-        rows: list[np.ndarray] = []
+        collected: dict = {"primary": []}
         for offset in range(0, len(pairs), self.batch_size):
             batch = pairs[offset : offset + self.batch_size]
-            class_ids = self._class_ids(torch.stack([features for features, _ in batch]))
-            if class_ids.shape[1] != DEPLOYED_LOGIT_FRAMES:
-                raise ValueError(f"the model emits {class_ids.shape[1]} timesteps for 5 s, not 125")
-            rows.extend(
-                row[: device_output_steps(real)] for row, (_, real) in zip(class_ids, batch)
-            )
-        return rows
+            logits = self._phoneme_logits(torch.stack([features for features, _ in batch]))
+            streams = self._frame_id_streams(logits)
+            frames = streams["primary"].shape[1]
+            if frames != DEPLOYED_LOGIT_FRAMES:
+                raise ValueError(f"the model emits {frames} timesteps for 5 s, not 125")
+            if "reported" in streams:
+                collected.setdefault("reported", {tau: [] for tau in streams["reported"]})
+                collected.setdefault("stripped", [])
+            for name in ("primary", "stripped"):
+                if name in streams:
+                    collected[name].extend(
+                        row[: device_output_steps(real)]
+                        for row, (_, real) in zip(streams[name], batch)
+                    )
+            for tau, rows in streams.get("reported", {}).items():
+                collected["reported"][tau].extend(
+                    row[: device_output_steps(real)]
+                    for row, (_, real) in zip(rows, batch)
+                )
+        return collected
 
     def app_checks(self, samples: np.ndarray) -> list[dict]:
         """The checks Muraja's transcriber hands its engine over one 16 kHz item, in order
         (:func:`check_schedule`, :func:`app_check`; fingerprinted as :data:`APP_CHECKS`)."""
         return self.app_checks_at(samples, (DEPLOYED_BLOCK,))[DEPLOYED_BLOCK]
+
+    def app_check_streams(self, samples: np.ndarray) -> dict:
+        """The check streams one model pass gives over one 16 kHz item.
+
+        A 43-class head returns only ``checks``, the pre-sukun record unchanged. A 44-class
+        head adds ``checks_reported_tau_s`` (``[{"tau_s", "checks"}]`` ascending) and
+        ``checks_sukun_stripped`` (sukun frames read as blank before collapse), each equal
+        to a decoder built for that stream alone.
+        """
+        features = check_features(self.extractor, samples)
+        streams = self._rows_from_pairs_by_stream(features.pairs)
+        record = {
+            "checks": app_checks(features.spans, streams["primary"], DEPLOYED_BLOCK)
+        }
+        if "reported" in streams:
+            record["checks_reported_tau_s"] = [
+                {
+                    "tau_s": tau,
+                    "checks": app_checks(
+                        features.spans, streams["reported"][tau], DEPLOYED_BLOCK
+                    ),
+                }
+                for tau in sorted(streams["reported"])
+            ]
+            record["checks_sukun_stripped"] = app_checks(
+                features.spans, streams["stripped"], DEPLOYED_BLOCK
+            )
+        return record
 
     def app_checks_at(self, samples: np.ndarray, blocks: Sequence[int]) -> dict[int, list[dict]]:
         """The item's check sequence for a transcriber committing each of ``blocks``

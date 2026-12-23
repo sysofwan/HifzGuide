@@ -44,9 +44,15 @@ import torch
 
 from tadabur.audio import read_audio
 from tadabur.panel_seal import SealedPanelError
-from training.decoding import Decoder, load_student_from_checkpoint, tokens_to_phonemes
+from tadabur.phoneme_vocab import FOLD_ONLY_TAU_S
+from training.decoding import (
+    Decoder,
+    load_student_from_checkpoint,
+    refuse_arm_checkpoint,
+    tokens_to_phonemes,
+)
 from training.distill_data import SAMPLE_RATE, discover_clips, split_clips
-from training.distill_eval import check_split_matches_checkpoint
+from training.distill_eval import check_split_matches_checkpoint, report_threshold
 
 # ``tadabur_spk0039_S5_A31_60e0c708_000042.wav`` -> surah index 5 (0-based), ayah 31.
 CLIP_NAME_PATTERN = re.compile(r"_S(\d+)_A(\d+)_")
@@ -217,12 +223,21 @@ def main() -> None:
         help="windows per forward. Lower it (4 or less) to run alongside a training job; "
         "both models must be resident and a training run may leave under 2 GB free.",
     )
+    parser.add_argument(
+        "--tau-s",
+        type=float,
+        default=FOLD_ONLY_TAU_S,
+        help="sukun gate threshold for a 44-class student's two-step decode. The default "
+        "1.0 never promotes a frame, so the student's ids stay comparable with the 43-class "
+        "teacher's; a 43-class student ignores it.",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
     if not torch.cuda.is_available():
         raise SystemExit("CUDA is required")
     device = torch.device("cuda")
+    refuse_arm_checkpoint(args.checkpoint, "distill_gate")
 
     from transformers import SeamlessM4TFeatureExtractor
 
@@ -238,7 +253,9 @@ def main() -> None:
     teacher_decoder = Decoder(
         TEACHER_MODEL_ID, load_teacher(device), extractor, device, args.batch_size
     )
-    student_decoder = Decoder(args.checkpoint, student, extractor, device, args.batch_size)
+    student_decoder = Decoder(
+        args.checkpoint, student, extractor, device, args.batch_size, tau_s=args.tau_s
+    )
     references = load_reference_phonemes()
 
     train_clips, val_clips = split_clips(discover_clips(args.audio_root), args.val_fraction)
@@ -281,13 +298,22 @@ def main() -> None:
             print(f"  {index}/{len(clips)} clips", flush=True)
 
     report = compare_gates(pairs)
-    payload = {"preset": preset, "step": step, "skipped": skipped, **report.as_dict()}
+    threshold = report_threshold(student, args.tau_s)
+    payload = {
+        "preset": preset,
+        "step": step,
+        "skipped": skipped,
+        **threshold,
+        **report.as_dict(),
+    }
 
     if args.json:
         print(json.dumps(payload, indent=2))
         return
 
     print(f"\nGate-decision agreement -- {preset} @ step {step} [{args.split}]")
+    if threshold:
+        print(f"  sukun threshold (tau_s)  {threshold['tau_s']}")
     print(f"  clips scored          {report.num_clips} ({skipped} skipped)")
     print(f"  SAME decision         {report.decision_agreement:.1%}")
     print(f"    both passed         {report.both_passed}")

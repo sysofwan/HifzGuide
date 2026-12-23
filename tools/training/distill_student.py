@@ -386,10 +386,13 @@ def verify_shape_contract(model) -> tuple[int, int]:
     """Run one dummy window and assert the student is a drop-in for the deployed shape.
 
     Returns the observed ``(frames, classes)``. Raises if the student does not map
-    ``(1, 250, 160) -> (1, 125, 43)``: anything else cannot replace the teacher without
-    changing Muraja's decode and every fixture built on the 40 ms lattice.
+    ``(1, 250, 160)`` to ``(1, 125, 43)`` or ``(1, 125, 44)`` (the student head adds sukun
+    as class 43): anything else cannot replace the teacher without changing Muraja's decode
+    and every fixture built on the 40 ms lattice.
     """
     import torch
+
+    from tadabur.phoneme_vocab import NUM_STUDENT_CLASSES
 
     model.eval()
     dummy = torch.zeros(1, DEPLOYED_FEATURE_FRAMES, FEATURE_INPUT_DIM)
@@ -397,10 +400,14 @@ def verify_shape_contract(model) -> tuple[int, int]:
         out = model(dummy, return_dict=True)
     logits = out["logits"][PHONEME_LEVEL]
     _, frames, classes = logits.shape
-    if (frames, classes) != (DEPLOYED_LOGIT_FRAMES, NUM_PHONEME_CLASSES):
+    if frames != DEPLOYED_LOGIT_FRAMES or classes not in (
+        NUM_PHONEME_CLASSES,
+        NUM_STUDENT_CLASSES,
+    ):
         raise ValueError(
-            f"shape contract violated: got ({frames}, {classes}), "
-            f"expected ({DEPLOYED_LOGIT_FRAMES}, {NUM_PHONEME_CLASSES})"
+            f"shape contract violated: got ({frames}, {classes}), expected "
+            f"({DEPLOYED_LOGIT_FRAMES}, {NUM_PHONEME_CLASSES}) or "
+            f"({DEPLOYED_LOGIT_FRAMES}, {NUM_STUDENT_CLASSES})"
         )
     return frames, classes
 

@@ -61,7 +61,7 @@ from pathlib import Path
 from transformers import SeamlessM4TFeatureExtractor
 
 from tadabur.muaalem import Wav2Vec2BertForMultilevelCTC, Wav2Vec2BertForMultilevelCTCConfig
-from tadabur.phoneme_vocab import PHONEME_ID_TO_CHAR
+from tadabur.phoneme_vocab import NUM_STUDENT_CLASSES, STUDENT_ID_TO_CHAR
 from training.distill_student import (
     DEPLOYED_FEATURE_FRAMES,
     DEPLOYED_LOGIT_FRAMES,
@@ -102,6 +102,103 @@ def note(message: str) -> None:
     """Progress goes to stderr: ``--json`` writes the only thing that belongs on stdout."""
     print(message, file=sys.stderr, flush=True)
 
+_CLASSES_NOTE_43 = "with id 0 as blank/pad"
+_CLASSES_NOTE_44 = (
+    "with id 0 as blank/pad and id 43 as sukun (the 44-class student head; decoded with "
+    "the two-step sukun gate below, not a plain argmax)"
+)
+
+_GREEDY_DECODE_GUIDE = """\
+Greedy decoding collapses repeats and drops blank/pad:
+
+```python
+import json
+import torch
+from huggingface_hub import hf_hub_download
+from transformers import AutoModel, AutoFeatureExtractor
+
+repo_id = "{repo_id}"
+model = AutoModel.from_pretrained(repo_id, trust_remote_code=True).eval()
+feature_extractor = AutoFeatureExtractor.from_pretrained(repo_id)
+
+waveform = ...  # 16 kHz mono float32 numpy array of real audio
+inputs = feature_extractor(waveform, sampling_rate=16000, return_tensors="pt")
+
+with torch.no_grad():
+    logits = model(**inputs).logits["phonemes"]  # (1, num_frames, {num_phoneme_classes})
+
+vocab_path = hf_hub_download(repo_id, "phoneme_vocab.json")
+id_to_char = json.load(open(vocab_path))["id_to_char"]
+
+ids, prev, decoded = logits.argmax(dim=-1)[0].tolist(), None, []
+for i in ids:
+    if i != prev and i != 0:  # collapse repeats, drop the CTC blank
+        decoded.append(id_to_char[i])
+    prev = i
+print("".join(decoded))
+```"""
+
+_SUKUN_DECODE_GUIDE = """\
+The 44-class head has id 0 as blank/pad and id 43 as sukun. Decode it in two steps: fold the
+44-class posteriors into the 43-class space by adding sukun's probability mass to blank and
+take that fold's argmax; then, on frames the fold calls blank, emit sukun when
+`sigmoid(z_sukun - z_blank) > tau_s`. The signed decode uses `tau_s = 0.5`. HifzGuide's
+`training.decoding.Decoder` and `tadabur.inference.MuaalemPhonemeModel` both require `tau_s`
+for a 44-class head:
+
+```python
+import json
+import torch
+from huggingface_hub import hf_hub_download
+from transformers import AutoModel, AutoFeatureExtractor
+
+repo_id = "{repo_id}"
+model = AutoModel.from_pretrained(repo_id, trust_remote_code=True).eval()
+feature_extractor = AutoFeatureExtractor.from_pretrained(repo_id)
+
+waveform = ...  # 16 kHz mono float32 numpy array of real audio
+inputs = feature_extractor(waveform, sampling_rate=16000, return_tensors="pt")
+
+with torch.no_grad():
+    logits = model(**inputs).logits["phonemes"][0].float()  # (frames, 44)
+
+vocab_path = hf_hub_download(repo_id, "phoneme_vocab.json")
+id_to_char = json.load(open(vocab_path))["id_to_char"]
+tau_s = 0.5  # the signed sukun gate
+
+# Fold 44 classes into the 43-class space: sukun's mass joins blank.
+log_probs = torch.log_softmax(logits, dim=-1)
+folded = log_probs[:, :43].clone()
+folded[:, 0] = torch.logaddexp(log_probs[:, 0], log_probs[:, 43])
+ids = folded.argmax(dim=-1)
+# Emit sukun only where the fold calls the frame blank and the gate clears tau_s.
+gate = torch.sigmoid(logits[:, 43] - logits[:, 0])
+ids[(ids == 0) & (gate > tau_s)] = 43
+
+decoded, prev = [], None
+for i in ids.tolist():
+    if i != prev and i != 0:  # collapse repeats, drop the CTC blank
+        decoded.append(id_to_char[i])
+    prev = i
+print("".join(decoded))
+```"""
+
+
+def _decode_fields(classes: int, repo_id: str) -> dict:
+    """The card's class note and decode guide for a head of ``classes`` classes."""
+    if classes == NUM_STUDENT_CLASSES:
+        return {
+            "classes_note": _CLASSES_NOTE_44,
+            "decode_guide": _SUKUN_DECODE_GUIDE.format(repo_id=repo_id),
+        }
+    return {
+        "classes_note": _CLASSES_NOTE_43,
+        "decode_guide": _GREEDY_DECODE_GUIDE.format(
+            repo_id=repo_id, num_phoneme_classes=classes
+        ),
+    }
+
+
 MODEL_CARD_TEMPLATE = """\
 ---
 license: agpl-3.0
@@ -137,7 +234,7 @@ model, built for real-time, on-device Quran recitation-checking applications, as
 
 The student reduces width only: `intermediate_size={intermediate_size}`,
 `num_attention_heads={num_attention_heads}`. It decodes only `phonemes`:
-**{num_phoneme_classes} CTC classes**, with id 0 as blank/pad. The teacher's one-layer,
+**{num_phoneme_classes} CTC classes**, {classes_note}. The teacher's one-layer,
 stride-2 adapter topology preserves the frame-rate contract
 `({deployed_feature_frames}, {feature_input_dim}) -> ({deployed_logit_frames}, {num_phoneme_classes})`;
 adapter weights necessarily differ with hidden size.
@@ -146,35 +243,7 @@ adapter weights necessarily differ with hidden size.
 
 The custom `Wav2Vec2BertForMultilevelCTC` architecture is vendored verbatim from
 MIT-licensed [`obadx/quran-muaalem`](https://github.com/obadx/quran-muaalem).
-Load with `trust_remote_code=True`; `phoneme_vocab.json` maps ids to characters.
-Greedy decoding collapses repeats and drops blank/pad:
-
-```python
-import json
-import torch
-from huggingface_hub import hf_hub_download
-from transformers import AutoModel, AutoFeatureExtractor
-
-repo_id = "{repo_id}"
-model = AutoModel.from_pretrained(repo_id, trust_remote_code=True).eval()
-feature_extractor = AutoFeatureExtractor.from_pretrained(repo_id)
-
-waveform = ...  # 16 kHz mono float32 numpy array of real audio
-inputs = feature_extractor(waveform, sampling_rate=16000, return_tensors="pt")
-
-with torch.no_grad():
-    logits = model(**inputs).logits["phonemes"]  # (1, num_frames, {num_phoneme_classes})
-
-vocab_path = hf_hub_download(repo_id, "phoneme_vocab.json")
-id_to_char = json.load(open(vocab_path))["id_to_char"]
-
-ids, prev, decoded = logits.argmax(dim=-1)[0].tolist(), None, []
-for i in ids:
-    if i != prev and i != 0:  # collapse repeats, drop the CTC blank
-        decoded.append(id_to_char[i])
-    prev = i
-print("".join(decoded))
-```
+{decode_guide}
 
 `{feature_extractor_type}` produces slightly fewer than {deployed_feature_frames} frames
 from 5 s of audio; the fixed `({deployed_feature_frames}, {feature_input_dim})`
@@ -239,6 +308,98 @@ independently assess how the corpus's non-commercial term applies.
 
 See `NOTICE.md` for full upstream notices and the Muaalem paper and Tadabur dataset citations.
 """
+
+MODEL_CARD_TEMPLATE_44 = """\
+---
+license: agpl-3.0
+base_model: {teacher_model_id}
+base_model_relation: finetune
+language: ar
+library_name: transformers
+pipeline_tag: automatic-speech-recognition
+tags:
+  - quran
+  - phoneme-recognition
+  - ctc
+  - wav2vec2-bert
+  - distillation
+---
+
+# {repo_name}
+
+A size-distilled, teacher-initialised student of the **Muaalem** Quran phoneme-recognition
+model, built for real-time, on-device Quran recitation-checking applications, as part of
+[HifzGuide](https://github.com/sysofwan/HifzGuide).
+
+| Architecture | Student | Teacher: [`{teacher_model_id}`]({teacher_model_id_url}) |
+|---|---|---|
+| Backbone | Wav2Vec2-BERT | Wav2Vec2-BERT |
+| Parameters | **{param_count:,}** | ~{teacher_param_count:,} |
+| Encoder layers | 24 | 24 |
+| `hidden_size` | {hidden_size} | 1024 |
+| CTC heads | `phonemes` only | Phoneme identity + 10 *sifat* attributes |
+| Positional encoding | Rotary | `relative_key` |
+
+The student reduces width only: `intermediate_size={intermediate_size}`,
+`num_attention_heads={num_attention_heads}`. It decodes only `phonemes`:
+**{num_phoneme_classes} CTC classes**, {classes_note}. The teacher's one-layer,
+stride-2 adapter topology preserves the frame-rate contract
+`({deployed_feature_frames}, {feature_input_dim}) -> ({deployed_logit_frames}, {num_phoneme_classes})`;
+adapter weights necessarily differ with hidden size.
+
+## Loading
+
+The custom `Wav2Vec2BertForMultilevelCTC` architecture is vendored verbatim from
+MIT-licensed [`obadx/quran-muaalem`](https://github.com/obadx/quran-muaalem).
+Load with `trust_remote_code=True`; `phoneme_vocab.json` maps ids to characters.
+{decode_guide}
+
+`{feature_extractor_type}` produces slightly fewer than {deployed_feature_frames} frames
+from 5 s of audio; the fixed `({deployed_feature_frames}, {feature_input_dim})`
+training/evaluation window comes from HifzGuide's own mel front-end
+(`mel_filters.bin`/`window.bin`), not raw feature-extractor output.
+
+## Training configuration
+
+Read from the checkpoint's recorded run metadata. No accuracy or deployment claims are
+made for this stage here.
+
+{training_facts}
+
+## License
+
+Weights, configuration and this README are **AGPL-3.0** (`LICENSE`), matching HifzGuide.
+The vendored architecture and model lineage from `{teacher_model_id}` and
+`facebook/w2v-bert-2.0` retain their original **MIT** terms, which permit relicensing
+the combined work.
+
+See `NOTICE.md` for full upstream notices and the Muaalem paper and Tadabur dataset citations.
+"""
+
+
+TRAINING_FACT_KEYS = (
+    "arm", "preset", "steps", "batch_size", "grad_accum", "learning_rate",
+    "warmup_steps", "cooldown_steps", "logit_weight", "feature_weight",
+    "ctc_weight", "hard_weight", "label_ce_weight", "temperature",
+    "nonblank_weight", "confirm_weight", "ema_decay", "hop_seconds", "seed",
+    "augment", "mix", "teacher_revision",
+)
+
+
+def _training_facts(run_config: dict, step: int, weights: str) -> str:
+    """A 44-class card's training facts, read only from the checkpoint's recorded config."""
+    lines = [f"- checkpoint step: {step}", f"- weights: {weights}"]
+    for key in TRAINING_FACT_KEYS:
+        if key not in run_config:
+            continue
+        value = run_config[key]
+        if value is None or value in ("", {}, []):
+            continue
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, sort_keys=True)
+        lines.append(f"- `{key}`: `{value}`")
+    return "\n".join(lines)
+
 
 NOTICE_TEMPLATE = """\
 # Third-party notices
@@ -520,8 +681,11 @@ def export_and_publish(
     note(f"Shape contract OK: (1, {frames}, {classes})")
     revision = resolve_teacher_revision(run_config, teacher_revision)
 
-    model.config.id2label = {i: ch for i, ch in enumerate(PHONEME_ID_TO_CHAR)}
-    model.config.label2id = {ch: i for i, ch in enumerate(PHONEME_ID_TO_CHAR)}
+    # The student vocabulary is the teacher's 43 classes plus sukun, so its prefix is the
+    # teacher's vocabulary: slice to the checkpoint's head width.
+    vocabulary = STUDENT_ID_TO_CHAR[:classes]
+    model.config.id2label = {i: ch for i, ch in enumerate(vocabulary)}
+    model.config.label2id = {ch: i for i, ch in enumerate(vocabulary)}
 
     staging = prepare_staging(out_dir)
     staging.mkdir(parents=True)
@@ -537,7 +701,7 @@ def export_and_publish(
 
     (staging / "phoneme_vocab.json").write_text(
         json.dumps(
-            {"id_to_char": list(PHONEME_ID_TO_CHAR), "pad_id": 0, "pad_token": "[PAD]"},
+            {"id_to_char": list(vocabulary), "pad_id": 0, "pad_token": "[PAD]"},
             ensure_ascii=False,
             indent=2,
         ),
@@ -553,7 +717,7 @@ def export_and_publish(
         "hidden_size": spec.hidden_size,
         "intermediate_size": spec.intermediate_size,
         "num_attention_heads": spec.num_attention_heads,
-        "num_phoneme_classes": NUM_PHONEME_CLASSES,
+        "num_phoneme_classes": classes,
         "deployed_feature_frames": DEPLOYED_FEATURE_FRAMES,
         "deployed_logit_frames": DEPLOYED_LOGIT_FRAMES,
         "feature_input_dim": FEATURE_INPUT_DIM,
@@ -563,9 +727,16 @@ def export_and_publish(
         "weights": weights,
         "checkpoint_sha256": checkpoint_sha256,
         "augmentation": (run_config.get("augment") or {}).get("version"),
+        "training_facts": _training_facts(run_config, step, weights),
+        **_decode_fields(classes, repo_id),
     }
     values = chosen["values"](fields)
-    (staging / "README.md").write_text(_render(chosen["card"], values), encoding="utf-8")
+    card = (
+        MODEL_CARD_TEMPLATE_44
+        if classes == NUM_STUDENT_CLASSES
+        else chosen["card"]
+    )
+    (staging / "README.md").write_text(_render(card, values), encoding="utf-8")
     (staging / "NOTICE.md").write_text(_render(chosen["notice"], values), encoding="utf-8")
     shutil.copyfile(chosen["license"], staging / "LICENSE")
     shutil.copyfile(GITATTRIBUTES_PATH, staging / ".gitattributes")

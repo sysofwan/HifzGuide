@@ -766,7 +766,14 @@ def initial_agreement(student, teacher, batches: list[torch.Tensor]) -> dict:
     """
     from training.decoding import confirmed_tokens
     from training.distill_eval import levenshtein
-    from training.distill_loss import CONFIRM_TIMESTEPS, agreement_stats, frame_weights, weighted_kl
+    from training.distill_loss import (
+        CONFIRM_TIMESTEPS,
+        DEFAULT_TEMPERATURE,
+        agreement_stats,
+        frame_weights,
+        kl_to_teacher,
+        teacher_space_logits,
+    )
 
     totals = {"kl": 0.0, "confirmed_agreement": 0.0, "nonblank_agreement": 0.0}
     edits = tokens = 0
@@ -776,7 +783,12 @@ def initial_agreement(student, teacher, batches: list[torch.Tensor]) -> dict:
             teacher_logits = teacher(features, return_dict=True)["logits"]["phonemes"]
             student_logits = student(features, return_dict=True)["logits"]["phonemes"]
         totals["kl"] += float(
-            weighted_kl(student_logits, teacher_logits, frame_weights(teacher_logits))
+            kl_to_teacher(
+                student_logits,
+                teacher_logits,
+                frame_weights(teacher_logits),
+                DEFAULT_TEMPERATURE,
+            )
         )
         stats = agreement_stats(student_logits, teacher_logits)
         # confirmed_agreement, not overall: overall is dominated by blank, which is 67% of
@@ -785,7 +797,7 @@ def initial_agreement(student, teacher, batches: list[torch.Tensor]) -> dict:
         totals["confirmed_agreement"] += stats.confirmed_agreement
         totals["nonblank_agreement"] += stats.nonblank_agreement
 
-        student_ids = student_logits.argmax(dim=-1).cpu().numpy()
+        student_ids = teacher_space_logits(student_logits).argmax(dim=-1).cpu().numpy()
         teacher_ids = teacher_logits.argmax(dim=-1).cpu().numpy()
         for student_row, teacher_row in zip(student_ids, teacher_ids):
             reference = confirmed_tokens(teacher_row, CONFIRM_TIMESTEPS)

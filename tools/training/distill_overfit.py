@@ -54,7 +54,8 @@ from training.distill_loss import (
     fmt_term,
     frame_weights,
     hard_label_ce,
-    weighted_kl,
+    kl_to_teacher,
+    teacher_space_logits,
 )
 from training.distill_student import PRESETS, TEACHER_HIDDEN_SIZE, build_student
 from training.distill_train import _init_worker, load_teacher, seed_everything
@@ -120,7 +121,7 @@ def term_gradient_shares(
     )
     terms = {
         "kl": config.logit_weight
-        * weighted_kl(student_logits, teacher_logits, weights, config.temperature),
+        * kl_to_teacher(student_logits, teacher_logits, weights, config.temperature),
         "feature": config.feature_weight
         * feature_matching_loss(
             student_hidden, teacher_hidden, projector, config.tap_layers
@@ -165,7 +166,7 @@ def decoded_agreement(student_logits, teacher_logits) -> float:
     from training.decoding import confirmed_tokens
     from training.distill_eval import levenshtein
 
-    student_ids = student_logits.argmax(dim=-1).cpu().numpy()
+    student_ids = teacher_space_logits(student_logits).argmax(dim=-1).cpu().numpy()
     teacher_ids = teacher_logits.argmax(dim=-1).cpu().numpy()
 
     edits = tokens = 0

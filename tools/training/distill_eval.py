@@ -33,11 +33,14 @@ import torch
 
 from tadabur.audio import read_audio
 from tadabur.panel_seal import SealedPanelError
+from tadabur.phoneme_vocab import FOLD_ONLY_TAU_S, NUM_STUDENT_CLASSES
 from training.decode_evalset import levenshtein  # noqa: F401  (its callers import it from here)
 from training.decoding import (
     PROTOCOL_VERSION,
     Decoder,
     load_student_from_checkpoint,
+    refuse_arm_checkpoint,
+    student_head_classes,
 )
 from training.distill_data import (
     SAMPLE_RATE,
@@ -49,6 +52,23 @@ from training.distill_loss import BLANK_ID, breakout_stats
 # Default for the older --audio-root path. Named so the --eval-set path can tell "the user
 # passed --num-clips" from "the user did not", and refuse the former.
 DEFAULT_AUDIO_ROOT_CLIPS = 200
+
+
+def report_threshold(student, tau_s: float) -> dict:
+    """The sukun threshold a 44-class report records; legacy 43-class reports gain no field."""
+    if student_head_classes(student) == NUM_STUDENT_CLASSES:
+        return {"tau_s": tau_s}
+    return {}
+
+
+def threshold_mismatches(previous: dict, current: dict) -> list[str]:
+    """Refuse comparing decodes made at different sukun thresholds; 43-class is unchanged."""
+    if previous.get("tau_s") == current.get("tau_s"):
+        return []
+    return [
+        f"  tau_s: this run={current.get('tau_s')!r} "
+        f"comparison file={previous.get('tau_s')!r}"
+    ]
 
 
 @dataclass
@@ -412,6 +432,7 @@ def run_evalset(args, device) -> None:
     )
     from training.distill_student import TEACHER_MODEL_ID
 
+    refuse_arm_checkpoint(args.checkpoint, "distill_eval --eval-set")
     evalset = load_manifest(args.eval_set)
     check_provenance(evalset, TEACHER_MODEL_ID)
     batch_size = scoring_batch_size(evalset, args.batch_size)
@@ -424,7 +445,9 @@ def run_evalset(args, device) -> None:
         SeamlessM4TFeatureExtractor.from_pretrained(TEACHER_MODEL_ID),
         device,
         batch_size,
+        tau_s=args.tau_s,
     )
+    threshold = report_threshold(student, args.tau_s)
     clips_dir = Path(args.eval_set) / CLIPS_DIRNAME
 
     decodes: dict[str, str] = {}
@@ -464,7 +487,7 @@ def run_evalset(args, device) -> None:
                 ("batch_size", batch_size),
             )
             if previous.get(key) != mine
-        ]
+        ] + threshold_mismatches(previous, threshold)
         if mismatched:
             raise SystemExit(
                 "refusing to compare: those decodes were produced against a different "
@@ -502,6 +525,7 @@ def run_evalset(args, device) -> None:
         "split": args.split,
         "splits": {name: report.as_dict() for name, report in reports.items()},
         "comparison": comparison,
+        **threshold,
     }
     if args.save_decodes:
         Path(args.save_decodes).write_text(
@@ -514,6 +538,8 @@ def run_evalset(args, device) -> None:
 
     print(f"\nPhoneme-decode agreement -- {payload['preset']} @ step {step} "
           f"({payload['weights']} weights) vs the cached teacher")
+    if threshold:
+        print(f"  sukun threshold (tau_s)  {threshold['tau_s']}")
     for name, report in reports.items():
         print(
             f"  [{name}] {report.num_clips} clips / {report.num_reciters} reciters\n"
@@ -599,6 +625,14 @@ def main() -> None:
         "batch sizes. Only the --audio-root path needs this set explicitly.",
     )
     parser.add_argument(
+        "--tau-s",
+        type=float,
+        default=FOLD_ONLY_TAU_S,
+        help="sukun gate threshold for a 44-class student's two-step decode. The default "
+        "1.0 never promotes a frame, so the student's ids stay comparable with the 43-class "
+        "teacher's; a 43-class student ignores it.",
+    )
+    parser.add_argument(
         "--no-flush-tail",
         dest="flush_tail",
         action="store_false",
@@ -641,6 +675,7 @@ def main() -> None:
         args.split = "val"
     if args.split not in ("val", "train"):
         raise SystemExit("--split must be val or train when using --audio-root")
+    refuse_arm_checkpoint(args.checkpoint, "distill_eval --audio-root")
     # Listed (and checked against the sealed panel) before any model loads.
     listing = discover_clips(args.audio_root)
 
@@ -680,7 +715,9 @@ def main() -> None:
     extractor = SeamlessM4TFeatureExtractor.from_pretrained(TEACHER_MODEL_ID)
     batch_size = args.batch_size or 16
     teacher_decoder = Decoder(TEACHER_MODEL_ID, load_teacher(device), extractor, device, batch_size)
-    student_decoder = Decoder(args.checkpoint, student, extractor, device, batch_size)
+    student_decoder = Decoder(
+        args.checkpoint, student, extractor, device, batch_size, tau_s=args.tau_s
+    )
 
     # Default is the *validation* side -- the same hash split training used, so no clip the
     # student was fit on can inflate the number. --split train scores seen clips instead,
@@ -721,12 +758,14 @@ def main() -> None:
             print(f"  {index}/{len(clips)} clips", flush=True)
 
     report = compare_streams(pairs)
+    threshold = report_threshold(student, args.tau_s)
     payload = {
         "checkpoint": str(args.checkpoint),
         "preset": preset,
         "step": step,
         "split": args.split,
         **report.as_dict(),
+        **threshold,
     }
 
     if args.json:
@@ -734,6 +773,8 @@ def main() -> None:
         return
 
     print(f"\nConfirmed-stream agreement -- {preset} @ step {step} [{args.split}]")
+    if threshold:
+        print(f"  sukun threshold (tau_s)  {threshold['tau_s']}")
     print(f"  clips evaluated      {report.num_clips}")
     print(f"  exact match          {report.exact_match:.1%}")
     print(f"  char accuracy        {report.char_accuracy:.2%}")

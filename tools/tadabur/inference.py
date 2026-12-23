@@ -27,7 +27,13 @@ from .muaalem import (
     Wav2Vec2BertForMultilevelCTC,
     Wav2Vec2BertForMultilevelCTCConfig,
 )
-from .phoneme_vocab import NUM_PHONEME_CLASSES, greedy_ctc_decode
+from .phoneme_vocab import (
+    NUM_PHONEME_CLASSES,
+    NUM_STUDENT_CLASSES,
+    greedy_ctc_decode,
+    student_ctc_decode,
+    student_frame_ids,
+)
 
 MODEL_ID = "obadx/muaalem-model-v3_2"
 PHONEME_LEVEL = "phonemes"
@@ -57,11 +63,13 @@ class MuaalemPhonemeModel:
         feature_extractor: SeamlessM4TFeatureExtractor,
         device: torch.device,
         dtype: torch.dtype,
+        tau_s: float | None = None,
     ) -> None:
         self.model = model
         self.feature_extractor = feature_extractor
         self.device = device
         self.dtype = dtype
+        self.tau_s = tau_s
 
     @classmethod
     def load(
@@ -69,21 +77,28 @@ class MuaalemPhonemeModel:
         model_id: str = MODEL_ID,
         device: str | torch.device = "cuda",
         dtype: torch.dtype = torch.bfloat16,
+        tau_s: float | None = None,
     ) -> "MuaalemPhonemeModel":
         """Load the model (bf16) and feature extractor onto ``device``.
 
-        Fails loudly if the model's phoneme head is not the expected 43-class
-        vocabulary or the feature extractor is not 16 kHz — either would silently
-        corrupt decoded labels.
+        Accepts the teacher's 43-class phoneme head or the 44-class student head (+ sukun,
+        which requires ``tau_s``). Fails loudly on any other width or a feature extractor
+        that is not 16 kHz — either would silently corrupt decoded labels.
         """
         device = torch.device(device)
         config = Wav2Vec2BertForMultilevelCTCConfig.from_pretrained(model_id)
         phoneme_classes = config.level_to_vocab_size[PHONEME_LEVEL]
-        if phoneme_classes != NUM_PHONEME_CLASSES:
+        if phoneme_classes not in (NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES):
             raise ValueError(
                 f"{model_id} phoneme head has {phoneme_classes} classes, expected "
-                f"{NUM_PHONEME_CLASSES} (tadabur.phoneme_vocab). Vocabulary drift — "
+                f"{NUM_PHONEME_CLASSES} (tadabur.phoneme_vocab) or "
+                f"{NUM_STUDENT_CLASSES} (+ sukun). Vocabulary drift — "
                 "the decode/label mapping would be corrupt."
+            )
+        if phoneme_classes == NUM_STUDENT_CLASSES and tau_s is None:
+            raise ValueError(
+                f"{model_id} has a {NUM_STUDENT_CLASSES}-class phoneme head, whose two-step "
+                "decode needs tau_s (the sukun gate)"
             )
         model = Wav2Vec2BertForMultilevelCTC.from_pretrained(
             model_id, config=config, dtype=dtype
@@ -96,7 +111,7 @@ class MuaalemPhonemeModel:
                 f"{model_id} feature extractor expects "
                 f"{feature_extractor.sampling_rate} Hz, not {TARGET_SAMPLE_RATE} Hz."
             )
-        return cls(model, feature_extractor, device, dtype)
+        return cls(model, feature_extractor, device, dtype, tau_s=tau_s)
 
     def decode(self, waveform: np.ndarray, sample_rate: int) -> PhonemeDecode:
         """Greedy-CTC-decode the phoneme head for one 16 kHz mono ``waveform``.
@@ -149,15 +164,37 @@ class MuaalemPhonemeModel:
         logit_frames = self.model._get_feat_extract_output_lengths(
             feature_frames
         ).to(torch.long)
-        class_ids = logits.argmax(dim=-1)
+        classes = logits.shape[-1]
+        if classes == NUM_STUDENT_CLASSES:
+            if self.tau_s is None:
+                raise ValueError(
+                    "a 44-class phoneme head decodes with the two-step decode, which needs "
+                    "tau_s (the sukun gate); pass tau_s to MuaalemPhonemeModel"
+                )
+            rows = logits.float().cpu().numpy()
+        elif classes == NUM_PHONEME_CLASSES:
+            class_ids = logits.argmax(dim=-1)
+        else:
+            raise ValueError(
+                f"the model emits {classes} phoneme classes; expected {NUM_PHONEME_CLASSES} "
+                f"(the teacher's) or {NUM_STUDENT_CLASSES} (+ sukun)"
+            )
 
         decodes: list[PhonemeDecode] = []
         for i in range(len(waveforms)):
             valid_logit_frames = int(logit_frames[i])
-            ids = class_ids[i, :valid_logit_frames].tolist()
+            if classes == NUM_STUDENT_CLASSES:
+                frame_ids = student_frame_ids(
+                    rows[i][:valid_logit_frames], tau_s=self.tau_s
+                )
+                ids = frame_ids.tolist()
+                phonemes = student_ctc_decode(ids)
+            else:
+                ids = class_ids[i, :valid_logit_frames].tolist()
+                phonemes = greedy_ctc_decode(ids)
             decodes.append(
                 PhonemeDecode(
-                    phonemes=greedy_ctc_decode(ids),
+                    phonemes=phonemes,
                     num_feature_frames=int(feature_frames[i]),
                     num_logit_frames=valid_logit_frames,
                     class_ids=tuple(ids),

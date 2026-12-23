@@ -7,6 +7,13 @@
   {
    "path": "tools/tadabur/tlog/fresh/look.jsonl",
    "sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e"
+  },
+  {
+   "equivalent_to": "data/quran.db",
+   "grading_sha256": "937ec361f67decf6efaaee1d23a86515dee91b8b6e5bc7a6f8693d7bff9b6ae6",
+   "kind": "grader_database",
+   "path": "/Users/sysofwan/.cache/hifzguide/muraja-harness/18d300b4f9fe15da9cf50108695849fc7c7c44fd/muraja/ios/HifzGuide/Bundled/quran.db",
+   "sha256": "02fe3dd80db1878b7027dd02dba86b42177ead660036362c69791e85994689ad"
   }
  ],
  "kind": "label",

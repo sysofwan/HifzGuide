@@ -26,11 +26,12 @@ import hashlib
 import io
 import json
 import math
+import sqlite3
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -67,16 +68,63 @@ WORDS_PATH = OUT_DIR / "words.jsonl.gz"
 REPORT_JSON_PATH = ROOT / "docs" / "substitution-sizing.json"
 REPORT_MD_PATH = ROOT / "docs" / "substitution-sizing.md"
 
+#: The guard entries of the previous committed report (797c7083), for the round-1 delta note.
+PRIOR_GUARD_NUMBERS = {
+    ("gating", "G8"): {
+        "h448_rate": 39.900249376558605, "point": 24.379185075006497,
+        "lower": 5.022146175405859, "upper": 44.27597232333181,
+        "se_look": 9.822576894850584, "se_confirm": 7.089983433146164,
+        "m": 25.523940359326193, "discordant": 19, "demoted": False,
+    },
+    ("gating", "G9"): {
+        "h448_rate": 8.003048780487806, "point": 5.306294185155981,
+        "lower": 4.15269459534593, "upper": 6.351156501775517,
+        "se_look": 0.5610768611388403, "se_confirm": 0.4049879876513341,
+        "m": 1.4579567555448028, "discordant": 527, "demoted": False,
+    },
+    ("frame", "G8"): {
+        "h448_rate": 39.93055555555555, "point": 24.231968428396996,
+        "lower": 9.809413104934228, "upper": 40.326928875586056,
+        "se_look": 7.646408541233007, "se_confirm": 5.519214607404099,
+        "m": 19.86917258665476, "discordant": 23, "demoted": False,
+    },
+    ("frame", "G9"): {
+        "h448_rate": 9.826152683295541, "point": 6.019331022174111,
+        "lower": 5.048145110434135, "upper": 6.8072298222991785,
+        "se_look": 0.4421412341643098, "se_confirm": 0.3191396777946465,
+        "m": 1.1489028400607275, "discordant": 938, "demoted": False,
+    },
+}
+
 SCORINGS = (mp.STRICT, mp.SHIPPED_DEFAULT)
 HARAKAS = ("fatha", "damma", "kasra")
 HARAKA_BY_CHAR = {HARAKA_CHARS[name]: name for name in HARAKAS}
-#: Rows a word's final consonant is looked for before: only madd or ghunna markers.
-MADD_GHUNNA_MARKERS = frozenset("اۥۦں۾")
+#: Haraka carriers Muraja exempts from drop-only errors (the four Arabic long-vowel letters).
+CARRIER_LETTERS = frozenset("واءي")
+#: Muraja WordScoring's madd markers (small waw/yeh, ghunna mim, qalqalah) skipped from a
+#: word's final consonant. A long-vowel row (``اا``) is NOT one of them: it is the final row.
+MADD_MARKERS = frozenset("ۥۦ۾ڇ")
 CONSONANT_CAUSES = frozenset({
     word_flags.SOFT_PAIR, word_flags.TARGET_PAIR, word_flags.OTHER_CONSONANT,
     word_flags.SHADDAH_CAUSE,
 })
 CHUNK = 400
+
+#: The database content the harness grades from, in deterministic table order, for the
+#: grading-data equivalence check against the pinned input ``data/quran.db``.
+GRADING_QUERIES = (
+    ("ayahs", "SELECT surah, ayah, text, phonemes FROM ayahs ORDER BY surah, ayah"),
+    ("phoneme_groups", "SELECT surah, ayah, group_idx, group_text, ph_start, ph_end, "
+                       "uthmani_word FROM phoneme_groups ORDER BY surah, ayah, group_idx"),
+    ("word_map", "SELECT surah, ayah, phoneme_word, text_word FROM word_map "
+                 "ORDER BY surah, ayah, phoneme_word, text_word"),
+    ("words", "SELECT surah, ayah, word, word_id, text FROM words ORDER BY surah, ayah, word"),
+    ("surahs", "SELECT id, name_arabic, name_simple, name_english, verses_count, "
+               "revelation_place, bismillah_pre FROM surahs ORDER BY id"),
+    ("ligatures", "SELECT key, glyph FROM ligatures ORDER BY key"),
+    ("imlai_words", "SELECT surah, ayah, word, text, normalized_text FROM imlai_words "
+                    "ORDER BY surah, ayah, word"),
+)
 
 
 def _directed_pairs() -> tuple[tuple[str, str], ...]:
@@ -118,6 +166,51 @@ def require_commit(commit: str) -> str:
     return commit
 
 
+def _connect_ro(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+
+
+def _grading_digest(path: Path) -> str:
+    """A deterministic digest of the tables the harness grades from."""
+    if not Path(path).is_file():
+        raise ValueError(f"{path}: no such database")
+    digest = hashlib.sha256()
+    try:
+        with _connect_ro(Path(path)) as connection:
+            for name, query in GRADING_QUERIES:
+                digest.update(name.encode("utf-8") + b"\n")
+                for row in connection.execute(query):
+                    digest.update(repr(row).encode("utf-8") + b"\n")
+                digest.update(b"\x00")
+    except sqlite3.Error as error:
+        raise ValueError(f"{path}: not a usable Quran database: {error}") from error
+    return digest.hexdigest()
+
+
+def require_grader_database(path: Path) -> None:
+    """Refuse any database the harness opens that is not the pinned input's grading split."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f"{path}: no such grader database")
+    try:
+        with _connect_ro(path) as connection:
+            marker = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='core_meta'"
+            ).fetchone()
+            numbering = connection.execute(
+                "SELECT value FROM core_meta WHERE key='word_numbering'"
+            ).fetchone() if marker else None
+    except sqlite3.Error as error:
+        raise ValueError(f"{path}: not a usable split grader database: {error}") from error
+    if marker is None or numbering is None:
+        raise ValueError(f"{path}: not the split grader database the harness opens (no core_meta)")
+    actual = _grading_digest(path)
+    expected = _grading_digest(Path(QURAN_DB))
+    if actual != expected:
+        raise ValueError(f"{path}: grading data digest {actual} differs from the pinned "
+                         f"database's {expected}")
+
+
 # --- one word's row -----------------------------------------------------------------------------
 def _mark_name(value: str | None) -> str | None:
     return None if value is None else MARK_NAMES.get(value, value)
@@ -128,25 +221,28 @@ def _letters_of(word: str) -> dict[str, int]:
     return {char: int(count) for char, count in counts.items()}
 
 
-def _final_consonant_row(rows: Sequence[str]) -> int | None:
-    """The last row that is not only madd or ghunna markers."""
-    for index in range(len(rows) - 1, -1, -1):
-        row = rows[index]
-        if row and any(char not in MADD_GHUNNA_MARKERS for char in row):
-            return index
-    return None
+def _is_connection_row(row: str) -> bool:
+    if not row:
+        return False
+    if len(set(row)) == 1 and row[0] in ("و", "ں"):
+        return True
+    return len(row) >= 2 and set(row) == {"ي"}
 
 
-def _slots(rows: Sequence[str], *, exempt_final: bool) -> dict[str, int]:
-    slots = {mark: 0 for mark in HARAKAS}
-    for row in rows:
-        if row and row[-1] in HARAKA_BY_CHAR:
-            slots[HARAKA_BY_CHAR[row[-1]]] += 1
-    if exempt_final:
-        final = _final_consonant_row(rows)
-        if final is not None and rows[final][-1] in HARAKA_BY_CHAR:
-            slots[HARAKA_BY_CHAR[rows[final][-1]]] -= 1
-    return slots
+def _is_marker_row(row: str) -> bool:
+    return bool(row) and all(char in MADD_MARKERS for char in row)
+
+
+def _final_group(rows: Sequence[str]) -> int | None:
+    """The final consonant's group after the pin's connection and marker trimming."""
+    end = len(rows)
+    while end > 0 and (_is_connection_row(rows[end - 1]) or _is_marker_row(rows[end - 1])):
+        end -= 1
+    return end - 1 if end > 0 else None
+
+
+def _carrier(row: str) -> bool:
+    return any(char in CARRIER_LETTERS for char in row[:-1])
 
 
 def _has_waqf_sign(printed: str) -> bool:
@@ -161,29 +257,46 @@ def _pairs(errors: Sequence[Mapping]) -> list[list[str]]:
     return [[expected, heard] for expected, heard in sorted(found)]
 
 
-def _tashkeel_parts(errors: Sequence[Mapping]) -> tuple[int, list[list], list[list]]:
-    count = 0
-    swaps: dict[int, tuple[str, str]] = {}
-    drops: dict[int, str] = {}
-    for error in errors:
-        kind = error["kind"]
-        if kind["type"] != "tashkeel":
+def _raw_tashkeel(errors: Sequence[Mapping]) -> list[list]:
+    return [
+        [_mark_name(error["kind"].get("expected")),
+         _mark_name(error["kind"].get("heard")),
+         int(error["group_index"])]
+        for error in errors if error["kind"]["type"] == "tashkeel"
+    ]
+
+
+def _slot_outcomes(rows: Sequence[str], raw_tashkeel: Sequence[Sequence],
+                   *, exempt_final: bool) -> list[dict]:
+    excluded = _final_group(rows) if exempt_final else None
+    by_group: dict[int, list[tuple[str, str | None]]] = {}
+    for expected, heard, group in raw_tashkeel:
+        if expected in HARAKAS:
+            by_group.setdefault(group, []).append((expected, heard))
+    outcomes = []
+    for group, row in enumerate(rows):
+        if group == excluded or not row or row[-1] not in HARAKA_BY_CHAR:
             continue
-        count += 1
-        expected = _mark_name(kind.get("expected"))
-        if expected not in HARAKAS:
-            continue
-        group = int(error["group_index"])
-        heard = kind.get("heard")
-        if heard is None:
-            drops[group] = expected
-            continue
-        heard_name = _mark_name(heard)
-        if heard_name in HARAKAS and heard_name != expected:
-            swaps[group] = (expected, heard_name)
-    return (count,
-            [[expected, heard, group] for group, (expected, heard) in sorted(swaps.items())],
-            [[expected, group] for group, expected in sorted(drops.items())])
+        mark = HARAKA_BY_CHAR[row[-1]]
+        carrier = _carrier(row)
+        applicable = [heard for expected, heard in by_group.get(group, ()) if expected == mark]
+        if not applicable:
+            outcome, heard = ("unobserved", None) if carrier else ("matched", mark)
+        else:
+            heard = applicable[0]
+            if heard is None:
+                outcome, heard = ("unobserved", None) if carrier else ("dropped", None)
+            elif heard == mark:
+                outcome = "matched"
+            elif heard in HARAKAS:
+                outcome = "swapped"
+            else:
+                outcome = "other"
+        outcomes.append({
+            "group": group, "mark": mark, "carrier": carrier,
+            "outcome": outcome, "heard": heard,
+        })
+    return outcomes
 
 
 def item_rows(item: Mapping, result: Mapping, scoring: mp.Scoring, *,
@@ -205,8 +318,10 @@ def item_rows(item: Mapping, result: Mapping, scoring: mp.Scoring, *,
             "gating": bool(item.get("gating")), "graded": graded,
             "flagged": False, "causes": [], "pairs": [],
             "letters": _letters_of(reference), "tashkeel": 0,
-            "swaps": [], "drops": [],
+            "tashkeel_errors": [], "swaps": [], "drops": [],
+            "slot_outcomes": [],
             "slots": {mark: 0 for mark in HARAKAS},
+            "drop_slots": {mark: 0 for mark in HARAKAS},
         }
         if graded:
             shown = mp.displayed(grade["quality"], scoring)
@@ -219,20 +334,29 @@ def item_rows(item: Mapping, result: Mapping, scoring: mp.Scoring, *,
                     reference, rows=rows_for_word)
                 causes = list(flag.causes)
             errors = grade["errors"]
-            tashkeel_count, swaps, drops = _tashkeel_parts(errors)
+            raw_tashkeel = _raw_tashkeel(errors)
             exempt_final = (
                 word == len(phonemes)
                 or _has_waqf_sign(printed_of(word))
                 or word == last_graded
             )
+            outcomes = _slot_outcomes(rows_for_word, raw_tashkeel, exempt_final=exempt_final)
             row.update({
                 "flagged": flagged,
                 "causes": causes,
                 "pairs": _pairs(errors),
-                "tashkeel": tashkeel_count,
-                "swaps": swaps,
-                "drops": drops,
-                "slots": _slots(rows_for_word, exempt_final=exempt_final),
+                "tashkeel": len(raw_tashkeel),
+                "tashkeel_errors": raw_tashkeel,
+                "swaps": [[o["mark"], o["heard"], o["group"]]
+                          for o in outcomes if o["outcome"] == "swapped"],
+                "drops": [[o["mark"], o["group"]]
+                          for o in outcomes if o["outcome"] == "dropped"],
+                "slot_outcomes": outcomes,
+                "slots": {mark: sum(o["mark"] == mark for o in outcomes)
+                          for mark in HARAKAS},
+                "drop_slots": {mark: sum(o["mark"] == mark and not o["carrier"]
+                                         for o in outcomes)
+                               for mark in HARAKAS},
             })
         rows.append(row)
     return rows
@@ -250,6 +374,7 @@ def lists_tashkeel_on_consonant_flagged(rows: Sequence[Mapping]) -> bool:
 # --- replay -------------------------------------------------------------------------------------
 def _replay(manifest: Mapping, *, harness: mp.Harness, text: mp.MurajaText,
             workers: int) -> dict[str, list[dict]]:
+    require_grader_database(harness.quran_db)
     entries = manifest["items"]
     out: dict[str, list[dict]] = {scoring.name: [] for scoring in SCORINGS}
     phoneme_cache: dict[tuple[int, int], list[str]] = {}
@@ -352,7 +477,8 @@ def swap_unit(expected: str, heard: str) -> Unit:
 POOLED_SWAPS = Unit("pooled_swaps")
 
 
-def _drop_unit(expected: str) -> Unit:
+def drop_unit(expected: str) -> Unit:
+    """Dropped haraka, per non-carrier slot of ``expected``."""
     return Unit("drop", expected)
 
 
@@ -377,7 +503,7 @@ def _row_contributions(row: Mapping, unit: Unit) -> tuple[int, int, tuple]:
         denominator = sum(int(slots.get(mark, 0)) for mark in HARAKAS)
         groups = {int(swap[2]) for swap in row.get("swaps", ())}
     elif unit.kind == "drop":
-        denominator = int(slots.get(unit.expected, 0))
+        denominator = int(row.get("drop_slots", {}).get(unit.expected, 0))
         groups = {int(drop[1]) for drop in row.get("drops", ())
                   if drop[0] == unit.expected}
     else:
@@ -399,6 +525,11 @@ def rate(rows: Sequence[Mapping], unit: Unit) -> dict:
 
 
 SEED_INT = int.from_bytes(hashlib.sha256(SEED.encode("utf-8")).digest()[:8], "big")
+
+
+@lru_cache(maxsize=8)
+def _resample(clusters: tuple[int, ...], replicates: int) -> Resample:
+    return Resample.by_cluster(clusters, replicates=replicates, seed=SEED_INT)
 
 
 def _event_set(rows: Sequence[Mapping], unit: Unit) -> set:
@@ -439,9 +570,12 @@ def paired_difference(base: Sequence[Mapping], h448: Sequence[Mapping], unit: Un
                 count, denom, _ = _row_contributions(row, unit)
                 num.append(float(count))
                 den.append(float(denom))
-    resample = Resample.by_cluster(clusters, replicates=replicates, seed=SEED_INT)
+    resample = _resample(tuple(clusters), replicates)
     gap = 1000 * (resample.ratios(np.array(h448_num), np.array(h448_den))
                   - resample.ratios(np.array(base_num), np.array(base_den)))
+    if not np.isfinite(gap).all():
+        return {"point": point, "lower": None, "upper": None, "se": None,
+                "discordant": discordant}
     return {
         "point": point,
         "lower": float(lower_bound(gap)),
@@ -468,13 +602,36 @@ def is_demoted(m: float | None, h448_rate: float | None, discordant: int) -> boo
     return bool(m > h448_rate or discordant < MIN_DISCORDANT)
 
 
+def guard(base: Sequence[Mapping], h448: Sequence[Mapping], unit: Unit, *,
+          replicates: int = REPLICATES) -> dict:
+    """The report's guard entry from its strict paired difference and h448 rate."""
+    difference = paired_difference(base, h448, unit, replicates=replicates)
+    h448_rate = rate(h448, unit)["per_1000"]
+    se_look = difference["se"]
+    se_confirm = project_se(se_look)
+    m = margin(se_confirm)
+    return {
+        "difference": difference,
+        "h448_rate": h448_rate,
+        "discordant": difference["discordant"],
+        "se_look": se_look,
+        "se_confirm": se_confirm,
+        "m": m,
+        "demoted": is_demoted(m, h448_rate, difference["discordant"]),
+    }
+
+
 # --- build and report ---------------------------------------------------------------------------
-def _write_provenance(out_dir: Path) -> Path:
+def _write_provenance(out_dir: Path, harness: mp.Harness) -> Path:
     h448 = json.loads((DIAL / "h448" / "provenance.json").read_text(encoding="utf-8"))
     h448_parent = h448["parents"][0]
+    grader = Path(harness.quran_db)
     slices = [
         {"role": "fresh.look", "rows": len(read_jsonl(LOOK_PATH))},
         {"path": repo_relative(LOOK_PATH, ROOT), "sha256": sha256_file(LOOK_PATH)},
+        {"kind": "grader_database", "path": repo_relative(grader, ROOT),
+         "sha256": sha256_file(grader), "grading_sha256": _grading_digest(grader),
+         "equivalent_to": repo_relative(QURAN_DB, ROOT)},
     ]
     return lineage.write_provenance(
         out_dir, kind="label",
@@ -491,6 +648,7 @@ def build(out_dir: Path = OUT_DIR, quran_db: Path = QURAN_DB) -> Path:
     require_commit(PIN_COMMIT)
     manifests = {model: read_manifest(path) for model, path in MANIFEST_PATHS.items()}
     harness = mp.require_harness(PIN_COMMIT)
+    require_grader_database(harness.quran_db)
     workers = max(1, mp.HARNESS_WORKERS // 2)
 
     def one_model(model: str) -> tuple[str, dict[str, list[dict]]]:
@@ -508,7 +666,7 @@ def build(out_dir: Path = OUT_DIR, quran_db: Path = QURAN_DB) -> Path:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     write_words(rows, out_dir / "words.jsonl.gz")
-    _write_provenance(out_dir)
+    _write_provenance(out_dir, harness)
     return out_dir / "words.jsonl.gz"
 
 
@@ -530,26 +688,19 @@ def _cell(rows: Sequence[Mapping]) -> dict:
                         for a, b in DIRECTED_PAIRS},
         "swaps": {f"{a}→{b}": rate(rows, swap_unit(a, b)) for a, b in SWAPS},
         "pooled_swaps": rate(rows, POOLED_SWAPS),
-        "drops": {mark: rate(rows, _drop_unit(mark)) for mark in HARAKAS},
+        "drops": {mark: rate(rows, drop_unit(mark)) for mark in HARAKAS},
     }
 
 
-def _guard(words: Sequence[Mapping], population: str, name: str, unit: Unit) -> dict:
-    base = _select(words, "base", "strict", population)
-    h448 = _select(words, "h448", "strict", population)
-    difference = paired_difference(base, h448, unit)
-    h448_rate = rate(h448, unit)["per_1000"]
-    se_look = difference["se"]
-    se_confirm = project_se(se_look)
-    m = margin(se_confirm)
+def _paired_cell(words: Sequence[Mapping], population: str, scoring: str) -> dict:
+    base = _select(words, "base", scoring, population)
+    h448 = _select(words, "h448", scoring, population)
     return {
-        "difference": difference,
-        "h448_rate": h448_rate,
-        "discordant": difference["discordant"],
-        "se_look": se_look,
-        "se_confirm": se_confirm,
-        "m": m,
-        "demoted": is_demoted(m, h448_rate, difference["discordant"]),
+        "pairs": {f"{a}→{b}": paired_difference(base, h448, pair_unit(a, b))
+                  for a, b in DIRECTED_PAIRS},
+        "swaps": {f"{a}→{b}": paired_difference(base, h448, swap_unit(a, b))
+                  for a, b in SWAPS},
+        "pooled_swaps": paired_difference(base, h448, POOLED_SWAPS),
     }
 
 
@@ -573,6 +724,8 @@ def report(words_path: Path = WORDS_PATH, json_path: Path = REPORT_JSON_PATH,
     regression_listed = _tashkeel_at_regression()
     populations = {}
     for population in ("gating", "frame"):
+        strict_base = _select(words, "base", "strict", population)
+        strict_h448 = _select(words, "h448", "strict", population)
         populations[population] = {
             "models": {
                 model: {
@@ -581,9 +734,13 @@ def report(words_path: Path = WORDS_PATH, json_path: Path = REPORT_JSON_PATH,
                 }
                 for model in ("base", "h448")
             },
+            "paired": {
+                scoring.name: _paired_cell(words, population, scoring.name)
+                for scoring in SCORINGS
+            },
             "guards": {
-                "G8": _guard(words, population, "G8", pair_unit("ط", "ق")),
-                "G9": _guard(words, population, "G9", POOLED_SWAPS),
+                "G8": guard(strict_base, strict_h448, pair_unit("ط", "ق")),
+                "G9": guard(strict_base, strict_h448, POOLED_SWAPS),
             },
         }
     record = {
@@ -609,10 +766,10 @@ def _number(value: float | None, digits: int = 2) -> str:
 
 
 def _interval(difference: Mapping) -> str:
-    if difference["point"] is None:
+    if any(difference[key] is None for key in ("point", "lower", "upper")):
         return "n/a"
-    return (f"{_number(difference['point'])} "
-            f"[{_number(difference['lower'])}, {_number(difference['upper'])}]")
+    return (f"{difference['point']:.2f} "
+            f"[{difference['lower']:.2f}, {difference['upper']:.2f}]")
 
 
 def _markdown(record: Mapping) -> str:
@@ -630,8 +787,9 @@ def _markdown(record: Mapping) -> str:
         f"Tashkeel errors on consonant-flagged words are listed by the kept grade at both "
         f"commits: {record['tashkeel_listed_on_consonant_flagged']}. Slots count every "
         "phoneme_groups row ending in fatha/damma/kasra; the final consonant row leaves "
-        "ayah-final words, words with a waqf sign and each item's last graded word; و ا ء ي "
-        "rows stay. A heard sukun and a mushaf-sukun expected mark are neither swaps nor drops.",
+        "ayah-final words, words with a waqf sign and each item's last graded word. "
+        "Swap denominators keep و ا ء ي carriers; only drop denominators leave them. "
+        "A heard sukun and a mushaf-sukun expected mark are neither swaps nor drops.",
         "",
         "## Guards",
         "",
@@ -650,6 +808,56 @@ def _markdown(record: Mapping) -> str:
                 f"{_number(entry['se_look'])} | {_number(entry['se_confirm'])} | "
                 f"{_number(entry['m'])} | {entry['discordant']} | "
                 f"{'yes' if entry['demoted'] else 'no'} |")
+    lines += [
+        "",
+        "## Guard changes from the previous report (797c7083)",
+        "",
+        "| population | guard | moved fields (previous -> current) |",
+        "|---|---|---|",
+    ]
+    for population in ("gating", "frame"):
+        for guard in ("G8", "G9"):
+            entry = record["populations"][population]["guards"][guard]
+            current = {
+                "h448_rate": entry["h448_rate"],
+                "point": entry["difference"]["point"],
+                "lower": entry["difference"]["lower"],
+                "upper": entry["difference"]["upper"],
+                "se_look": entry["se_look"],
+                "se_confirm": entry["se_confirm"],
+                "m": entry["m"],
+                "discordant": entry["discordant"],
+                "demoted": entry["demoted"],
+            }
+            prior = PRIOR_GUARD_NUMBERS[(population, guard)]
+            def shown(field: str, value) -> str:
+                if field == "discordant":
+                    return str(value)
+                if field == "demoted":
+                    return "yes" if value else "no"
+                return _number(value)
+            moved = [f"{field} {shown(field, prior[field])} -> {shown(field, current[field])}"
+                     for field in current if prior[field] != current[field]]
+            lines.append(f"| {population} | {guard} | "
+                         f"{'; '.join(moved) if moved else 'none'} |")
+    lines += [
+        "",
+        "## Paired differences (h448 − base per 1,000)",
+        "",
+        "| population | scoring | kind | label | point [95%] |",
+        "|---|---|---|---|---|",
+    ]
+    for population in ("gating", "frame"):
+        for scoring in ("strict", "shipped_default"):
+            cell = record["populations"][population]["paired"][scoring]
+            for label, difference in cell["pairs"].items():
+                lines.append(f"| {population} | {scoring} | pair | {label} | "
+                             f"{_interval(difference)} |")
+            for label, difference in cell["swaps"].items():
+                lines.append(f"| {population} | {scoring} | swap | {label} | "
+                             f"{_interval(difference)} |")
+            lines.append(f"| {population} | {scoring} | pool | pooled six | "
+                         f"{_interval(cell['pooled_swaps'])} |")
     lines += [
         "",
         "## Directed consonant pairs (per 1,000 graded words holding the mushaf letter)",

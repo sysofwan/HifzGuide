@@ -455,7 +455,7 @@ def test_the_guard_takes_no_bypass():
     load = inspect.signature(dc.Decoder.load).parameters
     assert load["evaluation_set"].default is None
     assert set(load) == {"model_ref", "device", "weights_dtype", "batch_size", "use_ema",
-                         "revision", "tau_s", "evaluation_set"}
+                         "revision", "tau_s", "reported_tau_s", "evaluation_set"}
     decoders = inspect.signature(ed.load_decoders).parameters
     assert decoders["evaluation_set"].default is None
     assert set(decoders) == {"identity_path", "models", "evaluation_set"}

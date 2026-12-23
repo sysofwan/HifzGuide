@@ -66,6 +66,7 @@ import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from tadabur.phoneme_vocab import SUKUN_CHAR as SUKUN_MARK
 from tadabur.smith_waterman import smith_waterman
 
 #: The Muaalem phoneme head's three short-vowel output classes (ids 32/33/34).
@@ -256,10 +257,10 @@ def vowel_sites(decode: str, reference: str) -> list[VowelSite]:
     return sites
 
 
-#: The explicit sukun mark (U+0652). Today's 43-class head has no sukun class, so no decode
-#: carries it and an empty slot is the only way it can "say" sukun; #93 adds the class
-#: (ADR-0011 §2). A decode that does carry it commits sukun at that carrier.
-SUKUN_MARK = "ْ"
+#: The explicit sukun mark (U+0652), the vocabulary's own ``SUKUN_CHAR``. Today's 43-class
+#: head has no sukun class, so no decode carries it and an empty slot is the only way it can
+#: "say" sukun; #93 adds the class (ADR-0011 §2). A decode that does carry it commits sukun
+#: at that carrier.
 #: Every mark a decode can commit at a carrier: the three harakat and the explicit sukun.
 EXPLICIT_MARKS = SHORT_VOWELS | {SUKUN_MARK}
 

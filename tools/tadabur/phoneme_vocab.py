@@ -227,6 +227,11 @@ def _sukun_gate(logits: np.ndarray) -> np.ndarray:
     return np.where(difference >= 0.0, 1.0, shrink) / (1.0 + shrink)
 
 
+#: A sukun gate threshold that never promotes a frame: the gate is at most 1.0 and
+#: promotion is strict (``> tau_s``), so this reads every frame as the fold's argmax does.
+FOLD_ONLY_TAU_S = 1.0
+
+
 def student_frame_ids(logits: np.ndarray, *, tau_s: float) -> np.ndarray:
     """Per-frame student class ids for ``[T, 44]`` logits.
 
@@ -241,6 +246,30 @@ def student_frame_ids(logits: np.ndarray, *, tau_s: float) -> np.ndarray:
     return frame_ids
 
 
+def frame_id_streams(
+    logits: np.ndarray, *, tau_s: float, reported: Sequence[float] = ()
+) -> dict:
+    """Every per-frame id stream one ``[T, 44]`` logits row is read at.
+
+    Returns ``{"primary", "reported", "stripped"}``: the two-step decode at ``tau_s``,
+    the decode at each threshold in ``reported`` (keyed by threshold), and the primary
+    with every sukun frame read as blank -- the 43-class decode, derived from the primary
+    rather than decoded again at ``FOLD_ONLY_TAU_S``.
+    """
+    _check_student_logits(logits)
+    primary = student_frame_ids(logits, tau_s=tau_s)
+    return {
+        "primary": primary,
+        "reported": {tau: student_frame_ids(logits, tau_s=tau) for tau in reported},
+        "stripped": np.where(primary == SUKUN_ID, PHONEME_PAD_ID, primary),
+    }
+
+
+def student_ctc_decode(class_ids: Sequence[int]) -> str:
+    """Collapse student-space frame ids (0-43) into a phoneme string."""
+    return _collapse_ctc(class_ids, STUDENT_ID_TO_CHAR)
+
+
 def two_step_decode(logits: np.ndarray, *, tau_s: float) -> str:
     """Decode ``[T, 44]`` student logits to a phoneme string.
 
@@ -248,5 +277,5 @@ def two_step_decode(logits: np.ndarray, *, tau_s: float) -> str:
     sukun appears only where that fold calls the frame blank and the gate clears
     ``tau_s``. ``tau_s`` is required: each arm's sukun rate is an explicit choice.
     """
-    return _collapse_ctc(student_frame_ids(logits, tau_s=tau_s), STUDENT_ID_TO_CHAR)
+    return student_ctc_decode(student_frame_ids(logits, tau_s=tau_s))
 

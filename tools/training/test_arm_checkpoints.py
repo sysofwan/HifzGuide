@@ -31,6 +31,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("tadabur.muaalem")
 
 from tadabur.phoneme_vocab import (  # noqa: E402
+    FOLD_ONLY_TAU_S,
     NUM_PHONEME_CLASSES,
     NUM_STUDENT_CLASSES,
     STUDENT_ID_TO_CHAR,
@@ -234,3 +235,21 @@ def test_a_checkpoint_loads_into_a_decoder_that_decodes_with_tau_s(tmp_path, mon
     assert all(isinstance(text, str) for text in decoder.decode_spans([clip]))
     with pytest.raises(ValueError, match="tau_s"):
         dc.Decoder.load(path, CPU, weights_dtype="fp32", batch_size=2).decode_spans([clip])
+
+
+def test_a_43_class_decoders_fingerprint_ignores_a_tau_s_and_reported_thresholds(tmp_path, monkeypatch):
+    """A CLI default may hand a 43-class decoder a tau_s; its fingerprint keeps the old key set."""
+    from transformers import SeamlessM4TFeatureExtractor
+
+    SeamlessM4TFeatureExtractor().save_pretrained(tmp_path / "extractor")
+    monkeypatch.setattr(dc, "STUDENT_FEATURE_EXTRACTOR", str(tmp_path / "extractor"))
+    path = _checkpoint(tmp_path, _state(NUM_PHONEME_CLASSES, seed=8))
+
+    decoder = dc.Decoder.load(
+        path, CPU, weights_dtype="fp32", tau_s=FOLD_ONLY_TAU_S, reported_tau_s=(0.1, 0.9)
+    )
+
+    fingerprint = decoder.fingerprint(dc.APP_CHECKS)
+    assert fingerprint.tau_s is None and fingerprint.reported_tau_s == ()
+    assert "tau_s" not in fingerprint.as_dict()
+    assert "reported_tau_s" not in fingerprint.as_dict()

@@ -323,6 +323,9 @@ def test_lint_only_the_panels_own_modules_name_it_or_its_flags():
         "tadabur/exposure.py", "tadabur/test_exposure.py", "tadabur/staged_audio.py",
         # S4's meta names the panel only as a blind-spot count, never reading its audio.
         "tadabur/tlog_overlap.py", "tadabur/test_tlog_overlap.py",
+        # The freeze-guard entry-point scan lists the old panel decoder as not reaching a #345
+        # evaluation set; it only names the path in its reviewed allowlist.
+        "training/test_freeze_guard_entry_points.py",
     }
     assert naming(SHIP_FLAG) == {"tadabur/panel_seal.py"}  # #97 adds its scoring module
     assert naming(PREP_FLAG) == {"tadabur/panel_seal.py", "tadabur/sealed_panel.py"}

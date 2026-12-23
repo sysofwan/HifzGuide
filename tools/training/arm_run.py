@@ -538,6 +538,17 @@ def main(argv: list[str] | None = None) -> None:
             )
         tlog_rows_per_step = _timing_rate(args.timing, args.arm)
 
+    if args.time_steps:
+        for name in (dt.METRICS_FILENAME, dt.TIMING_FILENAME,
+                     distill_mixed.TLOG_RUN_LOG_NAME):
+            existing = args.out_dir / name
+            if existing.exists():
+                raise SystemExit(
+                    f"refusing to time into a reused output directory: {existing} already "
+                    "exists, and the metrics and consumed-keys logs are appended, so a "
+                    "second run would mix two runs' records. Start a fresh --out-dir."
+                )
+
     config = build_config(
         args.arm,
         out_dir=args.out_dir,

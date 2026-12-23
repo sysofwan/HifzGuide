@@ -62,12 +62,16 @@ from training.decoding import CONFIRM_TIMESTEPS
 from tadabur.phoneme_vocab import (
     NUM_PHONEME_CLASSES,
     NUM_STUDENT_CLASSES,
+    PHONEME_CHAR_TO_ID,
     PHONEME_PAD_ID,
     SUKUN_ID,
 )
 
 # Blank/pad class of the phoneme head. Same id in both vocabularies.
 BLANK_ID = PHONEME_PAD_ID
+
+#: The three short-vowel haraka classes: fatha, damma, kasra.
+HARAKA_IDS = tuple(PHONEME_CHAR_TO_ID[char] for char in "\u064e\u064f\u0650")
 
 # The labeller's "no label here" sentinel (torch's ``ignore_index`` convention). A frame
 # under a False ``label_mask`` bit may hold anything; ``sukun_frame_ce`` rejects this value

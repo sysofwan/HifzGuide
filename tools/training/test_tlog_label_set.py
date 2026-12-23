@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -106,7 +107,18 @@ def _write(out_dir, **overrides):
         "parents": [BASE], "parameters": PARAMETERS, "inputs": INPUTS, "code_commit": COMMIT,
     }
     arguments.update(overrides)
-    return tl.write_label_set(out_dir, **arguments)
+    root = Path(out_dir)
+    if not ((root / tl.MANIFEST_NAME).exists() or (root / lineage.FILENAME).exists()):
+        return tl.write_label_set(out_dir, **arguments)
+    # Tests that launch twice in one tmp_path reuse the same label set path; regenerate
+    # through a staging directory so a failed rerun leaves the published set untouched.
+    staged = root.parent / f"{root.name}.staged"
+    if staged.exists():
+        shutil.rmtree(staged)
+    tl.write_label_set(staged, **arguments)
+    shutil.rmtree(root)
+    staged.rename(root)
+    return root / tl.MANIFEST_NAME
 
 
 def _manifest(path):

@@ -43,9 +43,28 @@ VALIDITY_MAX_SUKUN_CE = 1.0
 RB_MEAN_GAP_MAX = Decimal("0.05")
 RB_STEP_GAP_MAX = Decimal("0.08")
 NONBLANK_GAP_FLAG_POINTS = 3.0
+HARAKA_EARLY_WINDOW = (10, 100)
+HARAKA_LATE_WINDOW = (500, 600)
+HARAKA_AGREEMENT_KEY = "haraka_agreement_tlog"
+HARAKA_WRONG_KEY = "haraka_wrong_tlog"
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """One committed timing snapshot and whether it predates the haraka rail.
+
+    ``provisional`` is an explicit property, never inferred from whether the metric keys
+    appear in ``metrics.jsonl``: provisional snapshots render no haraka section, while a
+    non-provisional snapshot without the keys renders NO DATA (not a PASS).
+    """
+
+    root: Path
+    provisional: bool
+
+
 SNAPSHOTS = {
-    "2026-12-18": ROOT,
-    "2026-12-18-600": ROOT_600,
+    "2026-12-18": Snapshot(ROOT, provisional=True),
+    "2026-12-18-600": Snapshot(ROOT_600, provisional=True),
 }
 
 
@@ -117,6 +136,15 @@ class SukunCeHalves:
     second_mean: float | None
 
 
+@dataclass(frozen=True)
+class HarakaCheck:
+    verdict: str
+    agreement_early: Decimal | None
+    agreement_late: Decimal | None
+    wrong_early: Decimal | None
+    wrong_late: Decimal | None
+
+
 def _load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -156,6 +184,67 @@ def _term_ce(records: list[dict], kind: str) -> TermCe:
 def _in_window(records: list[dict], window: tuple[int, int]) -> list[dict]:
     start, end = window
     return [record for record in records if start <= record["step"] <= end]
+
+
+def _exact_mean(records: list[dict], window: tuple[int, int], key: str) -> Decimal | None:
+    values = [
+        Decimal(str(record[key]))
+        for record in _in_window(records, window)
+        if record.get(key) is not None
+    ]
+    return sum(values, Decimal(0)) / Decimal(len(values)) if values else None
+
+
+def haraka_check(records: list[dict]) -> HarakaCheck:
+    """Control's haraka rail over logged steps 10-100 and 500-600, both inclusive.
+
+    PASS iff the late mean haraka agreement is strictly above the early one OR the late
+    wrong-haraka share is strictly below the early one; else FAIL. The means are exact
+    decimals, matching the R-b gap arithmetic. A missing key, or a window with no non-null
+    value, is NO DATA and never a PASS.
+    """
+    agreement_early = _exact_mean(records, HARAKA_EARLY_WINDOW, HARAKA_AGREEMENT_KEY)
+    agreement_late = _exact_mean(records, HARAKA_LATE_WINDOW, HARAKA_AGREEMENT_KEY)
+    wrong_early = _exact_mean(records, HARAKA_EARLY_WINDOW, HARAKA_WRONG_KEY)
+    wrong_late = _exact_mean(records, HARAKA_LATE_WINDOW, HARAKA_WRONG_KEY)
+    means = (agreement_early, agreement_late, wrong_early, wrong_late)
+    if any(mean is None for mean in means):
+        verdict = "NO DATA"
+    elif agreement_late > agreement_early or wrong_late < wrong_early:
+        verdict = "PASS"
+    else:
+        verdict = "FAIL"
+    return HarakaCheck(
+        verdict=verdict,
+        agreement_early=agreement_early,
+        agreement_late=agreement_late,
+        wrong_early=wrong_early,
+        wrong_late=wrong_late,
+    )
+
+
+def _fmt_decimal(value: Decimal | None) -> str:
+    return "—" if value is None else f"{value:.4f}"
+
+
+def haraka_lines(records: list[dict]) -> list[str]:
+    """The launch stop rail's markdown section for a non-provisional snapshot."""
+    check = haraka_check(records)
+    lines = [
+        "Control haraka agreement on tlog: logged steps 10–100 vs 500–600.",
+        "",
+        "| window | same haraka | wrong haraka |",
+        "|---|---:|---:|",
+        f"| 10–100 | {_fmt_decimal(check.agreement_early)} | "
+        f"{_fmt_decimal(check.wrong_early)} |",
+        f"| 500–600 | {_fmt_decimal(check.agreement_late)} | "
+        f"{_fmt_decimal(check.wrong_late)} |",
+        "",
+        f"Rail verdict: {check.verdict}",
+    ]
+    if check.verdict == "NO DATA":
+        lines += ["", "No eligible logged steps in one or both windows."]
+    return lines
 
 
 def _window_summary(records: list[dict]) -> WindowSummary:
@@ -687,7 +776,11 @@ def _evaluation_lines(
     return lines
 
 
-def render_readout_600(root: Path = ROOT_600) -> str:
+def render_readout_600(
+    root: Path = ROOT_600, *, provisional: bool | None = None
+) -> str:
+    if provisional is None:
+        provisional = _snapshot_provisional(root)
     window = LOSS_WINDOW_600
     start, end = window
     table_start, table_end = TABLE_WINDOW_600
@@ -833,15 +926,34 @@ def render_readout_600(root: Path = ROOT_600) -> str:
             ),
             rule_note="Reported only.",
         )
+    if not provisional:
+        lines += [
+            "",
+            "## 10. Control haraka check (launch stop rail)",
+            "",
+            *haraka_lines(control.records),
+        ]
     return "\n".join(lines) + "\n"
 
 
-def render_readout(root: Path = ROOT) -> str:
+def _snapshot_provisional(root: Path) -> bool:
     resolved = Path(root).resolve()
+    for snapshot in SNAPSHOTS.values():
+        if snapshot.root.resolve() == resolved:
+            return snapshot.provisional
+    return False
+
+
+def render_readout(snapshot: Snapshot | Path = ROOT) -> str:
+    if isinstance(snapshot, Snapshot):
+        root, provisional = snapshot.root, snapshot.provisional
+    else:
+        root, provisional = Path(snapshot), _snapshot_provisional(Path(snapshot))
+    resolved = root.resolve()
     if resolved == ROOT_600.resolve():
-        return render_readout_600(Path(root))
+        return render_readout_600(root, provisional=provisional)
     if resolved != ROOT.resolve():
-        raise ValueError(f"unknown timing snapshot {root}")
+        raise ValueError(f"unknown timing snapshot {snapshot}")
     summaries = {arm: summarize_arm(root / arm) for arm in ARMS}
     labels = summaries["labels_sukun"]
     control = summaries["control"]
@@ -1004,12 +1116,13 @@ def main(argv: list[str] | None = None) -> None:
     if snapshot == "all":
         if args.output is not None:
             parser.error("--output needs a single --snapshot")
-        for root in SNAPSHOTS.values():
-            (root / "readout.md").write_text(render_readout(root), encoding="utf-8")
+        for record in SNAPSHOTS.values():
+            (record.root / "readout.md").write_text(
+                render_readout(record), encoding="utf-8")
         return
-    root = SNAPSHOTS[snapshot]
-    output = args.output or root / "readout.md"
-    output.write_text(render_readout(root), encoding="utf-8")
+    record = SNAPSHOTS[snapshot]
+    output = args.output or record.root / "readout.md"
+    output.write_text(render_readout(record), encoding="utf-8")
 
 
 if __name__ == "__main__":

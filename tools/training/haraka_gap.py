@@ -105,7 +105,7 @@ def decode_model(model: str, model_ref: str, plans: list[ClipPlan], audio_dir: P
 
     registry = load_staged_clips()
     decoder = Decoder.load(model_ref, device, weights_dtype=WEIGHTS_DTYPE,
-                           batch_size=DECODE_BATCH_SIZE)
+                           batch_size=DECODE_BATCH_SIZE, evaluation_set="ship_a_clips")
     segments: dict[str, dict] = {}
     windows: dict[str, str] = {}
     streams: dict[str, str] = {}

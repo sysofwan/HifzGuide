@@ -1,0 +1,624 @@
+"""The ``clean-tlog-freeze/1`` record schema (#348, PR 1).
+
+One module owns the freeze record's shape so the guard, the freeze generator and the readout
+read the same contract. :func:`validate` checks required keys, types and the identities
+between keys that the owner-signed pre-registration and amendment state (principal r11 §4).
+It re-derives no statistic and adds no bar: the readout applies the numbers, the schema only
+refuses a record that cannot be what the signed rules allow.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from datetime import date
+from pathlib import Path
+
+SCHEMA = "clean-tlog-freeze/1"
+
+#: SHA-256 of the owner-approved documents the record's ``documents`` section pins.
+PREREGISTRATION_SHA256 = "b76f0b1b10128c2f87c4762a0b50ed76eaa00edba21a7e3b1203a5bc553f6615"
+AMENDMENT_1_SHA256 = "52eea09a6308927cd80da2c5386791067ff3c097b72244005591eaae0faf01b6"
+SIGNED_PARENT_SHA256 = "66517f716f1ef55690c5ed966a19a56e3b56d4ab029591506ee4ff710cfda63e"
+DOCUMENT_SHA256 = {
+    "preregistration_sha256": PREREGISTRATION_SHA256,
+    "amendment_1_sha256": AMENDMENT_1_SHA256,
+    "signed_parent_sha256": SIGNED_PARENT_SHA256,
+}
+
+#: Amendment 1 A8: the SHA-256 of each list's sorted site ids joined by newlines.
+A8_DIGESTS = {
+    "letter_swap": "0da76bdcdbb7da5fdb32252145f4b20b39f368c7c294f485c7714f19d22fc23f",
+    "shaddah_not_prescribed": "691dc4ef3cf9ea596e20e0ff714c61a55b236474aee6cbe976e376de406b3328",
+    "mushaf_letter": "05bc1986fae6fc54b20d30ef29085e51cd203e35222818854ae3b75498bc486d",
+    "shaddah_as_prescribed": "da48d572eac3fa090e936b5fd0d822f13c18b4d60f59f4f970c82b1f197f2eb5",
+}
+A8_H448_CHECK_SITES = 443
+
+ARMS_DIR = Path(__file__).resolve().parent / "arms"
+ARMS = ("control", "labels_sukun")
+#: The registered EMA decay (both ``training/arms/*.json`` files carry it).
+EMA_DECAY = 0.999
+
+INPUT_NAMES = (
+    "fresh_look_manifest", "fresh_meta", "fresh_confirm_1_manifest",
+    "dial_manifest_base_look", "dial_manifest_h448_look",
+    "substitution_sizing_words", "substitution_sizing_json",
+    "look_mistake_key", "look_mistake_draw", "look_mistake_allocation", "look_mistake_order",
+    "look_mistake_verdicts", "look_mistake_frame", "look_mistake_snips", "look_mistake_worklist",
+    "deliberate_sites", "deliberate_take_log",
+    "deliberate_takes_provenance", "deliberate_decodes_base", "deliberate_decodes_h448",
+    "truth_panel_worklist", "truth_panel_draw", "truth_panel_verdicts",
+    "qdat_worklist", "qdat_decodes_base", "qdat_decodes_h448",
+    "ship_a_worklist", "ship_a_sites", "ship_a_waqf_guard", "ship_a_onset_guard",
+    "staged_audio_clips", "listening_verdicts", "exclusion_verdicts",
+    "exposure_registry", "plant_pairs", "arm_log_control", "arm_log_labels_sukun",
+    "arm_file_control", "arm_file_labels_sukun", "label_set_manifest",
+    "x2_text_prior_references", "g1_power_record",
+)
+DECODE_FIELDS = ("mode", "weights_dtype", "batch_size", "device_type", "autocast")
+DECODE_SETS = ("fresh_look", "deliberate_takes", "qdat")
+#: Every bar with a margin: its recorded power must be at least 0.85 unless excused.
+BAR_NAMES = ("H1", "G1", "G2", "G3", "G6", "G8", "G9", "X1")
+
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _fail(path: str, message: str) -> None:
+    raise ValueError(f"{path}: {message}")
+
+
+def _require_keys(obj, path: str, keys: tuple[str, ...]) -> None:
+    if not isinstance(obj, dict):
+        _fail(path, "must be an object")
+    for key in keys:
+        if key not in obj:
+            _fail(f"{path}.{key}" if path else key, "missing required key")
+
+
+def _object(value, path: str, keys: tuple[str, ...]) -> dict:
+    _require_keys(value, path, keys)
+    return value
+
+
+def _string(value, path: str) -> str:
+    if not isinstance(value, str):
+        _fail(path, "must be a string")
+    return value
+
+
+def _nonempty_string(value, path: str) -> str:
+    _string(value, path)
+    if not value.strip():
+        _fail(path, "must not be empty")
+    return value
+
+
+def _date(value, path: str) -> str:
+    text = _string(value, path)
+    if not _ISO_DATE.match(text):
+        _fail(path, "must be an ISO date (YYYY-MM-DD)")
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        _fail(path, "must be a real ISO date (YYYY-MM-DD)")
+    return text
+
+
+def _bool(value, path: str) -> bool:
+    if not isinstance(value, bool):
+        _fail(path, "must be a boolean")
+    return value
+
+
+def _int(value, path: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        _fail(path, "must be an integer")
+    return value
+
+
+def _number(value, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        _fail(path, "must be a number")
+    return float(value)
+
+
+def _list(value, path: str) -> list:
+    if not isinstance(value, list):
+        _fail(path, "must be a list")
+    return value
+
+
+def _list_of(value, path: str, check) -> None:
+    for index, item in enumerate(_list(value, path)):
+        check(item, f"{path}.{index}")
+
+
+def _strings(value, path: str) -> None:
+    _list_of(value, path, _string)
+
+
+def _ints(value, path: str) -> None:
+    _list_of(value, path, _int)
+
+
+def _close(a: float, b: float) -> bool:
+    return math.isclose(float(a), float(b), rel_tol=1e-9, abs_tol=1e-12)
+
+
+def _arm_steps() -> dict[str, int]:
+    return {
+        arm: int(json.loads((ARMS_DIR / f"{arm}.json").read_text(encoding="utf-8"))["steps"])
+        for arm in ARMS
+    }
+
+
+# --- section shapes (presence and types) ------------------------------------------------------
+
+
+def _check_generator(record: dict) -> None:
+    generator = _object(record["generator"], "generator", ("module", "git_commit"))
+    _string(generator["module"], "generator.module")
+    _string(generator["git_commit"], "generator.git_commit")
+
+
+def _check_documents(record: dict) -> None:
+    documents = _object(record["documents"], "documents", tuple(DOCUMENT_SHA256))
+    for name in DOCUMENT_SHA256:
+        _string(documents[name], f"documents.{name}")
+
+
+def _check_pins(record: dict) -> None:
+    keys = ("muraja_commit", "muraja_regression_commit", "harness_binary_sha256",
+            "quran_db_sha256", "base_model", "h448_sha256")
+    pins = _object(record["pins"], "pins", keys)
+    for name in ("muraja_commit", "muraja_regression_commit", "harness_binary_sha256",
+                 "quran_db_sha256", "h448_sha256"):
+        _string(pins[name], f"pins.{name}")
+    base = _object(pins["base_model"], "pins.base_model", ("hub_id", "revision"))
+    _string(base["hub_id"], "pins.base_model.hub_id")
+    _string(base["revision"], "pins.base_model.revision")
+
+
+def _check_keepers(record: dict) -> None:
+    keepers = _object(record["keepers"], "keepers", ARMS)
+    keys = ("sha256", "step", "registered_steps", "weights", "ema_decay", "config_arm",
+            "completion_sha256", "run_config_sha256", "provenance_sha256")
+    for arm in ARMS:
+        keeper = _object(keepers[arm], f"keepers.{arm}", keys)
+        for name in ("sha256", "weights", "config_arm", "completion_sha256",
+                     "run_config_sha256", "provenance_sha256"):
+            _string(keeper[name], f"keepers.{arm}.{name}")
+        _int(keeper["step"], f"keepers.{arm}.step")
+        _int(keeper["registered_steps"], f"keepers.{arm}.registered_steps")
+        _number(keeper["ema_decay"], f"keepers.{arm}.ema_decay")
+
+
+def _check_inputs(record: dict) -> None:
+    inputs = _object(record["inputs"], "inputs", (*INPUT_NAMES,))
+    for name in INPUT_NAMES:
+        entry = _object(inputs[name], f"inputs.{name}", ("path", "sha256"))
+        _string(entry["path"], f"inputs.{name}.path")
+        _string(entry["sha256"], f"inputs.{name}.sha256")
+    registry = inputs["exposure_registry"]
+    if "files" not in registry:
+        _fail("inputs.exposure_registry.files", "missing required key")
+    files = _list(registry["files"], "inputs.exposure_registry.files")
+    for index, item in enumerate(files):
+        path = f"inputs.exposure_registry.files.{index}"
+        _object(item, path, ("path", "sha256"))
+        _string(item["path"], f"{path}.path")
+        _string(item["sha256"], f"{path}.sha256")
+
+
+def _check_decode(record: dict) -> None:
+    decode = _object(record["decode"], "decode", DECODE_SETS)
+    for name in DECODE_SETS:
+        _object(decode[name], f"decode.{name}", DECODE_FIELDS)
+    for name, entry in decode.items():
+        path = f"decode.{name}"
+        _object(entry, path, DECODE_FIELDS)
+        _string(entry["mode"], f"{path}.mode")
+        _string(entry["weights_dtype"], f"{path}.weights_dtype")
+        _int(entry["batch_size"], f"{path}.batch_size")
+        _string(entry["device_type"], f"{path}.device_type")
+        _bool(entry["autocast"], f"{path}.autocast")
+
+
+def _check_preconditions(record: dict) -> None:
+    keys = ("look_mistakes_sitting_last_commit", "deliberate_takes_sitting_last_commit",
+            "no_arm_decoded_on_evaluation_audio", "fresh_confirm_1_not_opened")
+    pre = _object(record["preconditions"], "preconditions", keys)
+    _string(pre["look_mistakes_sitting_last_commit"],
+            "preconditions.look_mistakes_sitting_last_commit")
+    _string(pre["deliberate_takes_sitting_last_commit"],
+            "preconditions.deliberate_takes_sitting_last_commit")
+    _bool(pre["no_arm_decoded_on_evaluation_audio"],
+          "preconditions.no_arm_decoded_on_evaluation_audio")
+    _bool(pre["fresh_confirm_1_not_opened"], "preconditions.fresh_confirm_1_not_opened")
+
+
+def _check_statistics(record: dict) -> None:
+    keys = ("replicates", "seed", "seed_int", "bound", "undefined_replicate", "clusters")
+    stats = _object(record["statistics"], "statistics", keys)
+    _int(stats["replicates"], "statistics.replicates")
+    _string(stats["seed"], "statistics.seed")
+    _int(stats["seed_int"], "statistics.seed_int")
+    _string(stats["bound"], "statistics.bound")
+    _string(stats["undefined_replicate"], "statistics.undefined_replicate")
+    cluster_keys = ("tlog", "deliberate_takes", "truth_panel", "look_mistakes")
+    clusters = _object(stats["clusters"], "statistics.clusters", cluster_keys)
+    for name in cluster_keys:
+        _string(clusters[name], f"statistics.clusters.{name}")
+
+
+def _check_ungradable(record: dict) -> None:
+    section = _object(record["ungradable"], "ungradable", ("rule",))
+    _strings(section["rule"], "ungradable.rule")
+
+
+def _check_tau(record: dict) -> None:
+    keys = ("values", "no_dial_row", "replaced", "owner_decision")
+    tau = _object(record["tau"], "tau", keys)
+    _ints(tau["values"], "tau.values")
+    _bool(tau["no_dial_row"], "tau.no_dial_row")
+    _bool(tau["replaced"], "tau.replaced")
+    if tau["owner_decision"] is not None:
+        decision = _object(tau["owner_decision"], "tau.owner_decision",
+                           ("date", "values", "used_381"))
+        _date(decision["date"], "tau.owner_decision.date")
+        _ints(decision["values"], "tau.owner_decision.values")
+        _bool(decision["used_381"], "tau.owner_decision.used_381")
+
+
+def _check_tau_s(record: dict) -> None:
+    section = _object(record["tau_s"], "tau_s", ("value", "reported"))
+    _number(section["value"], "tau_s.value")
+    _list_of(section["reported"], "tau_s.reported", _number)
+
+
+def _check_h1(record: dict) -> None:
+    keys = ("se_look", "se_confirm_1_projected", "bar_point", "bar_upper")
+    section = _object(record["h1"], "h1", keys)
+    for name in keys:
+        _number(section[name], f"h1.{name}")
+
+
+def _check_g1(record: dict) -> None:
+    keys = ("cells", "n", "x", "se_bootstrap", "se_binomial", "se_used", "p_10", "p_15",
+            "margin_pts", "stop_reason", "blocks", "listening_minutes", "owner_amendment")
+    g1 = _object(record["g1"], "g1", keys)
+    _strings(g1["cells"], "g1.cells")
+    for name in ("n", "x", "margin_pts", "blocks"):
+        _int(g1[name], f"g1.{name}")
+    for name in ("se_bootstrap", "se_binomial", "se_used", "p_10", "p_15", "listening_minutes"):
+        _number(g1[name], f"g1.{name}")
+    _string(g1["stop_reason"], "g1.stop_reason")
+    if g1["owner_amendment"] is not None:
+        amendment = _object(g1["owner_amendment"], "g1.owner_amendment",
+                            ("date", "margin_pts", "reason"))
+        _date(amendment["date"], "g1.owner_amendment.date")
+        _int(amendment["margin_pts"], "g1.owner_amendment.margin_pts")
+        _nonempty_string(amendment["reason"], "g1.owner_amendment.reason")
+
+
+def _check_g2(record: dict) -> None:
+    keys = ("n_mid_word", "margin_pts", "planning_discordant_per_100", "p_pass")
+    section = _object(record["g2"], "g2", keys)
+    _int(section["n_mid_word"], "g2.n_mid_word")
+    _int(section["margin_pts"], "g2.margin_pts")
+    _number(section["planning_discordant_per_100"], "g2.planning_discordant_per_100")
+    _number(section["p_pass"], "g2.p_pass")
+
+
+def _check_g3(record: dict) -> None:
+    keys = ("gap_pts", "se3", "m3_pts", "p_pass")
+    section = _object(record["g3"], "g3", keys)
+    for name in keys:
+        _number(section[name], f"g3.{name}")
+
+
+def _check_g6(record: dict) -> None:
+    keys = ("se_per_1000", "margin_per_1000")
+    section = _object(record["g6"], "g6", keys)
+    for name in keys:
+        _number(section[name], f"g6.{name}")
+
+
+def _check_hurdle(record: dict, bar: str) -> None:
+    keys = ("se_look", "se_confirm_1", "margin", "h448_look_rate", "discordant",
+            "demoted", "demotion_reason", "p_pass")
+    section = _object(record[bar], bar, keys)
+    for name in ("se_look", "se_confirm_1", "margin", "h448_look_rate", "p_pass"):
+        _number(section[name], f"{bar}.{name}")
+    _int(section["discordant"], f"{bar}.discordant")
+    _bool(section["demoted"], f"{bar}.demoted")
+    if section["demotion_reason"] is not None:
+        _nonempty_string(section["demotion_reason"], f"{bar}.demotion_reason")
+
+
+def _check_x1(record: dict) -> None:
+    keys = ("discordant_base_h448", "k", "p_pass")
+    section = _object(record["x1"], "x1", keys)
+    _int(section["discordant_base_h448"], "x1.discordant_base_h448")
+    _int(section["k"], "x1.k")
+    _number(section["p_pass"], "x1.p_pass")
+
+
+def _check_s1(record: dict) -> None:
+    keys = ("population_n", "ceiling_items", "demoted")
+    section = _object(record["s1"], "s1", keys)
+    _int(section["population_n"], "s1.population_n")
+    _int(section["ceiling_items"], "s1.ceiling_items")
+    _bool(section["demoted"], "s1.demoted")
+
+
+def _check_s3(record: dict) -> None:
+    section = _object(record["s3"], "s3", ("unseen_slots", "demoted"))
+    _int(section["unseen_slots"], "s3.unseen_slots")
+    _bool(section["demoted"], "s3.demoted")
+
+
+def _check_s4(record: dict) -> None:
+    section = _object(record["s4"], "s4", ("n", "ceiling_sites"))
+    _int(section["n"], "s4.n")
+    _int(section["ceiling_sites"], "s4.ceiling_sites")
+
+
+def _check_g7(record: dict) -> None:
+    keys = ("seed", "sample_size", "excluded_words_from")
+    section = _object(record["g7"], "g7", keys)
+    _string(section["seed"], "g7.seed")
+    _int(section["sample_size"], "g7.sample_size")
+    _strings(section["excluded_words_from"], "g7.excluded_words_from")
+
+
+def _check_flag_cause_split(record: dict) -> None:
+    keys = ("other_consonant_only_share", "tashkeel_only_share", "h448_only_words",
+            "h448_only_other_consonant_only")
+    section = _object(record["flag_cause_split"], "flag_cause_split", keys)
+    _number(section["other_consonant_only_share"],
+            "flag_cause_split.other_consonant_only_share")
+    _number(section["tashkeel_only_share"], "flag_cause_split.tashkeel_only_share")
+    _int(section["h448_only_words"], "flag_cause_split.h448_only_words")
+    _int(section["h448_only_other_consonant_only"],
+          "flag_cause_split.h448_only_other_consonant_only")
+
+
+def _check_a8(record: dict) -> None:
+    section = _object(record["a8"], "a8", ("lists", "h448_check_sites"))
+    lists = _object(section["lists"], "a8.lists", tuple(A8_DIGESTS))
+    for name in A8_DIGESTS:
+        entry = _object(lists[name], f"a8.lists.{name}", ("sha256", "sites", "clips"))
+        _string(entry["sha256"], f"a8.lists.{name}.sha256")
+        _int(entry["sites"], f"a8.lists.{name}.sites")
+        _int(entry["clips"], f"a8.lists.{name}.clips")
+    _int(section["h448_check_sites"], "a8.h448_check_sites")
+
+
+def _check_power(record: dict) -> None:
+    keys = ("per_bar", "product", "h4", "h5")
+    section = _object(record["power"], "power", keys)
+    per_bar = _object(section["per_bar"], "power.per_bar", BAR_NAMES)
+    for name, value in per_bar.items():
+        _number(value, f"power.per_bar.{name}")
+    for name in ("product", "h4", "h5"):
+        _number(section[name], f"power.{name}")
+
+
+def _check_remedies(record: dict) -> None:
+    for index, item in enumerate(_list(record["remedies"], "remedies")):
+        path = f"remedies.{index}"
+        _object(item, path, ("kind", "commit", "date"))
+        _string(item["kind"], f"{path}.kind")
+        _string(item["commit"], f"{path}.commit")
+        _date(item["date"], f"{path}.date")
+        if "bar" in item:
+            _string(item["bar"], f"{path}.bar")
+
+
+def _check_shape(record: dict) -> None:
+    _require_keys(record, "", (
+        "schema", "status", "frozen_on", "generator", "documents", "pins", "keepers",
+        "inputs", "decode", "preconditions", "statistics", "ungradable", "tau", "tau_s",
+        "h1", "g1", "g2", "g3", "g6", "g8", "g9", "x1", "s1", "s3", "s4", "g7",
+        "flag_cause_split", "a8", "power", "remedies",
+    ))
+    if not isinstance(record["schema"], str) or record["schema"] != SCHEMA:
+        _fail("schema", f"must be {SCHEMA!r}")
+    if not isinstance(record["status"], str) or record["status"] != "complete":
+        _fail("status", "must be 'complete'")
+    _date(record["frozen_on"], "frozen_on")
+    _check_generator(record)
+    _check_documents(record)
+    _check_pins(record)
+    _check_keepers(record)
+    _check_inputs(record)
+    _check_decode(record)
+    _check_preconditions(record)
+    _check_statistics(record)
+    _check_ungradable(record)
+    _check_tau(record)
+    _check_tau_s(record)
+    _check_h1(record)
+    _check_g1(record)
+    _check_g2(record)
+    _check_g3(record)
+    _check_g6(record)
+    _check_hurdle(record, "g8")
+    _check_hurdle(record, "g9")
+    _check_x1(record)
+    _check_s1(record)
+    _check_s3(record)
+    _check_s4(record)
+    _check_g7(record)
+    _check_flag_cause_split(record)
+    _check_a8(record)
+    _check_power(record)
+    _check_remedies(record)
+
+
+# --- signed rule identities (principal r11 §4) ------------------------------------------------
+
+
+def _check_document_pins(record: dict) -> None:
+    for name, pinned in DOCUMENT_SHA256.items():
+        if record["documents"][name] != pinned:
+            _fail(f"documents.{name}", f"must equal the pinned digest {pinned}")
+
+
+def _check_keeper_rules(record: dict) -> None:
+    steps = _arm_steps()
+    for arm in ARMS:
+        keeper = record["keepers"][arm]
+        if keeper["weights"] != "ema":
+            _fail(f"keepers.{arm}.weights", "must be 'ema'")
+        if keeper["config_arm"] != arm:
+            _fail(f"keepers.{arm}.config_arm", f"must name arm {arm!r}")
+        if keeper["step"] != keeper["registered_steps"]:
+            _fail(f"keepers.{arm}.step", "must equal registered_steps")
+        if keeper["registered_steps"] != steps[arm]:
+            _fail(f"keepers.{arm}.registered_steps",
+                  f"must equal the committed arm file's steps ({steps[arm]})")
+        if not _close(keeper["ema_decay"], EMA_DECAY):
+            _fail(f"keepers.{arm}.ema_decay", f"must be {EMA_DECAY}")
+    if record["keepers"]["control"]["step"] != record["keepers"]["labels_sukun"]["step"]:
+        _fail("keepers", "both arms must register the same step")
+
+
+def _check_g1_rules(record: dict) -> None:
+    g1 = record["g1"]
+    if not _close(g1["se_used"], max(g1["se_bootstrap"], g1["se_binomial"])):
+        _fail("g1.se_used", "must equal max(se_bootstrap, se_binomial)")
+    if g1["p_10"] >= 0.85:
+        expected = -10
+    elif g1["p_15"] >= 0.85:
+        expected = -15
+    else:
+        expected = None
+    if expected is not None:
+        if g1["margin_pts"] != expected:
+            _fail("g1.margin_pts", f"power gives {expected}, not {g1['margin_pts']}")
+    elif g1["owner_amendment"] is None:
+        _fail("g1.owner_amendment", "a margin neither power check gives needs a dated "
+                                    "owner amendment")
+    if g1["owner_amendment"] is not None:
+        if g1["owner_amendment"]["margin_pts"] != g1["margin_pts"]:
+            _fail("g1.owner_amendment.margin_pts", "must equal g1.margin_pts")
+    if g1["stop_reason"] not in ("power", "cap"):
+        _fail("g1.stop_reason", "must be 'power' or 'cap'")
+    if g1["stop_reason"] != "cap" and g1["n"] < 30:
+        _fail("g1.n", "must be at least 30 unless the stop reason is 'cap'")
+
+
+def _check_g2_s4_rules(record: dict) -> None:
+    g2 = record["g2"]
+    s4 = record["s4"]
+    n = g2["n_mid_word"]
+    if not 100 <= n <= 200:
+        _fail("g2.n_mid_word", "must be between 100 and 200")
+    expected_margin = -20 if n < 160 else -15
+    if g2["margin_pts"] != expected_margin:
+        _fail("g2.margin_pts", f"n={n} gives {expected_margin}")
+    if s4["n"] != n:
+        _fail("s4.n", "must equal g2.n_mid_word")
+    expected_sites = math.floor(0.05 * n)
+    if s4["ceiling_sites"] != expected_sites:
+        _fail("s4.ceiling_sites", f"must equal floor(0.05 x n) = {expected_sites}")
+
+
+def _check_margin_rules(record: dict) -> None:
+    g3 = record["g3"]
+    if not _close(g3["m3_pts"], g3["gap_pts"] + 3.6 * g3["se3"]):
+        _fail("g3.m3_pts", "must equal gap_pts + 3.6 x se3")
+    g6 = record["g6"]
+    if not _close(g6["margin_per_1000"], 3.0 * g6["se_per_1000"]):
+        _fail("g6.margin_per_1000", "must equal 3.0 x se_per_1000")
+
+
+def _check_hurdle_rules(record: dict, bar: str) -> None:
+    section = record[bar]
+    if not _close(section["margin"], 3.6 * section["se_confirm_1"]):
+        _fail(f"{bar}.margin", "must equal 3.6 x se_confirm_1")
+    demoted = section["discordant"] < 10 or section["margin"] > section["h448_look_rate"]
+    if section["demoted"] != demoted:
+        _fail(f"{bar}.demoted", f"the rule gives demoted={demoted}")
+    if demoted and section["demotion_reason"] is None:
+        _fail(f"{bar}.demotion_reason", "a demoted bar needs a reason")
+    if not demoted and section["demotion_reason"] is not None:
+        _fail(f"{bar}.demotion_reason", "a bar not demoted has no demotion reason")
+
+
+def _check_ceiling_rules(record: dict) -> None:
+    if record["x1"]["k"] < 3:
+        _fail("x1.k", "must be at least 3")
+    s1 = record["s1"]
+    expected_ceiling = math.floor(0.10 * s1["population_n"])
+    if s1["ceiling_items"] != expected_ceiling:
+        _fail("s1.ceiling_items", f"must equal floor(0.10 x n) = {expected_ceiling}")
+    expected_demoted = s1["population_n"] < 20
+    if s1["demoted"] != expected_demoted:
+        _fail("s1.demoted", f"the rule gives demoted={expected_demoted}")
+    s3 = record["s3"]
+    expected_s3 = s3["unseen_slots"] < 200
+    if s3["demoted"] != expected_s3:
+        _fail("s3.demoted", f"the rule gives demoted={expected_s3}")
+
+
+def _check_tau_rules(record: dict) -> None:
+    tau = record["tau"]
+    if tau["replaced"]:
+        if tau["owner_decision"] is None:
+            _fail("tau.owner_decision", "a replaced tau needs the owner decision")
+        if len(tau["values"]) != 3:
+            _fail("tau.values", "must name three values")
+        if tau["owner_decision"]["values"] != tau["values"]:
+            _fail("tau.owner_decision.values", "must equal tau.values")
+    elif tau["values"] != [2, 4, 8]:
+        _fail("tau.values", "must be [2, 4, 8] unless replaced by owner decision")
+
+
+def _check_power_and_a8_rules(record: dict) -> None:
+    excused = {
+        remedy["bar"] for remedy in record["remedies"]
+        if remedy["kind"] == "owner_amendment" and "bar" in remedy
+    }
+    for name, p in record["power"]["per_bar"].items():
+        if p < 0.85 and name not in excused:
+            _fail(f"power.per_bar.{name}", "must be at least 0.85 unless an owner amendment "
+                                           "remedy names the bar")
+    for name, pinned in A8_DIGESTS.items():
+        if record["a8"]["lists"][name]["sha256"] != pinned:
+            _fail(f"a8.lists.{name}.sha256", f"must equal the amendment's digest {pinned}")
+    if record["a8"]["h448_check_sites"] != A8_H448_CHECK_SITES:
+        _fail("a8.h448_check_sites", f"must be {A8_H448_CHECK_SITES}")
+
+
+def _check_precondition_rules(record: dict) -> None:
+    pre = record["preconditions"]
+    for name in ("no_arm_decoded_on_evaluation_audio", "fresh_confirm_1_not_opened"):
+        if pre[name] is not True:
+            _fail(f"preconditions.{name}", "an A5 precondition that must hold is false")
+
+
+def _check_identities(record: dict) -> None:
+    _check_document_pins(record)
+    _check_keeper_rules(record)
+    _check_g1_rules(record)
+    _check_g2_s4_rules(record)
+    _check_margin_rules(record)
+    _check_hurdle_rules(record, "g8")
+    _check_hurdle_rules(record, "g9")
+    _check_ceiling_rules(record)
+    _check_tau_rules(record)
+    _check_power_and_a8_rules(record)
+    _check_precondition_rules(record)
+
+
+def validate(record) -> None:
+    """Raise ``ValueError`` naming the offending key unless ``record`` is a valid freeze."""
+    if not isinstance(record, dict):
+        raise ValueError("record: must be a JSON object")
+    _check_shape(record)
+    _check_identities(record)

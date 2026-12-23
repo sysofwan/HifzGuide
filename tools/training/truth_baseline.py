@@ -398,7 +398,7 @@ def update_cache(
     print(f"{path}: decoding {len(missing)} item(s) with {model_ref}", flush=True)
     decoder = Decoder.load(
         model_ref, DEVICE_TYPE, weights_dtype=WEIGHTS_DTYPE, batch_size=BATCH_SIZE,
-        use_ema=use_ema,
+        use_ema=use_ema, evaluation_set="ship_a_clips",
     )
     identity = model_identity(model_ref, decoder, use_ema)
     fingerprints = {p: decoder.fingerprint(mode).as_dict() for p, mode in store.protocols.items()}

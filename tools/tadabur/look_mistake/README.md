@@ -76,11 +76,11 @@ whose files stay byte-identical. The frame stays in the frozen directory; the fr
 `order.jsonl` is the prefix of the new served order, then the new ids by the same salted rank:
 
 ```bash
-python -m tadabur.look_mistake_build allocation --out-dir tadabur/look_mistake/extension_1 \\
-    --frame tadabur/look_mistake/frame.jsonl.gz --total 195 \\
+python -m tadabur.look_mistake_build allocation --out-dir tadabur/look_mistake/extension_1 \
+    --frame tadabur/look_mistake/frame.jsonl.gz --total 195 \
     --previous tadabur/look_mistake/allocation.json
-python -m tadabur.look_mistake_build draw --out-dir tadabur/look_mistake/extension_1 \\
-    --frame tadabur/look_mistake/frame.jsonl.gz \\
+python -m tadabur.look_mistake_build draw --out-dir tadabur/look_mistake/extension_1 \
+    --frame tadabur/look_mistake/frame.jsonl.gz \
     --previous-order tadabur/look_mistake/order.jsonl
 ```
 
@@ -94,9 +94,9 @@ Amendment 1 A3 stops listening at the first block boundary where `P(15 pts) >= 0
 verdicts; tashkeel and `none` are reported beside it and counted in none of the numbers.
 
 ```bash
-python -m tadabur.look_mistake_power --draw-dir tadabur/look_mistake \\
+python -m tadabur.look_mistake_power --draw-dir tadabur/look_mistake \
     --verdicts tadabur/look_mistake/verdicts.jsonl
-python -m tadabur.look_mistake_power --draw-dir tadabur/look_mistake/extension_1 \\
+python -m tadabur.look_mistake_power --draw-dir tadabur/look_mistake/extension_1 \
     --verdicts tadabur/look_mistake/verdicts.jsonl --json
 ```
 
@@ -111,13 +111,20 @@ snips with `word_snips` and stages verified WAVs. `ui launch` serves the page on
 `ui lan` repeats the check through the box's LAN address. The owner's answers are fetched with
 `ui fetch DIR` and committed here as `verdicts.jsonl`.
 
-To prepare an extension block, point `AUDIT` at it and give the pilot's worklist; `prepare`
-fetches only the new clips, aligns only the new rows, builds the full snips from the pilot's
-word times plus the new ones, and `ui` serves the extended worklist/order:
+To prepare an extension block, give `AUDIT` and the pilot's worklist as **repo-relative** paths
+(the launcher resolves them against the staged clone on cuda-dev); `prepare` fetches only the
+new clips, aligns only the new rows, places only the new rows and merges them with the
+committed pilot `snips.jsonl` (old rows unchanged, no pilot word-time file needed), and `ui`
+serves the extended worklist/order:
 
 ```bash
-AUDIT=$PWD/tools/tadabur/look_mistake/extension_1 \\
-PREVIOUS_WORKLIST=$PWD/tools/tadabur/look_mistake/worklist.jsonl \\
+AUDIT=tools/tadabur/look_mistake/extension_1 \
+PREVIOUS_WORKLIST=tools/tadabur/look_mistake/worklist.jsonl \
 scripts/issue-380-look-mistake.sh prepare launch
-AUDIT=$PWD/tools/tadabur/look_mistake/extension_1 scripts/issue-380-look-mistake.sh ui launch
+AUDIT=tools/tadabur/look_mistake/extension_1 scripts/issue-380-look-mistake.sh ui launch
 ```
+
+Before serving the extension on the same `ISSUE_ROOT`, stop the running page (the orchestrator
+does this after backing up the verdicts). Then launch `prepare` and `ui` with the same
+`ISSUE_ROOT`; `$VERDICTS` stays in place with the owner's answers and is never overwritten or
+moved by the launcher.

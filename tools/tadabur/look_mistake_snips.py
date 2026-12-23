@@ -46,7 +46,9 @@ from tadabur.audio import TARGET_SAMPLE_RATE
 from tadabur.tlog_index import sha256_file
 from tadabur.tlog_mining.word_times import build_record
 from tadabur.tlog_pool import default_audio
-from tadabur.word_snips import placements, report as snips_report, write_snips
+from tadabur.word_snips import (
+    SnipPlacement, placements, read_snips, report as snips_report, write_snips,
+)
 
 #: The ident tree's role for the fresh.look slice.
 ROLE = "fresh.look"
@@ -211,6 +213,18 @@ def _window_windows(worklist: Sequence[Mapping], keyed: Mapping[str, Mapping],
     return windows
 
 
+def _rows_to_align(rows: Sequence[Mapping], known_ids: set[str],
+                   previous_worklist: Path | None) -> list[Mapping]:
+    """Drop the ids an earlier worklist already aligned; refuse an id the draw lacks."""
+    if previous_worklist is None:
+        return list(rows)
+    previous = {row["id"] for row in _read_jsonl(Path(previous_worklist))}
+    unknown = sorted(previous - known_ids)
+    if unknown:
+        raise ValueError(f"{previous_worklist} names ids the worklist lacks: {unknown[:3]}")
+    return [row for row in rows if row["id"] not in previous]
+
+
 def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: Path,
           fresh_dir: Path | None = None, previous_worklist: Path | None = None) -> Path:
     """Align every drawn clip's window with the base teacher and write its word-time records.
@@ -229,12 +243,7 @@ def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: 
     keyed = _by_id(_read_jsonl(Path(key)), "key")
     if set(keyed) != {row["id"] for row in rows}:
         raise ValueError("the worklist and the key do not pair up: the draw is not one")
-    if previous_worklist is not None:
-        previous = {row["id"] for row in _read_jsonl(Path(previous_worklist))}
-        unknown = sorted(previous - set(keyed))
-        if unknown:
-            raise ValueError(f"{previous_worklist} names ids the worklist lacks: {unknown[:3]}")
-        rows = [row for row in rows if row["id"] not in previous]
+    rows = _rows_to_align(rows, set(keyed), previous_worklist)
     bound_ident_files(Path(ident_dir), fresh_dir=fresh_dir)
     ident = read_ident_tree(ROLE, ident_dir=Path(ident_dir))
     windows = _window_windows(rows, keyed, ident, uthmani_words)
@@ -267,14 +276,58 @@ def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: 
     return Path(out)
 
 
+def _merge_with_previous(*, rows: Sequence[Mapping], records: Sequence[Mapping],
+                         previous: Path, out: Path,
+                         min_ll_per_frame: float | None) -> list[SnipPlacement]:
+    """Place only the ids ``previous`` lacks and merge them with its rows, old bytes kept."""
+    existing = read_snips(Path(previous))
+    worklist_ids = {row["id"] for row in rows}
+    extra = sorted(set(existing) - worklist_ids)
+    if extra:
+        raise ValueError(f"{previous} holds snips outside the worklist: {extra[:3]}")
+    new_rows = [row for row in rows if row["id"] not in existing]
+    record_keys = {(record["audio_sha256"], record["surah_ayah"]) for record in records}
+    uncovered = sorted({row["id"] for row in new_rows
+                        if (row["audio_sha256"], row["surah_ayah"]) not in record_keys})
+    if uncovered:
+        raise ValueError(f"the word-time records do not cover {len(uncovered)} new rows")
+    kwargs = {} if min_ll_per_frame is None else {"min_ll_per_frame": min_ll_per_frame}
+    placed = placements(new_rows, records, **kwargs)
+    new_snips = {placement.snip.site_id: placement.snip for placement in placed}
+    missing = sorted(worklist_ids - set(existing) - set(new_snips))
+    if missing:
+        raise ValueError(f"the merged snips miss {len(missing)} worklist ids")
+    raw = {}
+    for line in Path(previous).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            raw[json.loads(line)["id"]] = line + "\n"
+    for ident, snip in new_snips.items():
+        raw[ident] = json.dumps(snip.as_json(), ensure_ascii=False, sort_keys=True) + "\n"
+    if set(raw) != worklist_ids or len(raw) != len(rows):
+        raise ValueError("the merged snips do not cover exactly the worklist")
+    from training.tashkeel_eval import write_text_atomically
+
+    write_text_atomically(Path(out), "".join(raw[ident] for ident in sorted(raw)))
+    return placed
+
+
 def build(*, worklist: Path, key: Path, word_times: Sequence[Path], out: Path,
-          report: Path, min_ll_per_frame: float | None = None) -> dict:
-    """Build the snip sidecar and its fallback report from the worklist's window indexes."""
+          report: Path, min_ll_per_frame: float | None = None,
+          previous_snips: Path | None = None) -> dict:
+    """Build the snip sidecar and its fallback report from the worklist's window indexes.
+
+    With ``previous_snips``, only the rows the earlier sidecar lacks are placed and the two are
+    merged, leaving the earlier rows' bytes unchanged (an extension block).
+    """
     rows = snip_inputs(_read_jsonl(Path(worklist)), _read_jsonl(Path(key)))
     records = [record for path in word_times for record in _read_jsonl(Path(path))]
-    kwargs = {} if min_ll_per_frame is None else {"min_ll_per_frame": min_ll_per_frame}
-    placed = placements(rows, records, **kwargs)
-    write_snips([placement.snip for placement in placed], Path(out))
+    if previous_snips is None:
+        kwargs = {} if min_ll_per_frame is None else {"min_ll_per_frame": min_ll_per_frame}
+        placed = placements(rows, records, **kwargs)
+        write_snips([placement.snip for placement in placed], Path(out))
+    else:
+        placed = _merge_with_previous(rows=rows, records=records, previous=previous_snips,
+                                      out=out, min_ll_per_frame=min_ll_per_frame)
     summary = snips_report(placed)
     Path(report).parent.mkdir(parents=True, exist_ok=True)
     Path(report).write_text(json.dumps(summary, ensure_ascii=False, indent=1, sort_keys=True)
@@ -340,6 +393,8 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser_.add_argument("--word-times", type=Path, nargs="+", required=True)
     build_parser_.add_argument("--out", type=Path, required=True)
     build_parser_.add_argument("--report", type=Path, required=True)
+    build_parser_.add_argument("--previous-snips", type=Path, default=None,
+                               help="merge the new rows with this sidecar's rows, kept as-is")
     build_parser_.add_argument("--min-ll-per-frame", type=float, default=None)
     build_parser_.set_defaults(handler=build)
 

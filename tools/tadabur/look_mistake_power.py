@@ -4,10 +4,10 @@ Reads three inputs only: base's and h448's grades (the draw's ``key.jsonl``) and
 verdicts. G1's cells are the four headline cause cells without tashkeel; the tashkeel and
 ``none`` cells are reported beside the number and counted in none of it.
 
-::
+From ``tools/``::
 
-  python -m tadabur.look_mistake_power --draw-dir tools/tadabur/look_mistake \\
-      --verdicts tools/tadabur/look_mistake/verdicts.jsonl
+  python -m tadabur.look_mistake_power --draw-dir tadabur/look_mistake \
+      --verdicts tadabur/look_mistake/verdicts.jsonl
 """
 
 from __future__ import annotations
@@ -21,11 +21,16 @@ from statistics import NormalDist
 
 import numpy as np
 
+from tadabur import look_mistake_build as build
+from tadabur import tlog_pool
 from tadabur.followalong_audit.s5_score import read_verdicts
-from tadabur.look_mistake_draw import HEADLINE_STRATA, catch_retention
+from tadabur.look_mistake_draw import (
+    HEADLINE_STRATA, catch_retention, draw_cells, panel_heard_words,
+)
 from tadabur.look_mistake_frame import DIR, read_frame
 from tadabur.look_mistake_ui import VOCABULARY
 from tadabur.tlog_index import REPO_ROOT, read_jsonl, sha256_file
+from training.confidence_dial_fresh import LOOK_PATH, read_manifest
 
 #: G1's four cells: the headline strata without tashkeel (parent §5.2).
 G1_CELLS = tuple(cell for cell in HEADLINE_STRATA if not cell.endswith(":tashkeel"))
@@ -167,6 +172,25 @@ def _bound_path(path_text: str) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def _expected_key(draw: Mapping, allocation: Mapping, frame: Sequence[Mapping],
+                  provenance: Mapping) -> list[dict]:
+    """Rebuild the key's rows from the verified allocation, frame and recorded seed."""
+    base_manifest = _bound_path(provenance["label_files"][1]["path"])
+    entries = read_manifest(base_manifest)["items"]
+    heard = panel_heard_words({entry["key"]: entry["start_word"] for entry in entries})
+    draws = draw_cells(frame, salt=draw["seed"], allocation=allocation["cells"], excluded=heard)
+    manifests = {entry["key"]: entry for entry in entries}
+    look = {tlog_pool.row_key(row): row for row in read_jsonl(LOOK_PATH)}
+    rows = []
+    for stratum, cell in draws.items():
+        for rank_in_cell, row in enumerate(cell.rows):
+            rows.append(build._key_row(row, rank_in_cell=rank_in_cell, stratum=stratum,
+                                       cell=cell, manifests=manifests, look=look,
+                                       salt=draw["seed"]))
+    rows.sort(key=lambda row: row["id"])
+    return rows
+
+
 def check_draw(draw_dir: Path, verdicts_path: Path) -> dict:
     """``power_check`` over a committed draw's key and verdicts, after checking every digest."""
     draw_dir = Path(draw_dir)
@@ -176,23 +200,23 @@ def check_draw(draw_dir: Path, verdicts_path: Path) -> dict:
         raise ValueError(f"{draw_dir} has no allocation.json")
     if sha256_file(allocation) != draw.get("allocation_sha256"):
         raise ValueError("allocation.json is not the file draw.json binds")
+    allocation_record = json.loads(allocation.read_text(encoding="utf-8"))
     provenance = json.loads((draw_dir / "provenance.json").read_text(encoding="utf-8"))
     label_files = provenance.get("label_files", [])
-    for entry in label_files:
+    if len(label_files) < 3:
+        raise ValueError("provenance.json does not bind the frame and both manifests")
+    for entry in [*label_files, *provenance.get("data_slices", [])]:
+        if "path" not in entry:
+            continue
         path = _bound_path(entry["path"])
         if not path.is_file() or sha256_file(path) != entry["sha256"]:
             raise ValueError(f"a bound input does not match provenance.json: {entry['path']}")
-    if not label_files:
-        raise ValueError("provenance.json binds no label files")
     frame = read_frame(_bound_path(label_files[0]["path"]))
-    frame_grades = {(row["key"], row["word"]): row for row in frame}
     key = read_jsonl(draw_dir / "key.jsonl")
-    for row in key:
-        source = frame_grades.get((row["key"], row["word"]))
-        if source is None:
-            raise ValueError("a key row is not in the committed frame")
-        if row["base"] != source["base"] or row["h448"] != source["h448"]:
-            raise ValueError("a key row's base or h448 grade is not the committed frame's")
+    expected = _expected_key(draw, allocation_record, frame, provenance)
+    if key != expected:
+        raise ValueError("key.jsonl is not the draw derived from the verified allocation, "
+                         "frame and seed")
     verdicts = read_verdicts(Path(verdicts_path), key, vocabulary=VOCABULARY)
     report = power_check(key, verdicts)
     report["grading_commit"] = draw["selector"]["muraja_commit"]

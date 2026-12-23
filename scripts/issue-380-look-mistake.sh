@@ -5,9 +5,14 @@
 #   scripts/issue-380-look-mistake.sh prepare launch   # align, build snips, stage WAVs (GPU)
 #   scripts/issue-380-look-mistake.sh prepare check    # running? its log and exit file
 #   scripts/issue-380-look-mistake.sh prepare fetch DIR
-#   scripts/issue-380-look-mistake.sh ui launch        # serve the 150 drawn words on :8000
+#   scripts/issue-380-look-mistake.sh ui launch        # serve the drawn words on :8000
 #   scripts/issue-380-look-mistake.sh ui lan           # the same page via the box's LAN IP
 #   scripts/issue-380-look-mistake.sh ui check|fetch DIR
+#   scripts/issue-380-look-mistake.sh prepare|ui print-command  # the runner text, local only
+#
+# To relaunch on an extension block, stop the running page on the box first (the orchestrator
+# does it after backing up the verdicts), then launch prepare and ui on the same ISSUE_ROOT:
+# `$VERDICTS` stays in place and is never overwritten or moved.
 #
 # `prepare` fetches the drawn clips from their shards into the box's clip cache (each verified
 # against its digest), then the base teacher aligns each clip's own window (not its whole ayah)
@@ -53,10 +58,25 @@ RUNS=$ROOT/runs
 VERDICTS=$ROOT/verdicts.jsonl
 # The draw directory to serve: the frozen pilot by default, or an extension's directory
 # (e.g. tools/tadabur/look_mistake/extension_1). PREVIOUS_WORKLIST marks an extension: align
-# only the ids it lacks, and build the snips from the pilot's word times plus the new ones.
+# only the ids it lacks, place only the new rows and merge them with PREVIOUS_SNIPS, the
+# committed pilot sidecar. A repo-relative path resolves against the staged clone ($REPO).
 AUDIT=${AUDIT:-$REPO/tools/tadabur/look_mistake}
 PREVIOUS_WORKLIST=${PREVIOUS_WORKLIST:-}
-PREVIOUS_WORD_TIMES=${PREVIOUS_WORD_TIMES:-$RUNS/word_times.jsonl.gz}
+PREVIOUS_SNIPS=${PREVIOUS_SNIPS:-$REPO/tools/tadabur/look_mistake/snips.jsonl}
+resolve_repo_path() {
+  case "$1" in
+    "") printf '%s' "" ;;
+    /*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$REPO" "$1" ;;
+  esac
+}
+AUDIT=$(resolve_repo_path "$AUDIT")
+if [ -n "$PREVIOUS_WORKLIST" ]; then
+  PREVIOUS_WORKLIST=$(resolve_repo_path "$PREVIOUS_WORKLIST")
+fi
+if [ -n "$PREVIOUS_SNIPS" ]; then
+  PREVIOUS_SNIPS=$(resolve_repo_path "$PREVIOUS_SNIPS")
+fi
 
 job=${1:-}
 action=${2:-}
@@ -72,12 +92,11 @@ command_for() {
     prepare)
       # One `&&` chain: a failed step stops the rest and its status is the runner's, so the
       # shared runner writes this job's exit file (a bare `|| exit` skips that write).
-      local align_extra="" times_out="$RUNS/word_times.jsonl.gz"
-      local build_times="'$RUNS/word_times.jsonl.gz'"
+      local align_extra="" merge_extra="" times_out="$RUNS/word_times.jsonl.gz"
       if [ -n "$PREVIOUS_WORKLIST" ]; then
         align_extra="--previous-worklist '$PREVIOUS_WORKLIST'"
+        merge_extra="--previous-snips '$PREVIOUS_SNIPS'"
         times_out="$RUNS/word_times.new.jsonl.gz"
-        build_times="'$PREVIOUS_WORD_TIMES' '$times_out'"
       fi
       echo "mkdir -p '$RUNS' '$ROOT/wav' \
         && python -u -m tadabur.look_mistake_snips cache \
@@ -89,7 +108,7 @@ command_for() {
           --out '$times_out' \
         && python -u -m tadabur.look_mistake_snips build \
           --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
-          --word-times $build_times \
+          --word-times '$times_out' $merge_extra \
           --out '$RUNS/snips.jsonl' --report '$RUNS/snips.report.json' \
         && python -u -m tadabur.look_mistake_snips stage \
           --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
@@ -156,6 +175,11 @@ clip = urllib.request.urlopen(
 print(len(sites), 'items;', sites[0]['key'], 'audio', len(clip), 'bytes via', base)
 PY"
 }
+
+if [ "$action" = print-command ]; then
+  command_for
+  exit 0
+fi
 
 if [ "$job" = ui ] && [ "$action" = lan ]; then
   lan_probe

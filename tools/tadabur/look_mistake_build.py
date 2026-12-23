@@ -124,8 +124,8 @@ def _worklist_row(row: Mapping, entry: Mapping, look: Mapping, text: mp.MurajaTe
 
 
 def _key_row(row: Mapping, *, rank_in_cell: int, stratum: str, cell, manifests: Mapping,
-             look: Mapping) -> dict:
-    return {"id": item_id(SALT, row["key"], row["word"]), "stratum": stratum,
+             look: Mapping, salt: str = SALT) -> dict:
+    return {"id": item_id(salt, row["key"], row["word"]), "stratum": stratum,
             "rank": rank_in_cell, "key": row["key"], "word": row["word"],
             "window_index": row["word"] - manifests[row["key"]]["start_word"],
             "weight": cell.weight, "pi": cell.pi,

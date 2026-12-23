@@ -74,7 +74,7 @@ NESTED_KEYS = (
     "statistics.replicates", "statistics.seed", "statistics.seed_int", "statistics.bound",
     "statistics.undefined_replicate", "statistics.clusters.tlog",
     "statistics.clusters.deliberate_takes", "statistics.clusters.truth_panel",
-    "statistics.clusters.look_mistakes",
+    "statistics.clusters.look_mistakes", "statistics.clusters.qdat",
     "ungradable.rule",
     "tau.values", "tau.no_dial_row", "tau.replaced", "tau.owner_decision",
     "tau_s.value", "tau_s.reported",
@@ -82,13 +82,13 @@ NESTED_KEYS = (
     "g1.cells", "g1.n", "g1.x", "g1.se_bootstrap", "g1.se_binomial", "g1.se_used", "g1.p_10",
     "g1.p_15", "g1.margin_pts", "g1.stop_reason", "g1.blocks", "g1.owner_amendment",
     "g2.n_mid_word", "g2.margin_pts", "g2.planning_discordant_per_100", "g2.p_pass",
-    "g3.gap_pts", "g3.se3", "g3.m3_pts", "g3.p_pass",
+    "g3.gap_pts", "g3.se3", "g3.se3_look", "g3.m3_pts", "g3.p_pass",
     "g6.se_per_1000", "g6.margin_per_1000",
     "g8.se_look", "g8.se_confirm_1", "g8.margin", "g8.h448_look_rate", "g8.discordant",
     "g8.demoted", "g8.demotion_reason", "g8.p_pass",
     "g9.se_look", "g9.demoted", "g9.demotion_reason", "g9.p_pass",
     "x1.discordant_base_h448", "x1.k", "x1.p_pass",
-    "s1.population_n", "s1.ceiling_items", "s1.demoted",
+    "s1.population_n", "s1.ceiling_items", "s1.demoted", "s1.engine",
     "s3.unseen_slots", "s3.demoted",
     "s4.n", "s4.ceiling_sites",
     "g7.seed", "g7.sample_size", "g7.excluded_words_from",
@@ -296,7 +296,6 @@ def test_a_value_of_the_wrong_type_is_refused_naming_its_key(dotted, value):
 
 @pytest.mark.parametrize("dotted, value", [
     ("g1.x", 0),
-    ("power.product", 0.0),
     ("power.h4", 0.1),
     ("power.h5", 0.0),
     ("h1.se_look", 5.0),
@@ -366,7 +365,7 @@ def test_g1_margin_follows_its_power(fields):
     record = _with_g1(fixtures.valid_record(), **fields)
     record["power"]["per_bar"]["G1"] = record["g1"][
         "p_10" if record["g1"]["margin_pts"] == -10 else "p_15"]
-    _accepted(record)
+    _accepted(fixtures.reprice(record))
 
 
 @pytest.mark.parametrize("fields", [
@@ -466,16 +465,16 @@ class TestHurdles:
         _refused(record, f"{bar}.demoted")
         record[bar] = fixtures.hurdle(se_confirm_1=0.1, h448_look_rate=0.3, demoted=True,
                                       demotion_reason="margin above h448's look rate")
-        _accepted(record)
+        _accepted(fixtures.reprice(record))
 
     def test_fewer_than_ten_discordant_demotes(self, bar):
         record = fixtures.valid_record()
         record[bar] = fixtures.hurdle(discordant=9)
         _refused(record, f"{bar}.demoted")
         record[bar] = fixtures.hurdle(discordant=9, demoted=True, demotion_reason="sparse")
-        _accepted(record)
+        _accepted(fixtures.reprice(record))
         record[bar] = fixtures.hurdle(discordant=10)
-        _accepted(record)
+        _accepted(fixtures.reprice(record))
 
     def test_nothing_else_demotes(self, bar):
         record = fixtures.valid_record()
@@ -488,7 +487,8 @@ class TestHurdles:
     (100, 10, False), (109, 10, False), (20, 2, False), (19, 1, True), (0, 0, True)])
 def test_s1_ceiling_and_demotion_follow_its_population(population_n, ceiling, demoted):
     record = fixtures.valid_record()
-    record["s1"] = {"population_n": population_n, "ceiling_items": ceiling, "demoted": demoted}
+    record["s1"] = {"population_n": population_n, "ceiling_items": ceiling, "demoted": demoted,
+                    "engine": "harness"}
 
     _accepted(record)
 
@@ -499,7 +499,8 @@ def test_s1_ceiling_and_demotion_follow_its_population(population_n, ceiling, de
     (20, 2, True, "s1.demoted")])
 def test_an_s1_entry_the_rule_does_not_give_is_refused(population_n, ceiling, demoted, key):
     record = fixtures.valid_record()
-    record["s1"] = {"population_n": population_n, "ceiling_items": ceiling, "demoted": demoted}
+    record["s1"] = {"population_n": population_n, "ceiling_items": ceiling, "demoted": demoted,
+                    "engine": "harness"}
 
     _refused(record, key)
 
@@ -539,10 +540,10 @@ def test_a_replaced_tau_still_has_three_values():
 def test_every_bar_has_power_at_least_85_percent_unless_an_owner_amendment_names_it():
     record = fixtures.valid_record()
     record["power"]["per_bar"]["G3"] = record["g3"]["p_pass"] = 0.849
-    _refused(record, "power.per_bar")
+    _refused(fixtures.reprice(record), "power.per_bar")
 
     record["power"]["per_bar"]["G3"] = record["g3"]["p_pass"] = 0.85
-    _accepted(record)
+    _accepted(fixtures.reprice(record))
 
 
 @pytest.mark.parametrize("remedy, valid", [
@@ -554,6 +555,7 @@ def test_a_remedy_excuses_only_the_bar_it_names_and_only_as_an_owner_amendment(r
     record = fixtures.valid_record()
     record["power"]["per_bar"]["G3"] = record["g3"]["p_pass"] = 0.5
     record["remedies"] = [remedy]
+    fixtures.reprice(record)
     if valid:
         _accepted(record)
     else:
@@ -627,6 +629,7 @@ def test_a_bars_power_is_one_number_in_both_places(bar):
         freeze_record.validate(record)
 
     record["power"]["per_bar"][bar] = 0.0
+    fixtures.reprice(record)
     with pytest.raises(ValueError, match=rf"power\.per_bar|{section}\.p_pass"):
         freeze_record.validate(record)  # now agreeing, and below 0.85 with no remedy
 
@@ -641,6 +644,7 @@ def test_a_per_bar_power_below_its_sections_p_pass_is_refused_even_when_the_sect
     record["power"]["per_bar"][bar] = 0.5
     record["remedies"] = [{"kind": "owner_amendment", "bar": bar, "commit": "a" * 40,
                            "date": "2026-12-24"}]
+    fixtures.reprice(record)
 
     with pytest.raises(ValueError, match=rf"{BAR_SECTIONS[bar]}\.p_pass|power\.per_bar\.{bar}"):
         freeze_record.validate(record)

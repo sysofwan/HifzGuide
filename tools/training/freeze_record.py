@@ -38,6 +38,40 @@ A8_DIGESTS = {
 }
 A8_H448_CHECK_SITES = 443
 
+#: Every constant the signed documents fix that the record repeats: (dotted path, value,
+#: citation). One table so a new signed constant is added once and checked by both the guard
+#: and the parametrised schema test.
+SIGNED_CONSTANTS = (
+    ("documents.preregistration_sha256", PREREGISTRATION_SHA256, "preregistration text"),
+    ("documents.amendment_1_sha256", AMENDMENT_1_SHA256, "amendment 1 text"),
+    ("documents.signed_parent_sha256", SIGNED_PARENT_SHA256, "owner-signed parent text"),
+    ("statistics.replicates", 10000, "prereg §7"),
+    ("statistics.seed", "clean-tlog-verdict-2026-12", "prereg §7"),
+    ("statistics.bound", "type7 2.5/97.5", "prereg §6"),
+    ("statistics.undefined_replicate", "adverse_endpoint", "architect r24 §1"),
+    ("statistics.clusters.tlog", "surah", "prereg §7"),
+    ("statistics.clusters.deliberate_takes", "site", "prereg §7"),
+    ("statistics.clusters.truth_panel", "within_ht_cell", "prereg §7"),
+    ("statistics.clusters.look_mistakes", "within_ht_cell", "prereg §7"),
+    ("ungradable.rule", ["no_ayah", "55:17", "90:8-10", "106:1-4"], "prereg §3"),
+    ("tau.no_dial_row", True, "prereg §4"),
+    ("tau_s.value", 0.5, "prereg §3"),
+    ("tau_s.reported", [0.1, 0.9], "prereg §3"),
+    ("h1.bar_point", 0.80, "prereg §4 H1"),
+    ("h1.bar_upper", 1.00, "prereg §4 H1"),
+    ("g1.cells", ["consonant", "shaddah", "skipped", "unrecorded"], "prereg §5.2 / A3"),
+    ("g2.planning_discordant_per_100", 40, "prereg §6"),
+    ("g7.seed", "clean-tlog-catch-loss-2026-12", "prereg §4 G7"),
+    ("g7.sample_size", 100, "prereg §4 G7"),
+    ("g7.excluded_words_from", ["truth_panel_verdicts", "look_mistake_verdicts"],
+     "architect r24 §1 G7"),
+    ("a8.h448_check_sites", A8_H448_CHECK_SITES, "amendment A8"),
+    *(
+        (f"a8.lists.{name}.sha256", digest, "amendment A8")
+        for name, digest in A8_DIGESTS.items()
+    ),
+)
+
 ARMS_DIR = Path(__file__).resolve().parent / "arms"
 ARMS = ("control", "labels_sukun")
 #: The registered EMA decay (both ``training/arms/*.json`` files carry it).
@@ -167,11 +201,23 @@ def _close(a: float, b: float) -> bool:
     return math.isclose(float(a), float(b), rel_tol=1e-9, abs_tol=1e-12)
 
 
-def _committed_arm_files() -> dict[str, tuple[str, int]]:
-    """Each arm's committed file at HEAD: its SHA-256 and registered ``steps``.
+def _check_finite(value, path: str = "") -> None:
+    """Refuse a NaN or infinite number anywhere, including fields the schema does not name."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _check_finite(item, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _check_finite(item, f"{path}.{index}" if path else str(index))
+    elif isinstance(value, float) and not math.isfinite(value):
+        _fail(path or "record", "must be a finite number")
+
+
+def _committed_arm_files() -> dict[str, tuple[str, int, str]]:
+    """Each arm's committed file at HEAD: its SHA-256, ``steps`` and repo-relative path.
 
     Read through git from :data:`ARMS_DIR`'s checkout, never the working tree, so a local edit
-    cannot authorize a different step count or digest.
+    cannot authorize a different step count, digest or path.
     """
     top = subprocess.run(["git", "-C", str(ARMS_DIR), "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True)
@@ -182,17 +228,18 @@ def _committed_arm_files() -> dict[str, tuple[str, int]]:
         relative = Path(ARMS_DIR).resolve().relative_to(root.resolve()).as_posix()
     except ValueError as error:
         raise ValueError(f"inputs.arm_file: {ARMS_DIR} is outside {root}") from error
-    files: dict[str, tuple[str, int]] = {}
+    files: dict[str, tuple[str, int, str]] = {}
     for arm in ARMS:
-        blob = subprocess.run(["git", "-C", str(root), "show",
-                               f"HEAD:{relative}/{arm}.json"], capture_output=True)
+        committed_path = f"{relative}/{arm}.json"
+        blob = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{committed_path}"],
+                              capture_output=True)
         if blob.returncode != 0:
             raise ValueError(f"inputs.arm_file_{arm}: not committed at HEAD")
         try:
             steps = int(json.loads(blob.stdout.decode("utf-8"))["steps"])
         except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
             raise ValueError(f"inputs.arm_file_{arm}: unreadable committed arm file") from error
-        files[arm] = (hashlib.sha256(blob.stdout).hexdigest(), steps)
+        files[arm] = (hashlib.sha256(blob.stdout).hexdigest(), steps, committed_path)
     return files
 
 
@@ -240,11 +287,12 @@ def _check_keepers(record: dict) -> None:
 
 
 def _check_inputs(record: dict) -> None:
-    inputs = _object(record["inputs"], "inputs", (*INPUT_NAMES,))
-    for name in INPUT_NAMES:
-        entry = _object(inputs[name], f"inputs.{name}", ("path", "sha256"))
-        _string(entry["path"], f"inputs.{name}.path")
-        _digest(entry["sha256"], f"inputs.{name}.sha256")
+    inputs = _object(record["inputs"], "inputs", INPUT_NAMES)
+    for name, entry in inputs.items():
+        path = f"inputs.{name}"
+        _object(entry, path, ("path", "sha256"))
+        _string(entry["path"], f"{path}.path")
+        _digest(entry["sha256"], f"{path}.sha256")
     registry = inputs["exposure_registry"]
     if "files" not in registry:
         _fail("inputs.exposure_registry.files", "missing required key")
@@ -506,13 +554,32 @@ def _check_shape(record: dict) -> None:
 # --- signed rule identities (principal r11 §4) ------------------------------------------------
 
 
-def _check_document_pins(record: dict) -> None:
-    for name, pinned in DOCUMENT_SHA256.items():
-        if record["documents"][name] != pinned:
-            _fail(f"documents.{name}", f"must equal the pinned digest {pinned}")
+def _get_path(record: dict, dotted: str):
+    holder = record
+    for key in dotted.split("."):
+        holder = holder[key]
+    return holder
 
 
-def _check_keeper_rules(record: dict, arm_files: dict[str, tuple[str, int]]) -> None:
+def _constant_matches(actual, expected) -> bool:
+    if isinstance(expected, list):
+        return (isinstance(actual, list) and len(actual) == len(expected)
+                and all(_constant_matches(a, e) for a, e in zip(actual, expected)))
+    if isinstance(expected, bool):
+        return actual is expected
+    if isinstance(expected, (int, float)):
+        return (isinstance(actual, (int, float)) and not isinstance(actual, bool)
+                and _close(actual, expected))
+    return actual == expected
+
+
+def _check_signed_constants(record: dict) -> None:
+    for dotted, expected, source in SIGNED_CONSTANTS:
+        if not _constant_matches(_get_path(record, dotted), expected):
+            _fail(dotted, f"must equal the signed constant {expected!r} ({source})")
+
+
+def _check_keeper_rules(record: dict, arm_files: dict[str, tuple[str, int, str]]) -> None:
     for arm in ARMS:
         keeper = record["keepers"][arm]
         steps = arm_files[arm][1]
@@ -531,22 +598,16 @@ def _check_keeper_rules(record: dict, arm_files: dict[str, tuple[str, int]]) -> 
         _fail("keepers", "both arms must register the same step")
 
 
-def _check_arm_file_rules(record: dict, arm_files: dict[str, tuple[str, int]]) -> None:
+def _check_arm_file_rules(record: dict, arm_files: dict[str, tuple[str, int, str]]) -> None:
     for arm in ARMS:
-        digest = arm_files[arm][0]
+        digest, _, committed_path = arm_files[arm]
         entry = record["inputs"][f"arm_file_{arm}"]
+        if entry["path"] != committed_path:
+            _fail(f"inputs.arm_file_{arm}.path",
+                  f"must name the committed arm file {committed_path!r}")
         if entry["sha256"] != digest:
             _fail(f"inputs.arm_file_{arm}.sha256",
                   f"must equal the committed arm file's digest {digest}")
-
-
-def _check_tau_s_rules(record: dict) -> None:
-    section = record["tau_s"]
-    if not _close(section["value"], 0.5):
-        _fail("tau_s.value", "must be the signed 0.5")
-    reported = section["reported"]
-    if len(reported) != 2 or not (_close(reported[0], 0.1) and _close(reported[1], 0.9)):
-        _fail("tau_s.reported", "must be the signed [0.1, 0.9]")
 
 
 def _check_g1_rules(record: dict) -> None:
@@ -655,11 +716,6 @@ def _check_power_and_a8_rules(record: dict) -> None:
         if p < 0.85 and name not in excused:
             _fail(f"power.per_bar.{name}", "must be at least 0.85 unless an owner amendment "
                                            "remedy names the bar")
-    for name, pinned in A8_DIGESTS.items():
-        if record["a8"]["lists"][name]["sha256"] != pinned:
-            _fail(f"a8.lists.{name}.sha256", f"must equal the amendment's digest {pinned}")
-    if record["a8"]["h448_check_sites"] != A8_H448_CHECK_SITES:
-        _fail("a8.h448_check_sites", f"must be {A8_H448_CHECK_SITES}")
 
 
 def _check_precondition_rules(record: dict) -> None:
@@ -671,7 +727,7 @@ def _check_precondition_rules(record: dict) -> None:
 
 def _check_identities(record: dict) -> None:
     arm_files = _committed_arm_files()
-    _check_document_pins(record)
+    _check_signed_constants(record)
     _check_keeper_rules(record, arm_files)
     _check_arm_file_rules(record, arm_files)
     _check_g1_rules(record)
@@ -680,7 +736,6 @@ def _check_identities(record: dict) -> None:
     _check_hurdle_rules(record, "g8")
     _check_hurdle_rules(record, "g9")
     _check_ceiling_rules(record)
-    _check_tau_s_rules(record)
     _check_tau_rules(record)
     _check_power_and_a8_rules(record)
     _check_precondition_rules(record)
@@ -690,5 +745,6 @@ def validate(record) -> None:
     """Raise ``ValueError`` naming the offending key unless ``record`` is a valid freeze."""
     if not isinstance(record, dict):
         raise ValueError("record: must be a JSON object")
+    _check_finite(record)
     _check_shape(record)
     _check_identities(record)

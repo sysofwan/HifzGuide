@@ -90,7 +90,7 @@ def _identity(model_ref) -> str:
         try:
             import torch
 
-            state = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+            state = torch.load(path, map_location="cpu", weights_only=False)
             config = state.get("config") if isinstance(state, dict) else None
             arm = config.get("arm") if isinstance(config, dict) else None
         except (OSError, RuntimeError, ValueError, EOFError, ImportError, AttributeError,

@@ -541,8 +541,11 @@ def test_an_assume_unchanged_freeze_file_edited_locally_is_refused(
     _git(repo, "update-index", "--assume-unchanged", f"docs/{name}")
     (repo / "docs" / name).write_text("moved the bars\n", encoding="utf-8")
 
-    with pytest.raises(REFUSED, match=FREEZE_NAME):
+    with pytest.raises(REFUSED, match=FREEZE_NAME) as refusal:
         _load(keepers.control, "fresh.look", use_ema=True)
+    message = str(refusal.value)
+    assert "uncommitted changes" in message
+    assert f"docs/{name}" in message
 
 
 def test_a_checkpoint_whose_config_module_is_unavailable_has_an_unknown_identity(

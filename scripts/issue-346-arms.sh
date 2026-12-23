@@ -10,8 +10,8 @@
 # `ARM` selects the arm (`control` or `labels_sukun`; `training.arm_run` refuses dropped and
 # unknown arms). `timing` runs `TIMING_STEPS` steps (default 200), writing timing.json and no
 # checkpoint; it passes `--provisional-steps` / `--provisional-label-ce-weight` only for a
-# field that is null in the selected arm file, so with #345's pre-registration held in both
-# arm files (steps 15,040, the expected value; label_ce_weight 0.25) the report is
+# field that is null in the selected arm file, so with the arm files' final registered
+# values (steps 15,060 from the 2026-12-23 launch readout; label_ce_weight 0.25) the report is
 # non-provisional. A 200-step run is a smoke check only, not launch evidence: for the
 # registered pair run each arm with `TIMING_STEPS=600`, require a passing
 # `training.arm_timing_readout --launch ROOT`, and set the final shared steps (min over both

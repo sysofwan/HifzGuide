@@ -20,9 +20,9 @@ files ``training/arms/control.json`` and ``training/arms/labels_sukun.json``:
   recipe version, ``aug94-mixture-v2``), ``seed``, ``teacher_revision`` (the 01a1ef9 pin),
   ``init_sha256`` (h448's checkpoint), ``exposure_use`` ``clean_tlog.training``,
   ``tlog_schedule_sha256`` (the committed schedule's) and ``walk_rows`` 149,543. ``steps`` and
-  ``label_ce_weight`` hold #345's pre-registration: 15,040 is the expected value (the final
-  value is min over both arms of floor(0.9 x 149,543 / tlog rows per step) from the
-  non-provisional 600-step timings, set in the arm files before any full launch) and 0.25.
+  ``label_ce_weight`` hold the final registered values: 15,060 from the non-provisional
+  600-step launch readout (min over both arms of floor(0.9 x 149,543 / tlog rows per step);
+  #345's pre-registration planned 15,040) and 0.25.
 * ``build_config(arm, *, out_dir, audio_root, noise_pool, init_from, label_set=None,
   label_run_id="", tlog_rows_per_step=None, timing=False, provisional_steps=None,
   provisional_label_ce_weight=None, arms_dir=None) -> training.distill_train.TrainConfig``
@@ -135,7 +135,7 @@ def test_the_files_hold_the_shared_mechanics(arm):
 def test_the_files_hold_the_registered_steps_and_label_weight(arm):
     record = arm_run.load_arm(arm)
 
-    assert record["steps"] == 15_040 and record["label_ce_weight"] == 0.25
+    assert record["steps"] == 15_060 and record["label_ce_weight"] == 0.25
 
 
 def test_the_labels_arm_is_refused_by_name_and_so_is_an_unknown_one():

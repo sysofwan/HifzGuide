@@ -686,3 +686,34 @@ def test_the_config_refuses_a_label_set_cut_on_another_schedule(tmp_path):
     with pytest.raises(SystemExit, match="records schedule"):
         _build(tmp_path, "labels_sukun",
                label_set=_label_set(other, schedule_sha256="0" * 64))
+
+
+# --- a timing run refuses a reused output directory (haraka-metric) -----------------------------------
+#
+# `metrics.jsonl` and the consumed-keys log are opened for append and the readout reads each whole
+# file, so a timing written into a directory an earlier run used would mix two runs' records.
+
+_REUSED_RECORDS = (dt.METRICS_FILENAME, dt.TIMING_FILENAME, dm.TLOG_RUN_LOG_NAME)
+
+
+@pytest.mark.parametrize("arm", ARMS)
+@pytest.mark.parametrize("record", _REUSED_RECORDS)
+def test_a_timing_run_refuses_an_output_directory_an_earlier_run_wrote_to(
+        tmp_path, monkeypatch, launch, arm, record):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / record).write_bytes(b"an earlier run's record")
+    extra = ["--time-steps", "200", "--provisional-steps", "1000"]
+    if arm == "labels_sukun":
+        extra += ["--provisional-label-ce-weight", "0.25"]
+
+    with pytest.raises(SystemExit):
+        _main(tmp_path, monkeypatch, arm, *extra, steps=None, ce=None, timing_rate=None)
+
+    assert launch.calls == []  # refused before the trainer started
+    assert not (run / arm_run.FRAME_MANIFEST_NAME).exists()  # and before `build_config` wrote
+    assert (run / record).read_bytes() == b"an earlier run's record"
+
+    (run / record).unlink()  # the same launch into a clean directory is not refused
+    _main(tmp_path, monkeypatch, arm, *extra, steps=None, ce=None, timing_rate=None)
+    assert len(launch.calls) == 1

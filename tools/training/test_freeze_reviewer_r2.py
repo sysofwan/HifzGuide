@@ -76,6 +76,7 @@ def test_an_amended_g1_margin_keeps_its_explicit_probability_under_the_gate():
                         owner_amendment={"date": "2026-12-24", "margin_pts": -20,
                                          "reason": "power fell short at -15"})
     record["power"]["per_bar"]["G1"] = 0.5
+    fixtures.reprice(record)
 
     with pytest.raises(ValueError, match=r"power\.per_bar\.G1"):
         freeze_record.validate(record)
@@ -189,11 +190,13 @@ def test_g1_power_must_follow_the_selected_minus_15_margin_when_both_clear_085()
     record = fixtures.valid_record()
     record["g1"].update(p_10=0.70, p_15=0.86, margin_pts=-15)
     record["power"]["per_bar"]["G1"] = 0.99
+    fixtures.reprice(record)
 
     with pytest.raises(ValueError, match=r"power\.per_bar\.G1"):
         freeze_record.validate(record)
 
     record["power"]["per_bar"]["G1"] = 0.86
+    fixtures.reprice(record)
     assert freeze_record.validate(record) is None
 
 
@@ -201,11 +204,13 @@ def test_g1_power_must_follow_the_selected_minus_10_margin():
     record = fixtures.valid_record()
     record["g1"].update(p_10=0.86, p_15=0.96, margin_pts=-10)
     record["power"]["per_bar"]["G1"] = 0.99
+    fixtures.reprice(record)
 
     with pytest.raises(ValueError, match=r"power\.per_bar\.G1"):
         freeze_record.validate(record)
 
     record["power"]["per_bar"]["G1"] = 0.86
+    fixtures.reprice(record)
     assert freeze_record.validate(record) is None
 
 

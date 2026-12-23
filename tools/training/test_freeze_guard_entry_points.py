@@ -41,6 +41,7 @@ MUST_GUARD = (
     "training/nonpro_decode.py",        # qdat (and the other non-professional corpora)
     "training/aug_readout_decode.py",   # qdat among #95's readout sets
     "training/external_decode.py",      # load_decoders: the funnel the corpora's decodes share
+    "tadabur/pool_stream.py",           # Ship A's clips (A8) through the pool's stream protocol
 )
 
 #: Decode calls that cannot reach an evaluation set, by module, with why. Reviewed: adding a
@@ -68,10 +69,9 @@ NOT_EVALUATION = {
     "tadabur/mining_pool.py": "mining-pool staging with the base teacher",
     "tadabur/onset_guard.py": "mining-pool sites, base teacher",
     "tadabur/plant_v2_redecode.py": "plant renders, base teacher at a hard-wired reference",
-    "tadabur/pool_stream.py": "h448 on the mining pool (#87)",
     "tadabur/resegment.py": "re-staged mining clips, base teacher",
     "tadabur/sealed_panel.py": "#89's old sealed panel, base teacher",
-    "tadabur/ship_a_mining.py": "Ship A mining pool, h448 and base",
+    "tadabur/ship_a_mining.py": "Ship A mining pool, h448 and base; refuses any other checkpoint",
     "tadabur/synthetic_edits.py": "synthetic edits of mining clips, base teacher",
     "tadabur/tlog_ident_decode.py": "whole-clip identification, base teacher at its pinned commit",
 }
@@ -291,3 +291,13 @@ def test_a_literal_evaluation_set_names_one_the_guard_knows():
     unknown = {where: name for where, name in literals.items()
                if name not in freeze_guard.EVALUATION_SETS}
     assert not unknown, f"evaluation_set literals the guard does not know: {unknown}"
+
+
+def test_pool_stream_decodes_the_ship_a_clips_under_that_name():
+    """A8's engine opens the 526 Ship A clips, so its one decode call names that set."""
+    names = {
+        keyword.value.value
+        for call in decode_calls()["tadabur/pool_stream.py"] for keyword in call.keywords
+        if keyword.arg == "evaluation_set" and isinstance(keyword.value, ast.Constant)
+    }
+    assert names == {"ship_a_clips"}

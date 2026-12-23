@@ -33,7 +33,10 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import json
+import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,6 +46,7 @@ pytest.importorskip("tadabur.muaalem")
 from training import decoding as dc  # noqa: E402
 from training import distill_student as ds  # noqa: E402
 from training import external_decode as ed  # noqa: E402
+from training import freeze_fixtures as fixtures  # noqa: E402
 
 CPU = torch.device("cpu")
 TINY = "freeze-tiny"
@@ -50,9 +54,18 @@ SPEC = ds.StudentSpec(TINY, hidden_size=32, intermediate_size=64, num_attention_
                       num_hidden_layers=2)
 BASE_MODEL = "obadx/muaalem-model-v3_2"
 FREEZE_NAME = "clean-tlog-freeze.md"
+RECORD_NAME = "clean-tlog-freeze.json"
 ARMS = ("control", "labels_sukun")
 SETS = ("fresh.look", "fresh.confirm.1", "fresh.confirm.2", "truth_panel", "look_mistakes",
         "deliberate_takes", "qdat", "probe_pairs")
+HELD_SETS = ("fresh.confirm.2", "fresh.confirm.3", "fresh.confirm.4")
+#: ``ship_a_clips`` is the Ship A worklist's 526 clips (A8); it is an evaluation set too.
+#: ``OPEN_SETS`` are the sets an arm decodes once a valid freeze names its keeper;
+#: ``fresh.confirm.2``-``.4`` are never opened, by anyone.
+OPEN_SETS = (*(name for name in SETS if name not in HELD_SETS), "ship_a_clips")
+#: A baseline decodes these before the freeze; ``fresh.confirm.1`` is sealed for every model
+#: until a valid freeze exists.
+BASELINE_SETS = tuple(name for name in OPEN_SETS if name != "fresh.confirm.1")
 #: What a refusal may raise; the message is what each test pins.
 REFUSED = (SystemExit, RuntimeError, ValueError)
 
@@ -106,6 +119,8 @@ def repo(tmp_path, monkeypatch):
     _git(root, "commit", "-qm", "init")
     monkeypatch.setattr(freeze_guard, "REPO_ROOT", root)
     monkeypatch.setattr(freeze_guard, "FREEZE_DOC", root / "docs" / FREEZE_NAME)
+    monkeypatch.setattr(freeze_guard, "FREEZE_RECORD", root / "docs" / RECORD_NAME,
+                        raising=False)
     return root
 
 
@@ -154,6 +169,83 @@ def _load(ref, evaluation_set, **kwargs):
                            **kwargs)
 
 
+# --- a freeze is the committed ``.md`` and ``.json`` pair, naming each arm's keeper -------------
+
+
+def _sha256(path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _record_text(record: dict) -> str:
+    return json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def _put(root, name: str, text: str, state: str) -> None:
+    """Put ``docs/<name>`` in ``state`` (the states of :func:`_freeze`): only ``committed``
+    is a committed, clean file."""
+    path = root / "docs" / name
+    if state == "missing":
+        return
+    path.write_text(text, encoding="utf-8")
+    if state == "untracked":
+        return
+    _git(root, "add", f"docs/{name}")
+    if state == "staged":
+        return
+    _git(root, "commit", "-qm", f"add {name}")
+    if state == "modified":
+        path.write_text("edited after the freeze\n", encoding="utf-8")
+    elif state == "staged_edit":
+        path.write_text("edited after the freeze\n", encoding="utf-8")
+        _git(root, "add", f"docs/{name}")
+    elif state == "deleted":
+        path.unlink()
+    else:
+        assert state == "committed", state
+
+
+NOTE = "# Freeze\n\nRecord: docs/{name}, SHA-256 {sha}\n"
+
+
+def _publish(root, record_text: str, *, md="committed", record="committed", note=NOTE,
+             claimed_sha=None) -> None:
+    """Write the freeze's ``.json`` (``record_text``) and its ``.md``, whose ``Record:`` line
+    names the JSON's real SHA-256 unless ``claimed_sha`` says another."""
+    sha = claimed_sha or hashlib.sha256(record_text.encode("utf-8")).hexdigest()
+    _put(root, RECORD_NAME, record_text, record)
+    _put(root, FREEZE_NAME, note.format(name=RECORD_NAME, sha=sha), md)
+
+
+@pytest.fixture
+def keepers(tmp_path):
+    """Each arm's keeper: a checkpoint with EMA weights, as the freeze names it."""
+    return SimpleNamespace(**{
+        arm: _checkpoint(tmp_path / "keepers" / f"{arm}.pt", arm=arm, ema=True) for arm in ARMS})
+
+
+def _record(keepers, **overrides) -> dict:
+    record = fixtures.valid_record(control_sha256=_sha256(keepers.control),
+                                   labels_sukun_sha256=_sha256(keepers.labels_sukun))
+    record.update(overrides)
+    return record
+
+
+@pytest.fixture
+def frozen(repo, keepers):
+    """The checkout after a valid freeze is committed."""
+    _publish(repo, _record_text(_record(keepers)))
+    return keepers
+
+
+def _h448(tmp_path, monkeypatch):
+    """A checkpoint standing in for h448: its digest is pinned as the baseline's."""
+    from training import freeze_guard
+
+    h448 = _checkpoint(tmp_path / "h448" / "checkpoint.pt", ema=True)
+    monkeypatch.setattr(freeze_guard, "H448_SHA256", _sha256(h448))
+    return h448
+
+
 # --- an arm is refused until the freeze is committed ------------------------------------------
 
 
@@ -187,36 +279,24 @@ def test_a_snapshot_of_an_arm_is_refused_raw_or_averaged(
         _load(snapshot, "qdat", use_ema=use_ema)
 
 
-@pytest.mark.parametrize("evaluation_set", SETS)
+@pytest.mark.parametrize("evaluation_set", OPEN_SETS)
 @pytest.mark.parametrize("arm", ARMS)
-def test_an_arm_decodes_on_every_evaluation_set_once_the_freeze_is_committed(
-        tmp_path, repo, arm, evaluation_set):
-    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm=arm)
-    _freeze(repo, "committed")
+def test_an_arm_decodes_on_every_open_evaluation_set_once_a_valid_freeze_names_its_keeper(
+        frozen, arm, evaluation_set):
+    keeper = getattr(frozen, arm)
 
-    decoder = _load(checkpoint, evaluation_set)
+    decoder = _load(keeper, evaluation_set, use_ema=True)
 
-    assert decoder.model_ref == str(checkpoint)
-
-
-@pytest.mark.parametrize("use_ema", [False, True])
-def test_a_frozen_arm_snapshot_decodes_raw_or_averaged(tmp_path, repo, use_ema):
-    snapshot = _checkpoint(tmp_path / "run" / "checkpoint.step0002000.pt", arm="control",
-                           ema=True)
-    _freeze(repo, "committed")
-
-    assert _load(snapshot, "truth_panel", use_ema=use_ema).model_ref == str(snapshot)
+    assert decoder.model_ref == str(keeper)
 
 
-def test_editing_the_freeze_after_it_was_committed_closes_the_guard_again(tmp_path, repo):
-    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
-    _freeze(repo, "committed")
-    assert _load(checkpoint, "fresh.look")
+def test_editing_the_freeze_after_it_was_committed_closes_the_guard_again(repo, frozen):
+    assert _load(frozen.control, "fresh.look", use_ema=True)
 
     (repo / "docs" / FREEZE_NAME).write_text("moved the bars\n", encoding="utf-8")
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
-        _load(checkpoint, "fresh.look")
+        _load(frozen.control, "fresh.look", use_ema=True)
 
 
 # --- an arm is what its own record says, not what its path says -------------------------------
@@ -291,8 +371,8 @@ def test_another_hub_model_has_an_unknown_identity(repo, state):
 # --- baselines decode as before ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("evaluation_set", SETS)
-def test_the_base_muaalem_needs_no_freeze_on_any_evaluation_set(repo, evaluation_set):
+@pytest.mark.parametrize("evaluation_set", BASELINE_SETS)
+def test_the_base_muaalem_needs_no_freeze_on_any_set_but_confirm_1(repo, evaluation_set):
     from training import freeze_guard
 
     assert freeze_guard.require_frozen(BASE_MODEL, evaluation_set) is None
@@ -306,8 +386,8 @@ def test_the_h448_checkpoint_is_pinned_by_its_committed_digest():
 
 
 @pytest.mark.parametrize("use_ema", [False, True])
-@pytest.mark.parametrize("evaluation_set", SETS)
-def test_h448_decodes_on_every_evaluation_set_with_no_freeze(
+@pytest.mark.parametrize("evaluation_set", BASELINE_SETS)
+def test_h448_decodes_on_every_set_but_confirm_1_with_no_freeze(
         tmp_path, repo, monkeypatch, evaluation_set, use_ema):
     from training import freeze_guard
 
@@ -360,8 +440,9 @@ def test_with_no_evaluation_set_the_load_is_what_it_always_was(tmp_path, arm):
 def test_the_guard_takes_no_bypass():
     from training import freeze_guard
 
-    assert list(inspect.signature(freeze_guard.require_frozen).parameters) == [
-        "model_ref", "evaluation_set"]
+    parameters = inspect.signature(freeze_guard.require_frozen).parameters
+    assert list(parameters) == ["model_ref", "evaluation_set", "use_ema"]
+    assert parameters["use_ema"].default is False
     load = inspect.signature(dc.Decoder.load).parameters
     assert load["evaluation_set"].default is None
     assert set(load) == {"model_ref", "device", "weights_dtype", "batch_size", "use_ema",
@@ -475,3 +556,436 @@ def test_a_checkpoint_whose_config_module_is_unavailable_has_an_unknown_identity
     with pytest.raises(REFUSED, match="identity") as refusal:
         _load(checkpoint, "qdat")
     assert FREEZE_NAME in str(refusal.value)
+
+
+# =================================================================================================
+# #348 PR 1: the freeze is a validated record, the keeper is the only arm checkpoint that decodes,
+# and the sets nobody may open stay shut. Locked: later turns may add tests, never weaken these.
+#
+# Contract this section pins
+# --------------------------
+# * ``freeze_guard.FREEZE_RECORD`` (``docs/clean-tlog-freeze.json`` under ``REPO_ROOT``) is read at
+#   call time like ``FREEZE_DOC``. For an arm on any evaluation set, and for **every** model on
+#   ``fresh.confirm.1``, the guard requires: the ``.md`` and the ``.json`` each committed at HEAD,
+#   unmodified and not a symlink; the ``.md``'s ``Record: docs/clean-tlog-freeze.json, SHA-256
+#   <64 hex>`` line naming the JSON's real digest; ``freeze_record.validate`` passing.
+# * An arm additionally: the checkpoint file's SHA-256 equals ``keepers[<its arm>].sha256``
+#   (refusal says "keeper"), and the weights loaded are the EMA ones (``require_frozen(...,
+#   use_ema=True)``; refusal says "EMA"). ``use_ema`` defaults to ``False``.
+# * ``fresh.confirm.2``-``.4`` are refused for every model, with or without a freeze; the
+#   refusal names the set and the freeze doc.
+# * ``ship_a_clips`` is an evaluation set; baselines decode it before the freeze.
+# * Every refusal still names ``clean-tlog-freeze.md`` and comes before any weight is loaded.
+# =================================================================================================
+
+
+BROKEN_RECORDS = {
+    "draft status": lambda record: record.update(status="draft"),
+    "another schema": lambda record: record.update(schema="clean-tlog-freeze/2"),
+    "a missing key": lambda record: record.pop("g1"),
+    "a wrong pre-registration pin": lambda record: record["documents"].update(
+        preregistration_sha256="0" * 64),
+    "keepers not on EMA weights": lambda record: record["keepers"]["control"].update(
+        weights="raw"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BROKEN_RECORDS))
+def test_an_arm_is_refused_when_the_record_is_not_valid(repo, keepers, name):
+    record = _record(keepers)
+    BROKEN_RECORDS[name](record)
+    _publish(repo, _record_text(record))
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.labels_sukun, "qdat", use_ema=True)
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]", "null", ""])
+def test_an_arm_is_refused_when_the_record_is_not_a_json_object(repo, keepers, text):
+    _publish(repo, text)
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "qdat", use_ema=True)
+
+
+@pytest.mark.parametrize("state", NOT_FROZEN)
+@pytest.mark.parametrize("broken", ["md", "record"])
+def test_an_arm_needs_both_files_committed_and_unmodified(
+        repo, keepers, weights_must_not_load, broken, state):
+    _publish(repo, _record_text(_record(keepers)), **{broken: state})
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "fresh.look", use_ema=True)
+
+
+def test_an_arm_is_refused_when_only_the_md_is_committed(repo, keepers, weights_must_not_load):
+    """The stub ``.md`` the guard used to accept no longer unblocks a decode."""
+    _freeze(repo, "committed")
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "fresh.look", use_ema=True)
+
+
+def test_a_symlinked_record_is_not_a_freeze(repo, keepers, weights_must_not_load):
+    _publish(repo, _record_text(_record(keepers)))
+    record = repo / "docs" / RECORD_NAME
+    copy = repo / "record-copy.json"
+    shutil.copy(record, copy)
+    record.unlink()
+    record.symlink_to(copy)
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "fresh.look", use_ema=True)
+
+
+@pytest.mark.parametrize("note", [
+    "# Freeze\n\nno record line here\n",
+    "# Freeze\n\nRecord: docs/other.json, SHA-256 {sha}\n",
+    "# Freeze\n\nRecord: docs/{name}, SHA-256 {sha}0\n",
+], ids=["no Record line", "another file", "a 65-digit hash"])
+def test_an_arm_is_refused_when_the_md_does_not_name_the_json_and_its_digest(
+        repo, keepers, weights_must_not_load, note):
+    _publish(repo, _record_text(_record(keepers)), note=note)
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "fresh.look", use_ema=True)
+
+
+@pytest.mark.parametrize("claimed", ["0" * 64, "a" * 64], ids=["zeros", "another digest"])
+def test_an_arm_is_refused_when_the_md_names_a_digest_the_json_does_not_have(
+        repo, keepers, weights_must_not_load, claimed):
+    _publish(repo, _record_text(_record(keepers)), claimed_sha=claimed)
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "fresh.look", use_ema=True)
+
+
+def test_a_record_rewritten_after_the_md_named_it_is_refused(repo, keepers, weights_must_not_load):
+    """The md pins the JSON it was rendered from: a later commit of the JSON alone is not it."""
+    record = _record(keepers)
+    _publish(repo, _record_text(record))
+    record["frozen_on"] = "2026-12-31"
+    (repo / "docs" / RECORD_NAME).write_text(_record_text(record), encoding="utf-8")
+    _git(repo, "add", f"docs/{RECORD_NAME}")
+    _git(repo, "commit", "-qm", "rewrite the record")
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "fresh.look", use_ema=True)
+
+
+# --- an arm decodes only its keeper, with its EMA weights --------------------------------------
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_a_snapshot_of_a_frozen_arm_that_is_not_its_keeper_is_refused(
+        tmp_path, frozen, weights_must_not_load, arm):
+    snapshot = _checkpoint(tmp_path / "run" / "checkpoint.step0002000.pt", arm=arm, ema=True,
+                           snapshot="step2000")
+    assert _sha256(snapshot) != _sha256(getattr(frozen, arm))
+
+    with pytest.raises(REFUSED, match="keeper") as refusal:
+        _load(snapshot, "truth_panel", use_ema=True)
+    assert FREEZE_NAME in str(refusal.value)
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_the_keeper_is_known_by_its_content_not_its_path(tmp_path, frozen, arm):
+    moved = tmp_path / "somewhere" / "else" / "anything.pt"
+    moved.parent.mkdir(parents=True)
+    shutil.copy(getattr(frozen, arm), moved)
+
+    assert _load(moved, "qdat", use_ema=True).model_ref == str(moved)
+
+
+@pytest.mark.parametrize("arm", ARMS)
+@pytest.mark.parametrize("evaluation_set", ["fresh.look", "qdat", "ship_a_clips"])
+def test_an_arm_with_live_weights_is_refused_even_as_the_keeper(
+        frozen, weights_must_not_load, arm, evaluation_set):
+    with pytest.raises(REFUSED, match=r"(?i)\bEMA\b") as refusal:
+        _load(getattr(frozen, arm), evaluation_set, use_ema=False)
+    assert FREEZE_NAME in str(refusal.value)
+
+
+def test_use_ema_defaults_to_the_live_weights_which_an_arm_may_not_use(frozen):
+    from training import freeze_guard
+
+    with pytest.raises(REFUSED, match=r"(?i)\bEMA\b"):
+        freeze_guard.require_frozen(frozen.control, "qdat")
+    assert freeze_guard.require_frozen(frozen.control, "qdat", use_ema=True) is None
+
+
+def test_each_arm_is_checked_against_its_own_keeper(repo, keepers, weights_must_not_load):
+    swapped = fixtures.valid_record(control_sha256=_sha256(keepers.labels_sukun),
+                                    labels_sukun_sha256=_sha256(keepers.control))
+    _publish(repo, _record_text(swapped))
+
+    for arm in ARMS:
+        with pytest.raises(REFUSED, match="keeper"):
+            _load(getattr(keepers, arm), "qdat", use_ema=True)
+
+
+def test_a_freeze_naming_one_keeper_frees_only_that_arm(repo, keepers, weights_must_not_load):
+    other = _record(keepers)
+    other["keepers"]["labels_sukun"]["sha256"] = "e" * 64
+    _publish(repo, _record_text(other))
+
+    with pytest.raises(REFUSED, match="keeper"):
+        _load(keepers.labels_sukun, "qdat", use_ema=True)
+
+
+def test_a_freeze_naming_one_keeper_decodes_that_arm(repo, keepers):
+    other = _record(keepers)
+    other["keepers"]["labels_sukun"]["sha256"] = "e" * 64
+    _publish(repo, _record_text(other))
+
+    assert _load(keepers.control, "qdat", use_ema=True).model_ref == str(keepers.control)
+
+
+# --- fresh.confirm.1 is sealed for every model until a valid freeze exists ---------------------
+
+
+def _pre_freeze_states(repo, keepers, name: str) -> None:
+    """The ways a freeze can be absent or not valid, by ``name`` (a baseline sees them all)."""
+    if name == "nothing":
+        return
+    if name == "stub md only":
+        _freeze(repo, "committed")
+    elif name == "json only":
+        _put(repo, RECORD_NAME, _record_text(_record(keepers)), "committed")
+    elif name == "md claiming another digest":
+        _publish(repo, _record_text(_record(keepers)), claimed_sha="0" * 64)
+    elif name == "uncommitted pair":
+        _publish(repo, _record_text(_record(keepers)), md="untracked", record="untracked")
+    else:
+        record = _record(keepers)
+        BROKEN_RECORDS[name](record)
+        _publish(repo, _record_text(record))
+
+
+PRE_FREEZE = ("nothing", "stub md only", "json only", "md claiming another digest",
+              "uncommitted pair", *sorted(BROKEN_RECORDS))
+
+
+@pytest.mark.parametrize("name", PRE_FREEZE)
+def test_the_base_muaalem_is_refused_on_confirm_1_until_a_valid_freeze_exists(
+        repo, keepers, name):
+    from training import freeze_guard
+
+    _pre_freeze_states(repo, keepers, name)
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        freeze_guard.require_frozen(BASE_MODEL, "fresh.confirm.1")
+
+
+@pytest.mark.parametrize("name", PRE_FREEZE)
+def test_h448_is_refused_on_confirm_1_until_a_valid_freeze_exists(
+        tmp_path, repo, keepers, monkeypatch, weights_must_not_load, name):
+    h448 = _h448(tmp_path, monkeypatch)
+    _pre_freeze_states(repo, keepers, name)
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(h448, "fresh.confirm.1")
+
+
+def test_a_baseline_decodes_confirm_1_once_a_valid_freeze_is_committed(
+        tmp_path, frozen, monkeypatch):
+    from training import freeze_guard
+
+    h448 = _h448(tmp_path, monkeypatch)
+
+    assert freeze_guard.require_frozen(BASE_MODEL, "fresh.confirm.1") is None
+    assert _load(h448, "fresh.confirm.1").model_ref == str(h448)
+    assert _load(h448, "fresh.confirm.1", use_ema=True).model_ref == str(h448)
+
+
+@pytest.mark.parametrize("state", NOT_FROZEN)
+@pytest.mark.parametrize("broken", ["md", "record"])
+def test_a_baseline_is_refused_on_confirm_1_when_either_file_is_not_committed_and_clean(
+        repo, keepers, broken, state):
+    from training import freeze_guard
+
+    _publish(repo, _record_text(_record(keepers)), **{broken: state})
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        freeze_guard.require_frozen(BASE_MODEL, "fresh.confirm.1")
+
+
+def test_an_unknown_model_is_still_refused_on_confirm_1_after_the_freeze(tmp_path, frozen):
+    unknown = _checkpoint(tmp_path / "unknown.pt")
+
+    with pytest.raises(REFUSED, match="identity"):
+        _load(unknown, "fresh.confirm.1")
+
+
+# --- fresh.confirm.2-.4 are never opened -------------------------------------------------------
+
+
+@pytest.mark.parametrize("held", HELD_SETS)
+@pytest.mark.parametrize("freeze", ["none", "valid"])
+def test_a_held_confirm_set_is_refused_for_the_base_muaalem(repo, keepers, held, freeze):
+    from training import freeze_guard
+
+    if freeze == "valid":
+        _publish(repo, _record_text(_record(keepers)))
+
+    with pytest.raises(REFUSED, match=held) as refusal:
+        freeze_guard.require_frozen(BASE_MODEL, held)
+    assert FREEZE_NAME in str(refusal.value)
+
+
+@pytest.mark.parametrize("held", HELD_SETS)
+@pytest.mark.parametrize("freeze", ["none", "valid"])
+def test_a_held_confirm_set_is_refused_for_h448(
+        tmp_path, repo, keepers, monkeypatch, weights_must_not_load, held, freeze):
+    h448 = _h448(tmp_path, monkeypatch)
+    if freeze == "valid":
+        _publish(repo, _record_text(_record(keepers)))
+
+    with pytest.raises(REFUSED, match=held) as refusal:
+        _load(h448, held)
+    assert FREEZE_NAME in str(refusal.value)
+
+
+@pytest.mark.parametrize("held", HELD_SETS)
+@pytest.mark.parametrize("arm", ARMS)
+@pytest.mark.parametrize("freeze", ["none", "valid"])
+def test_a_held_confirm_set_is_refused_for_an_arm_even_as_its_keeper(
+        repo, keepers, weights_must_not_load, held, arm, freeze):
+    if freeze == "valid":
+        _publish(repo, _record_text(_record(keepers)))
+
+    with pytest.raises(REFUSED, match=held) as refusal:
+        _load(getattr(keepers, arm), held, use_ema=True)
+    assert FREEZE_NAME in str(refusal.value)
+
+
+# --- ship_a_clips: the 526 clips of the Ship A worklist ----------------------------------------
+
+
+def test_ship_a_clips_is_an_evaluation_set():
+    from training import freeze_guard
+
+    assert "ship_a_clips" in freeze_guard.EVALUATION_SETS
+    assert set(HELD_SETS) <= set(freeze_guard.EVALUATION_SETS)
+
+
+@pytest.mark.parametrize("arm", ARMS)
+@pytest.mark.parametrize("state", ["missing", "stub md only"])
+def test_an_arm_is_refused_on_ship_a_clips_before_a_valid_freeze(
+        repo, keepers, weights_must_not_load, arm, state):
+    if state != "missing":
+        _freeze(repo, "committed")
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(getattr(keepers, arm), "ship_a_clips", use_ema=True)
+
+
+def test_an_unknown_checkpoint_is_refused_on_ship_a_clips(tmp_path, repo, weights_must_not_load):
+    with pytest.raises(REFUSED, match="identity"):
+        _load(_checkpoint(tmp_path / "unknown.pt"), "ship_a_clips")
+
+
+# --- the funnel the corpora's decodes share ----------------------------------------------------
+
+
+def test_load_decoders_refuses_an_arm_on_live_weights_and_writes_no_identity(
+        tmp_path, frozen, weights_must_not_load):
+    identity = tmp_path / "arm.identity.json"
+
+    with pytest.raises(REFUSED, match=r"(?i)\bEMA\b"):
+        ed.load_decoders(lambda name: identity, {"arm": ed.ModelSpec(str(frozen.control), step=5)},
+                         evaluation_set="qdat")
+
+    assert not identity.exists()
+
+
+def test_load_decoders_lets_a_keeper_with_ema_weights_through_the_guard(
+        tmp_path, frozen, monkeypatch):
+    """The spec's ``use_ema`` reaches the guard on the step-pinned path, not only the load."""
+    class Reached(Exception):
+        pass
+
+    def reached(cls, *args, **kwargs):
+        raise Reached
+
+    monkeypatch.setattr(dc.Decoder, "load", classmethod(reached))
+
+    with pytest.raises(Reached):
+        ed.load_decoders(lambda name: tmp_path / "arm.identity.json",
+                         {"arm": ed.ModelSpec(str(frozen.control), use_ema=True, step=5)},
+                         evaluation_set="qdat")
+
+
+# --- the two Ship A decoders -------------------------------------------------------------------
+
+
+def test_pool_stream_refuses_an_arm_before_the_freeze_and_loads_no_weights(
+        tmp_path, repo, keepers, weights_must_not_load):
+    from tadabur import pool_stream
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        pool_stream.stream_record([], {}, keepers.control, tmp_path, device="cpu")
+
+
+def test_pool_stream_refuses_a_checkpoint_of_unknown_identity(
+        tmp_path, repo, weights_must_not_load):
+    from tadabur import pool_stream
+
+    unknown = _checkpoint(tmp_path / "unknown.pt")
+
+    with pytest.raises(REFUSED, match="identity"):
+        pool_stream.stream_record([], {}, unknown, tmp_path, device="cpu")
+
+
+def test_pool_stream_still_decodes_with_h448_and_no_freeze(tmp_path, repo, monkeypatch):
+    from tadabur import pool_stream
+
+    h448 = _h448(tmp_path, monkeypatch)
+
+    record = pool_stream.stream_record([], {}, h448, tmp_path, device="cpu")
+
+    assert record["checkpoint_sha256"] == _sha256(h448)
+    assert record["decodes"] == {}
+
+
+def _mining_argv(command: str, checkpoint, tmp_path) -> list[str]:
+    inputs = ["--checkpoint", str(checkpoint), "--device", "cpu"]
+    if command == "stream":
+        return ["ship_a_mining", "stream", *inputs, "--audio-dir", str(tmp_path / "clips")]
+    return ["ship_a_mining", "scan", *inputs, "--index", str(tmp_path / "missing-index"),
+            "--evalset-manifest", str(tmp_path / "missing-evalset.json"),
+            "--shard-cache", str(tmp_path / "cache"), "--max-hours", "1",
+            "--stage-dir", str(tmp_path / "stage")]
+
+
+@pytest.mark.parametrize("command", ["scan", "stream"])
+@pytest.mark.parametrize("kind", ["an arm before the freeze", "a frozen arm's keeper",
+                                  "a checkpoint of unknown identity"])
+def test_ship_a_mining_refuses_every_non_baseline_checkpoint_before_reading_anything(
+        tmp_path, repo, keepers, weights_must_not_load, monkeypatch, command, kind):
+    """A mining tool: not even a frozen keeper decodes through it. The refusal is a message
+    (``SystemExit`` with text, not argparse's code 2) and comes before any shard or clip is read."""
+    from tadabur import ship_a_mining
+
+    if kind == "a frozen arm's keeper":
+        _publish(repo, _record_text(_record(keepers)))
+    checkpoint = (_checkpoint(tmp_path / "unknown.pt") if "unknown" in kind
+                  else keepers.control)
+    monkeypatch.setattr("sys.argv", _mining_argv(command, checkpoint, tmp_path))
+
+    with pytest.raises(SystemExit) as refusal:
+        ship_a_mining.main()
+
+    assert isinstance(refusal.value.code, str) and "refusing" in refusal.value.code
+
+
+def test_ship_a_mining_scan_does_not_refuse_the_h448_baseline(
+        tmp_path, repo, monkeypatch, weights_must_not_load):
+    """The baseline gets past the check: it goes on to read the (here missing) shard index."""
+    from tadabur import ship_a_mining
+
+    h448 = _h448(tmp_path, monkeypatch)
+    monkeypatch.setattr("sys.argv", _mining_argv("scan", h448, tmp_path))
+
+    with pytest.raises(FileNotFoundError):
+        ship_a_mining.main()

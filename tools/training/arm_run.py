@@ -41,7 +41,7 @@ import torch
 
 from tadabur import exposure, tlog_schedule
 from tadabur.shard_reader import parse_shard_spec
-from tadabur.tlog_index import sha256_file
+from tadabur.tlog_index import head_sha, sha256_file
 from training import augmentation
 from training import distill_mixed
 from training import distill_train as dt
@@ -483,6 +483,7 @@ def _record_timing(out_dir: Path, args: argparse.Namespace, config: dt.TrainConf
         )
     report["arm"] = args.arm
     report["mechanics_sha256"] = mechanics_digest(load_arm(args.arm))
+    report["code_sha"] = head_sha()
     report.update(walk_projection(rows_read, ran, config.steps))
     report["loss_magnitudes"] = _loss_magnitudes(out_dir)
     report["loss_window_100_200"] = _loss_window(out_dir)
@@ -537,6 +538,17 @@ def main(argv: list[str] | None = None) -> None:
                 "rows per step it measured"
             )
         tlog_rows_per_step = _timing_rate(args.timing, args.arm)
+
+    if args.time_steps:
+        for name in (dt.METRICS_FILENAME, dt.TIMING_FILENAME,
+                     distill_mixed.TLOG_RUN_LOG_NAME):
+            existing = args.out_dir / name
+            if existing.exists():
+                raise SystemExit(
+                    f"refusing to time into a reused output directory: {existing} already "
+                    "exists, and the metrics and consumed-keys logs are appended, so a "
+                    "second run would mix two runs' records. Start a fresh --out-dir."
+                )
 
     config = build_config(
         args.arm,

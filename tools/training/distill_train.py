@@ -1436,6 +1436,9 @@ def train(
                     record.update(distill_mixed.per_source_stats(
                         student_logits, teacher_logits, sources, loss_config
                     ))
+                    record.update(distill_mixed.tlog_haraka_stats(
+                        student_logits, teacher_logits, sources
+                    ))
                     record.update(distill_mixed.batch_counts(sources))
                 log(record)
                 line = (

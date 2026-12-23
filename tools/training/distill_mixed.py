@@ -36,7 +36,13 @@ import torch
 
 from tadabur import tlog_schedule
 from tadabur.tlog_pool import iter_training_rows
-from training.distill_loss import agreement_stats, frame_weights, kl_to_teacher
+from training.distill_loss import (
+    HARAKA_IDS,
+    _teacher_space_ids,
+    agreement_stats,
+    frame_weights,
+    kl_to_teacher,
+)
 from training.distill_stream import (
     Augment,
     StreamingWindowDataset,
@@ -341,3 +347,41 @@ def per_source_stats(
         for field in ("teacher_blank_ratio", "student_blank_ratio", "blank_collapse_margin"):
             stats[f"{field}_{name}"] = float(getattr(blank, field))
     return stats
+
+
+@torch.no_grad()
+def tlog_haraka_stats(
+    student_logits: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    sources: torch.Tensor,
+) -> dict[str, float | int | None]:
+    """Haraka agreement and wrong-haraka share on the tlog rows of one batch.
+
+    A frame is eligible when its row is tlog and the TEACHER argmax is a haraka (fatha,
+    damma or kasra). There is no clip-validity mask: zero-padded tails are mostly teacher
+    blank and fall out of the eligibility set, though a padded frame whose teacher argmax
+    is a haraka still counts. The student's argmax is taken on folded posteriors
+    (:func:`training.distill_loss._teacher_space_ids`), so a 44-class head's sukun mass
+    counts as blank and sukun or blank is neither the same nor a different haraka. With no
+    eligible frames both shares are ``None`` and the count is 0.
+
+    Read-only on the logits it is given; the three counts are copied to host once.
+    """
+    tlog_rows = sources == SOURCE_TLOG
+    teacher_ids = teacher_logits[tlog_rows].argmax(dim=-1)
+    student_ids = _teacher_space_ids(student_logits[tlog_rows])
+    haraka = torch.tensor(HARAKA_IDS, device=teacher_ids.device)
+    eligible = torch.isin(teacher_ids, haraka)
+    same = eligible & (student_ids == teacher_ids)
+    wrong = eligible & torch.isin(student_ids, haraka) & (student_ids != teacher_ids)
+    frames, same_count, wrong_count = torch.stack(
+        (eligible.sum(), same.sum(), wrong.sum())
+    ).tolist()
+    if frames == 0:
+        return {"haraka_agreement_tlog": None, "haraka_wrong_tlog": None,
+                "haraka_frames_tlog": 0}
+    return {
+        "haraka_agreement_tlog": same_count / frames,
+        "haraka_wrong_tlog": wrong_count / frames,
+        "haraka_frames_tlog": int(frames),
+    }

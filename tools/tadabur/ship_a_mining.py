@@ -428,6 +428,14 @@ def main() -> None:
     for command in (scan, stream):
         command.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    if args.command in ("scan", "stream"):
+        from training.freeze_guard import _identity
+
+        if not _identity(args.checkpoint).startswith("baseline:"):
+            raise SystemExit(
+                f"refusing to decode {args.checkpoint}: Ship A mining decodes only a pinned "
+                "baseline (base Muaalem or h448), never a #346 arm or an unknown checkpoint"
+            )
     {"scan": _scan, "register": _register, "build": _build, "stream": _stream}[args.command](args)
 
 

@@ -6,7 +6,7 @@ non-test module under ``tools/`` that loads a model for decoding (``Decoder.load
 ``load_student_from_checkpoint``, ``load_decoders``) must, in each such call, either pass
 ``evaluation_set=`` (the shared check runs before weights load) or be listed in
 :data:`NOT_EVALUATION` with the reason it cannot reach a #345 evaluation set (fresh.look,
-fresh.confirm.*, truth panel, look mistakes, deliberate takes, qdat, probe pairs).
+fresh.confirm.*, truth panel, look mistakes, deliberate takes, qdat, probe pairs, ship_a_clips).
 
 A new decode entry point therefore fails here until someone reviews it. Reading the source is
 GPU-free and needs no torch.
@@ -18,6 +18,11 @@ Contract this file pins
 * Every other decode call sits in a module listed in :data:`NOT_EVALUATION`, whose entries are
   reviewed (a reason each) and may not go stale (the module must still make a decode call).
 * A literal ``evaluation_set="<name>"`` names one of ``freeze_guard.EVALUATION_SETS``.
+* ``Decoder.load`` refuses a #346 arm that is given no ``evaluation_set``, with no exception
+  (principal r11 §1, reviewer r1 R1.2): there is no ``non_evaluation`` parameter, and no call or
+  definition under ``tools/`` mentions one. The Ship A clips (A8's four lists, all 526 of
+  ``ship_a/worklist.jsonl``) are an evaluation set, so ``truth_baseline``, ``haraka_gap`` and
+  ``pool_stream`` pass ``evaluation_set="ship_a_clips"``.
 """
 
 from __future__ import annotations
@@ -41,6 +46,9 @@ MUST_GUARD = (
     "training/nonpro_decode.py",        # qdat (and the other non-professional corpora)
     "training/aug_readout_decode.py",   # qdat among #95's readout sets
     "training/external_decode.py",      # load_decoders: the funnel the corpora's decodes share
+    "training/haraka_gap.py",           # Ship A clips (A8) through the pool's segments
+    "training/truth_baseline.py",       # Ship A's truth sites and word sample (A8 clips)
+    "tadabur/pool_stream.py",           # Ship A's clips (A8) through the pool's stream protocol
 )
 
 #: Decode calls that cannot reach an evaluation set, by module, with why. Reviewed: adding a
@@ -56,11 +64,9 @@ NOT_EVALUATION = {
     "training/window_position.py": "diagnostic on held-out Tadabur validation clips",
     "training/decode_evalset.py": "the teacher decode of the old Tadabur held-out clip set",
     "training/nonpro_gap_decode.py": "#159's Tadabur dev clips; the loader's default base/h448",
-    "training/haraka_gap.py": "mining-pool audio (#85)",
     "training/shaddah_probe_run.py": "mining-pool audio (#86)",
     "training/tashkeel_eval.py": "Tadabur windows of the training labels (#10)",
     "training/mini_flags.py": "an earlier round's confirm population, hub model only (reporting)",
-    "training/truth_baseline.py": "the committed ship-A truth sites (#84/#90), not the #340 panel",
     "training/qud_decode.py": "the QUD pilot mushafs, base and h448 only",
     "training/consonant_baseline.py": "an earlier round's qother half, one pinned baseline",
     "tadabur/tlog_eval_decode.py": "old look/confirm tranches; every checkpoint is pinned by "
@@ -68,10 +74,9 @@ NOT_EVALUATION = {
     "tadabur/mining_pool.py": "mining-pool staging with the base teacher",
     "tadabur/onset_guard.py": "mining-pool sites, base teacher",
     "tadabur/plant_v2_redecode.py": "plant renders, base teacher at a hard-wired reference",
-    "tadabur/pool_stream.py": "h448 on the mining pool (#87)",
     "tadabur/resegment.py": "re-staged mining clips, base teacher",
     "tadabur/sealed_panel.py": "#89's old sealed panel, base teacher",
-    "tadabur/ship_a_mining.py": "Ship A mining pool, h448 and base",
+    "tadabur/ship_a_mining.py": "Ship A mining pool, h448 and base; refuses any other checkpoint",
     "tadabur/synthetic_edits.py": "synthetic edits of mining clips, base teacher",
     "tadabur/tlog_ident_decode.py": "whole-clip identification, base teacher at its pinned commit",
 }
@@ -291,3 +296,57 @@ def test_a_literal_evaluation_set_names_one_the_guard_knows():
     unknown = {where: name for where, name in literals.items()
                if name not in freeze_guard.EVALUATION_SETS}
     assert not unknown, f"evaluation_set literals the guard does not know: {unknown}"
+
+
+def test_pool_stream_decodes_the_ship_a_clips_under_that_name():
+    """A8's engine opens the 526 Ship A clips, so its one decode call names that set."""
+    names = {
+        keyword.value.value
+        for call in decode_calls()["tadabur/pool_stream.py"] for keyword in call.keywords
+        if keyword.arg == "evaluation_set" and isinstance(keyword.value, ast.Constant)
+    }
+    assert names == {"ship_a_clips"}
+
+
+def _non_evaluation_names(tree: ast.AST) -> list[int]:
+    """Lines of a keyword argument, a parameter or a ``**``-forwarded dict key named ``non_evaluation``."""
+    lines = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "non_evaluation":
+            lines.append(node.value.lineno)
+        elif isinstance(node, ast.arg) and node.arg == "non_evaluation":
+            lines.append(node.lineno)
+        elif isinstance(node, ast.Constant) and node.value == "non_evaluation":
+            lines.append(node.lineno)
+    return lines
+
+
+def test_a_non_evaluation_name_is_detected_as_a_keyword_a_parameter_or_a_dict_key():
+    for source in ("Decoder.load(ref, non_evaluation='gate')",
+                   "def load(ref, *, non_evaluation=None): pass",
+                   "Decoder.load(ref, **{'non_evaluation': 'gate'})"):
+        assert _non_evaluation_names(ast.parse(source)), source
+
+
+def test_nothing_under_tools_offers_or_passes_a_non_evaluation_reason():
+    offenders = []
+    for path in sorted(TOOLS.rglob("*.py")):
+        relative = path.relative_to(TOOLS).as_posix()
+        if path.name.startswith("test_") or path.name == "conftest.py" or ".venv" in relative:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+        offenders += [f"{relative}:{line}" for line in _non_evaluation_names(tree)]
+    assert not offenders, f"the loader has no non-evaluation exception: {offenders}"
+
+
+@pytest.mark.parametrize("module", ["training/truth_baseline.py", "training/haraka_gap.py"])
+def test_a_tool_that_reaches_the_ship_a_clips_decodes_them_under_that_name(module):
+    """Both decode A8's clips with a caller-chosen model; they pass ``ship_a_clips`` rather
+    than check an identity themselves (brief, R1.2)."""
+    assert module in MUST_GUARD
+    names = {
+        keyword.value.value
+        for call in decode_calls()[module] for keyword in call.keywords
+        if keyword.arg == "evaluation_set" and isinstance(keyword.value, ast.Constant)
+    }
+    assert names == {"ship_a_clips"}

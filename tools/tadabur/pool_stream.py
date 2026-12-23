@@ -102,7 +102,8 @@ def stream_record(
 
     clips = [c for c in clips if kept_spans(c)]
     # The student's historical numerics: fp32 weights under the CUDA bf16 autocast.
-    decoder = Decoder.load(checkpoint, device, weights_dtype="fp32", batch_size=batch_size)
+    decoder = Decoder.load(checkpoint, device, weights_dtype="fp32", batch_size=batch_size,
+                           evaluation_set="ship_a_clips")
     decodes: dict[str, str] = {}
     for number, clip in enumerate(clips, 1):
         verify_staged(registry[clip.audio_filename], audio_dir)

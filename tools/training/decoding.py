@@ -957,8 +957,10 @@ class Decoder:
         for a 44-class model without it -- so a 43-class load needs no argument.
 
         ``evaluation_set`` names the #345 evaluation set this decode is for; ``None`` (training
-        and validation data) behaves exactly as before. With a name, :mod:`training.freeze_guard`
-        refuses a non-baseline model before any weight is loaded (#348).
+        and validation data) behaves as before for a non-arm, but a #346 arm is refused with
+        no exception (principal r11 §1, reviewer r1 R1.2). With an ``evaluation_set``,
+        :mod:`training.freeze_guard` refuses a non-baseline model before any weight is loaded
+        (#348).
         """
         import torch
         from transformers import SeamlessM4TFeatureExtractor
@@ -972,9 +974,18 @@ class Decoder:
                 "that reconciles them with fp32 features; decode on CUDA or with fp32."
             )
         if evaluation_set is not None:
-            from training.freeze_guard import require_frozen
+            from training.freeze_guard import require_frozen, require_tau_s
 
-            require_frozen(model_ref, evaluation_set)
+            require_frozen(model_ref, evaluation_set, use_ema=use_ema)
+            require_tau_s(model_ref, evaluation_set, tau_s)
+        else:
+            from training.freeze_guard import _identity
+
+            if _identity(model_ref).startswith("arm:"):
+                raise SystemExit(
+                    f"refusing to load #346 arm checkpoint {model_ref} with no evaluation_set: "
+                    "pass evaluation_set=<name> to decode an evaluation set"
+                )
         path = Path(model_ref)
         if path.is_file():
             model, _, _ = load_student_from_checkpoint(path, torch.device("cpu"), use_ema)

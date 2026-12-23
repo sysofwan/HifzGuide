@@ -232,9 +232,10 @@ def model_identity(model_ref: str, decoder=None, use_ema: bool = False) -> dict:
     return {"model_ref": model_ref, "hub_revision": revision}
 
 
-def expected_fingerprint(model_ref: str, mode: str) -> dict:
+def expected_fingerprint(model_ref: str, mode: str, tau_s: float | None = None) -> dict:
     """The complete fingerprint every decode of ``model_ref`` in decode ``mode`` must carry:
-    the frozen dtype, batch size, device, autocast and inference policy of this baseline."""
+    the frozen dtype, batch size, device, autocast and inference policy of this baseline,
+    and the sukun gate when a 44-class student decodes at one."""
     return DecodeFingerprint(
         model=model_ref,
         mode=mode,
@@ -243,6 +244,7 @@ def expected_fingerprint(model_ref: str, mode: str) -> dict:
         device_type=DEVICE_TYPE,
         autocast=DEVICE_TYPE == "cuda",
         policy=INFERENCE_POLICY,
+        tau_s=tau_s,
     ).as_dict()
 
 
@@ -399,7 +401,7 @@ def update_cache(
     print(f"{path}: decoding {len(missing)} item(s) with {model_ref}", flush=True)
     decoder = Decoder.load(
         model_ref, DEVICE_TYPE, weights_dtype=WEIGHTS_DTYPE, batch_size=BATCH_SIZE,
-        use_ema=use_ema,
+        use_ema=use_ema, evaluation_set="ship_a_clips",
     )
     identity = model_identity(model_ref, decoder, use_ema)
     fingerprints = {p: decoder.fingerprint(mode).as_dict() for p, mode in store.protocols.items()}

@@ -1,12 +1,19 @@
 """Refuse to decode a clean-tlog arm on an evaluation set before the freeze (#348).
 
-#345 (§6) requires ``docs/clean-tlog-freeze.md`` to be committed before any trained arm is
-decoded on an evaluation set. This module is the one check every decode entry point calls:
+#345 (§6) and amendment 1 require the committed freeze pair before a trained arm is decoded on
+an evaluation set. This module is the one check every decode entry point calls:
 
+* ``docs/clean-tlog-freeze.md`` and ``docs/clean-tlog-freeze.json`` must each be a committed,
+  unmodified regular file; the ``.md``'s ``Record:`` line must name the JSON's real SHA-256, and
+  :func:`training.freeze_record.validate` must accept the record;
+* a #346 arm -- a checkpoint whose own recorded config names one of the committed arms -- decodes
+  only its freeze-recorded keeper checkpoint (by SHA-256), with its EMA weights
+  (``use_ema=True``; the default is refused); ``labels_sukun`` also decodes only the ``tau_s``
+  values the record names;
 * a pinned baseline -- the base Muaalem hub id or a checkpoint whose SHA-256 is
-  :data:`H448_SHA256` -- may always decode an evaluation set;
-* a #346 arm -- a checkpoint whose own recorded config names one of the committed arms -- is
-  refused unless the freeze doc is committed at HEAD and has no staged or unstaged change;
+  :data:`H448_SHA256` -- decodes every evaluation set except ``fresh.confirm.1``, which is sealed
+  for every model until a valid freeze exists;
+* ``fresh.confirm.2``-``.4`` are held for every model, freeze or not;
 * anything else (an unknown checkpoint, an export of an arm, another hub model) has an
   unestablished identity and is refused on an evaluation set before and after the freeze.
 
@@ -17,8 +24,11 @@ There is no bypass flag, argument or environment switch.
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
 import pickle
+import re
 import subprocess
 import zipfile
 from pathlib import Path
@@ -27,13 +37,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 #: The freeze document #345 commits before any arm is decoded on an evaluation set.
 FREEZE_DOC = REPO_ROOT / "docs" / "clean-tlog-freeze.md"
+#: The machine-readable freeze record the ``.md`` names with its SHA-256 (#348, PR 1).
+FREEZE_RECORD = REPO_ROOT / "docs" / "clean-tlog-freeze.json"
 #: h448's checkpoint digest, from #345 (§1): a checkpoint with this SHA-256 is a baseline.
 H448_SHA256 = "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a"
 #: The base Muaalem model #345 names as a baseline.
 BASE_MODEL = "obadx/muaalem-model-v3_2"
 #: The committed #346 arms (``tools/training/arms/*.json``).
 ARMS_DIR = Path(__file__).parent / "arms"
-#: The #345 evaluation sets: no arm may be decoded on any of these before the freeze.
+#: The #345 evaluation sets (plus A8's Ship A clips, all 526 of the worklist).
 EVALUATION_SETS = frozenset({
     "fresh.look",
     "fresh.confirm.1",
@@ -45,7 +57,12 @@ EVALUATION_SETS = frozenset({
     "deliberate_takes",
     "qdat",
     "probe_pairs",
+    "ship_a_clips",
 })
+#: Sets no freeze opens: releasing one needs a dated owner amendment and a code change.
+HELD_SETS = frozenset({"fresh.confirm.2", "fresh.confirm.3", "fresh.confirm.4"})
+#: Sealed for every model, baselines included, until a valid freeze exists.
+SEALED_UNTIL_FREEZE = "fresh.confirm.1"
 
 _READ_SIZE = 1 << 20
 
@@ -73,7 +90,7 @@ def _identity(model_ref) -> str:
         try:
             import torch
 
-            state = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+            state = torch.load(path, map_location="cpu", weights_only=False)
             config = state.get("config") if isinstance(state, dict) else None
             arm = config.get("arm") if isinstance(config, dict) else None
         except (OSError, RuntimeError, ValueError, EOFError, ImportError, AttributeError,
@@ -92,19 +109,19 @@ def _identity(model_ref) -> str:
     return "unknown"
 
 
-def _require_committed_freeze() -> None:
-    """Refuse unless the literal freeze path is a committed, unmodified regular file.
+def _require_committed_document(document_path: Path) -> bytes:
+    """Return the bytes of ``document_path`` once it is a committed, unmodified regular file.
 
     ``tadabur.tlog_index.require_committed`` resolves its path before checking Git, so an
     untracked or substituted symlink to an unchanged file would validate that target instead.
     Check the literal path here without following symlinks.
     """
     root = Path(os.path.abspath(REPO_ROOT))
-    document = Path(os.path.abspath(FREEZE_DOC))
+    document = Path(os.path.abspath(document_path))
     try:
         relative = document.relative_to(root).as_posix()
     except ValueError as error:
-        raise RuntimeError(f"{FREEZE_DOC} is outside {root}") from error
+        raise RuntimeError(f"{document_path} is outside {root}") from error
     current = root
     for part in Path(relative).parts:
         current = current / part
@@ -131,37 +148,132 @@ def _require_committed_freeze() -> None:
         raise RuntimeError(f"{relative} cannot be read from HEAD")
     if current.read_bytes() != blob.stdout:
         raise RuntimeError(f"{relative} has uncommitted changes")
+    return current.read_bytes()
 
 
-def require_frozen(model_ref, evaluation_set: str) -> None:
+def _defuse(message: str) -> SystemExit:
+    return SystemExit(f"{message}; see {FREEZE_DOC.name} ({FREEZE_DOC})")
+
+
+def _validated_freeze() -> dict:
+    """The committed freeze record, after checking its pair, digest and schema; else SystemExit.
+
+    The ``.md`` and ``.json`` are each committed at HEAD and clean by the literal-path checks.
+    The ``.md``'s ``Record:`` line names the ``.json`` with its real SHA-256, and
+    :func:`training.freeze_record.validate` accepts the parsed object.
+    """
+    from training import freeze_record
+
+    try:
+        md_bytes = _require_committed_document(FREEZE_DOC)
+    except RuntimeError as error:
+        raise _defuse(f"refusing to decode: the freeze document is not a committed, "
+                      f"unmodified regular file ({error})")
+    try:
+        record_bytes = _require_committed_document(FREEZE_RECORD)
+    except RuntimeError as error:
+        raise _defuse(f"refusing to decode: the freeze record is not a committed, "
+                      f"unmodified regular file ({error})")
+    try:
+        root = Path(os.path.abspath(REPO_ROOT))
+        record_relative = Path(os.path.abspath(FREEZE_RECORD)).relative_to(root).as_posix()
+    except ValueError as error:
+        raise _defuse(f"refusing to decode: the freeze record is outside {root}") from error
+    record_bytes_sha = hashlib.sha256(record_bytes).hexdigest()
+    pattern = re.compile(
+        rf"Record: {re.escape(record_relative)}, SHA-256 ([0-9a-f]{{64}})"
+    )
+    matches = [pattern.fullmatch(line.strip())
+               for line in md_bytes.decode("utf-8", errors="replace").splitlines()]
+    matches = [match for match in matches if match is not None]
+    if len(matches) != 1:
+        raise _defuse(
+            f"refusing to decode: {FREEZE_DOC.name} must carry one line "
+            f"'Record: {record_relative}, SHA-256 <64 hex>'"
+        )
+    if matches[0].group(1) != record_bytes_sha:
+        raise _defuse(
+            f"refusing to decode: {FREEZE_DOC.name} names a SHA-256 the freeze record "
+            f"does not have ({matches[0].group(1)} != {record_bytes_sha})"
+        )
+    try:
+        record = json.loads(record_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise _defuse(f"refusing to decode: the freeze record is not valid JSON ({error})") from error
+    try:
+        freeze_record.validate(record)
+    except ValueError as error:
+        raise _defuse(f"refusing to decode: the freeze record is not valid ({error})") from error
+    return record
+
+
+def require_frozen(model_ref, evaluation_set: str, use_ema: bool = False) -> None:
     """Refuse a model that may not be decoded on ``evaluation_set``; return ``None`` when allowed.
 
     Raises ``ValueError`` for an evaluation-set name this guard does not know (a typo cannot
     skip the guard) and ``SystemExit`` with the reason for a refusal. Every refusal names
-    ``clean-tlog-freeze.md``.
+    ``clean-tlog-freeze.md``. ``use_ema`` defaults to ``False``: a caller that forgets the
+    selector is refused rather than silently decoding an arm's live weights.
     """
     if evaluation_set not in EVALUATION_SETS:
         raise ValueError(
             f"{evaluation_set!r} is not a clean-tlog evaluation set; expected one of "
             f"{sorted(EVALUATION_SETS)}"
         )
+    if evaluation_set in HELD_SETS:
+        raise _defuse(
+            f"refusing to decode {model_ref} on held evaluation set {evaluation_set}: "
+            f"fresh.confirm.2-4 stay sealed for every model"
+        )
     identity = _identity(model_ref)
-    if identity.startswith("baseline:"):
-        return None
+    if identity == "unknown":
+        raise _defuse(
+            f"refusing to decode {model_ref} on evaluation set {evaluation_set}: its identity "
+            f"cannot be established from recorded provenance (not a pinned baseline and no #346 "
+            f"arm in its config); only base Muaalem, h448 and frozen #346 arms may decode an "
+            f"evaluation set"
+        )
     if identity.startswith("arm:"):
         arm = identity.removeprefix("arm:")
-        try:
-            _require_committed_freeze()
-        except RuntimeError as error:
-            raise SystemExit(
+        record = _validated_freeze()
+        if not use_ema:
+            raise _defuse(
                 f"refusing to decode #346 arm {arm} ({model_ref}) on evaluation set "
-                f"{evaluation_set}: {FREEZE_DOC.name} ({FREEZE_DOC}) must be committed at HEAD "
-                f"and unmodified ({error})"
-            ) from error
+                f"{evaluation_set}: an arm loads its EMA weights (use_ema=True), not live weights"
+            )
+        keeper_sha256 = record["keepers"][arm]["sha256"]
+        actual = _sha256_file(Path(model_ref))
+        if actual != keeper_sha256:
+            raise _defuse(
+                f"refusing to decode #346 arm {arm} ({model_ref}) on evaluation set "
+                f"{evaluation_set}: the checkpoint is not the freeze's keeper "
+                f"(sha256 {actual} != keeper {keeper_sha256})"
+            )
         return None
-    raise SystemExit(
-        f"refusing to decode {model_ref} on evaluation set {evaluation_set}: its identity "
-        f"cannot be established from recorded provenance (not a pinned baseline and no #346 arm "
-        f"in its config); only base Muaalem, h448 and frozen #346 arms may decode an evaluation "
-        f"set, and an arm requires {FREEZE_DOC.name} ({FREEZE_DOC}) committed at HEAD"
-    )
+    # A pinned baseline: everything but the sealed fresh.confirm.1 decodes without a freeze.
+    if evaluation_set == SEALED_UNTIL_FREEZE:
+        _validated_freeze()
+    return None
+
+
+def require_tau_s(model_ref, evaluation_set: str, tau_s: float | None) -> None:
+    """Refuse a ``labels_sukun`` arm decoded at a ``tau_s`` outside the freeze record.
+
+    Prereg §3 makes tau_s not tunable: the record's ``tau_s.value`` and ``tau_s.reported`` are
+    the only values a ``labels_sukun`` decode may use. Called after :func:`require_frozen`; it
+    does not change that function's signature (the guard's pinned parameters).
+    """
+    if tau_s is None or evaluation_set not in EVALUATION_SETS:
+        return
+    if _identity(model_ref) != "arm:labels_sukun":
+        return
+    record = _validated_freeze()
+    allowed = [record["tau_s"]["value"], *record["tau_s"]["reported"]]
+    if isinstance(tau_s, bool) or not isinstance(tau_s, (int, float)) or not any(
+        math.isclose(float(tau_s), float(value), rel_tol=1e-9, abs_tol=1e-12)
+        for value in allowed
+    ):
+        raise _defuse(
+            f"refusing to decode #346 arm labels_sukun ({model_ref}) on evaluation set "
+            f"{evaluation_set} at tau_s={tau_s}: the freeze records only tau_s {allowed}"
+        )

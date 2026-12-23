@@ -8,10 +8,11 @@ the labeller's frame CE including the omission rule). ``labels`` -- the 43-class
 -- is dropped by the owner (2026-12-07) and refused by name; ``ARM_TERMS`` keeps its entry for
 the format's locked tests.
 
-The files hold #345's pre-registration: ``label_ce_weight`` 0.25 and ``steps`` 15,040, the
-pre-registration's expected value. The final ``steps`` is min over both arms of
-floor(0.9 x 149,543 / tlog rows per step) from the non-provisional 600-step timings, set in
-the arm files before any full launch. A timing run (``--time-steps``) may stand provisional
+The files hold the final registered values: ``label_ce_weight`` 0.25 and ``steps`` 15,060, set
+from the non-provisional 600-step launch readout (``arm_timing/2026-12-23-launch``) as min
+over both arms of floor(0.9 x 149,543 / tlog rows per step). #345's pre-registration had
+planned 15,040 from the provisional timings; the final ``steps`` is the value in the arm files
+before any full launch. A timing run (``--time-steps``) may stand provisional
 values in for a null one, and its report carries the
 arm, a digest of the shared mechanics, the measured tlog rows per step, the walk it projects
 and the mean per-step KL/CE magnitudes #345 reads. A full launch reads that rate from its

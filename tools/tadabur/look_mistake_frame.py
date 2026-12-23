@@ -168,14 +168,14 @@ def _margins(entry: Mapping) -> dict[int, float]:
     return {int(word): float(margin) for word, margin in entry["margins"].items()}
 
 
-def _requests(manifest: Mapping) -> list[dict]:
-    """One strict harness request per item, its margins as placed sites."""
+def _requests(manifest: Mapping, scorings: Sequence[mp.Scoring] = (mp.STRICT,)) -> list[dict]:
+    """One harness request per item, its margins as placed sites, under ``scorings``."""
     return [mp.request(
         mp.Item(str(entry["key"]), (), tuple(entry["checks"])),
         mp.Placement(int(entry["surah"]), int(entry["ayah"]), int(entry["start_word"]), {
             str(word): mp.MurajaSite(int(entry["surah"]), int(entry["ayah"]), word, None)
             for word in _margins(entry)}),
-        [mp.STRICT]) for entry in manifest["items"]]
+        list(scorings)) for entry in manifest["items"]]
 
 
 def replay(manifest: Mapping, *, harness: mp.Harness,

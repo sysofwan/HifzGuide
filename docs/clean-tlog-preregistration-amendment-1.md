@@ -83,8 +83,8 @@ converted.
   candidate − h448 from the clustered percentile bootstrap (parent §7).
 - **Bias.** This uses no arm output, so it cannot favour either arm. Stopping on a small SE slightly favours
   stopping after a run where h448's retention came out high. That makes candidate − h448 slightly harder to pass,
-  which is the safe direction for a ship guard. The p̃ floor, the 30 floor and at most about five looks keep it
-  small.
+  which is the safe direction for a ship guard. The p̃ floor and the 30 floor limit it. About five looks are expected, but that is a
+  planning estimate, not a cap.
 
 ## A4. #341 (G2, S4, X1): the margin follows the number of sites recorded
 
@@ -171,11 +171,14 @@ Every bar, margin rule, set and statistic of the parent is unchanged, except for
   base-only, P3.5), and show shards 0–19 apart. Those shards are the source of h448's init-calibration and
   validation windows (`exposure/h448.init_validation.shards.json`, membership uncertain). That exposure is shared by
   h448 and both arms, so it cannot favour an arm; it is stated beside every number.
-- **Check.** h448's decode must reproduce its committed commits at these sites (`ship_a/sites.jsonl`,
-  `h448_committed`). The line is not reported if it does not, or if a clip cannot be restaged with its committed
-  checksum. Nothing is substituted.
+- **Check.** At the 443 of the 473 sites with a committed h448 result (`ship_a/sites.jsonl`, `h448_committed`), h448's
+  decode must reproduce it. The other 30 sites (15 base-only, 15 P3.5) have no committed h448 result: they stay in the
+  lists, are decoded in the same run, and are shown apart, marked "h448 not checked against a committed result". The
+  line is not reported if the check fails, or if a clip cannot be restaged with its committed checksum. Nothing is
+  substituted.
 - **Reading.** Only two things are interpretable: the control-versus-labels+sukun comparison and the absolute
-  counts. The sites were drawn where h448 erred or flagged, so selection fixes h448's and base's columns. No
-  candidate − h448 difference is quoted. The audio is professional recitation and says nothing about G1. The line
+  counts. Selection biases the baseline columns, differently per selector: h448-drawn sites exist because h448 erred there,
+  base-only sites because base did, and P3.5 sites come from hand labels that need neither. No candidate − h448 or
+  candidate − base difference is quoted. The audio is professional recitation and says nothing about G1. The line
   cannot rescue or sink a row.
 - **Order.** These clips join the freeze guard's list (#348): no arm is decoded on them before the freeze.

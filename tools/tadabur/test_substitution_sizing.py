@@ -70,14 +70,49 @@ Committed outputs
   ``PIN_COMMIT``), ``provenance.json`` beside it (parents: base and h448 only), and
   ``docs/substitution-sizing.{md,json}``; the json is recomputable from the words with the functions
   above.
+
+Revision after review round 1 (corrections to the contract above; where they differ, this wins)
+* Eligibility is by **group index**. An exempt word (ayah-final, waqf sign, or the item's last graded
+  word) loses the group of its final consonant: the last row left after trailing connection rows
+  (a bare و run such as ``وو``, a ghunna run such as ``ںںں``) and madd/ghunna-marker rows are
+  trimmed. A trailing long-vowel row (``اا``) is itself the final consonant, so the haraka before it
+  stays. Muraja does emit errors at excluded final groups (the last-graded-word proxy and the
+  scorer's transcription end disagree), so the raw errors are kept apart (``tashkeel_errors``) and
+  both guard counts, ``swaps`` and ``drops``, hold **only errors on eligible groups**.
+* ``tashkeel_errors``: every tashkeel error of the kept grade as ``[expected mark name | None,
+  heard mark name | None, group_index]`` (``fatha``/``damma``/``kasra``/``sukun``), in the grade's
+  order, duplicates kept; ``tashkeel`` is its length.
+* ``slot_outcomes``: one ``{"group", "mark", "carrier", "outcome", "heard"}`` per eligible
+  fatha/damma/kasra group, ascending. ``carrier`` is true for a و ا ء ي row. ``outcome`` is
+  ``swapped`` (``heard`` another haraka), ``dropped`` (``heard`` None), ``other`` (``heard`` a sukun),
+  ``matched`` (no error, ``heard`` the mark) or ``unobserved`` (a carrier with no error: Muraja exempts a
+  drop there, so only "not swapped" is established; ``heard`` None). ``slots`` counts the outcomes by
+  mark; ``drop_slots`` counts the non-carrier ones.
+* ``drop_unit(expected)``: events are ``drops``, the denominator ``drop_slots``; swaps keep carriers.
+* ``require_grader_database(path)``: ``ValueError`` unless ``path`` is a verified grader database
+  (the one the harness opens). ``replay`` and ``build`` call it on the harness's database before any
+  grading, whatever the digest of the Python-side ``quran.db``.
+* ``paired_difference`` is ``None`` in ``se``, ``lower`` and ``upper`` (``point`` and ``discordant``
+  kept) when any bootstrap replicate has no denominator, never NaN or infinite.
+* ``guard(base, h448, unit, *, replicates=REPLICATES)``: the report's guard entry (``difference``,
+  ``h448_rate``, ``discordant``, ``se_look``, ``se_confirm``, ``m``, ``demoted``); ``demoted`` is true
+  whenever ``m`` or ``h448_rate`` is ``None``.
+* The report json has ``populations[pop]["paired"][scoring]`` = ``{"pairs": {label: difference},
+  "swaps": {label: difference}, "pooled_swaps": difference}`` for both scorings; the markdown lists
+  every one of them on a line naming the population, the scoring and the label (``pooled six`` for the
+  pooled swaps) as ``point [lower, upper]`` to two decimals, ``n/a`` when undefined. Neither file
+  holds a NaN or an infinity.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import json
 import math
+import re
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -97,6 +132,8 @@ from tadabur.substitution_sizing import (
     SEED,
     SWAPS,
     check_against_frame,
+    drop_unit,
+    guard,
     is_demoted,
     item_rows,
     lists_tashkeel_on_consonant_flagged,
@@ -108,6 +145,7 @@ from tadabur.substitution_sizing import (
     read_words,
     replay,
     require_commit,
+    require_grader_database,
     require_inputs,
     swap_unit,
     write_words,
@@ -153,6 +191,7 @@ def item(margins=("2", "3", "4", "5"), *, gating: bool = True) -> dict:
             "gating": gating, "margins": {word: 0.0 for word in margins}}
 
 
+LATER = {"word": 3, "quality": mp.CORRECT, "score": 0.5, "errors": []}
 PHONEMES = ["بَطَقَ", "وَيَمُ", "لَهُۥۥ", "بَسِمُ", "تَاا", "كَتَبَ", "سَمِعَ", "قَالَ"]
 PLAIN = ["بَ", "سِ", "مُ"]
 
@@ -235,10 +274,11 @@ def test_a_pending_word_and_a_word_the_result_lacks_are_ungraded_with_nothing_co
 
 # --- tashkeel: swaps, drops and what is neither ------------------------------------------------
 def test_a_slot_heard_as_another_haraka_is_a_swap_and_heard_as_nothing_is_a_drop():
-    errors = [tashkeel(FATHA, KASRA, 2), tashkeel(DAMMA, None, 3), tashkeel(KASRA, FATHA, 5)]
-    (row, *_) = rows_of_item(item(), {"final": [final(2, mp.TASHKEEL_ERROR, errors)]})
-    assert sorted(row["swaps"]) == [["fatha", "kasra", 2], ["kasra", "fatha", 5]]
-    assert row["drops"] == [["damma", 3]]
+    errors = [tashkeel(FATHA, KASRA, 0), tashkeel(DAMMA, None, 1), tashkeel(KASRA, FATHA, 2)]
+    (row, *_) = rows_of_item(item(("2", "3")), {"final": [final(2, mp.TASHKEEL_ERROR, errors), LATER]},
+                             rows={2: ["بَ", "سُ", "مِ", "هَ"]})
+    assert sorted(row["swaps"]) == [["fatha", "kasra", 0], ["kasra", "fatha", 2]]
+    assert row["drops"] == [["damma", 1]]
     assert row["tashkeel"] == 3
 
 
@@ -258,15 +298,15 @@ def test_a_mushaf_sukun_heard_as_a_haraka_is_not_one_of_the_six_swaps():
 
 
 def test_one_slot_listed_twice_is_one_event():
-    errors = [tashkeel(FATHA, KASRA, 2), tashkeel(FATHA, KASRA, 2)]
-    (row, *_) = rows_of_item(item(), {"final": [final(2, mp.TASHKEEL_ERROR, errors)]})
-    assert row["swaps"] == [["fatha", "kasra", 2]]
+    errors = [tashkeel(KASRA, FATHA, 1), tashkeel(KASRA, FATHA, 1)]
+    (row, *_) = rows_of_item(item(("2", "3")), {"final": [final(2, mp.TASHKEEL_ERROR, errors), LATER]})
+    assert row["swaps"] == [["kasra", "fatha", 1]]
     assert row["tashkeel"] == 2
 
 
 def test_tashkeel_errors_are_read_off_a_consonant_flagged_word_too():
     errors = [mismatch("ب", "م", 0), tashkeel(DAMMA, FATHA, 2)]
-    (row, *_) = rows_of_item(item(), {"final": [final(2, mp.MINOR, errors)]})
+    (row, *_) = rows_of_item(item(("2", "3")), {"final": [final(2, mp.MINOR, errors), LATER]})
     assert row["causes"] == ["other_consonant"]
     assert row["swaps"] == [["damma", "fatha", 2]]
     assert row["tashkeel"] == 1
@@ -310,21 +350,107 @@ def test_an_ayah_final_word_loses_its_final_consonants_slot():
         {"fatha": 1, "damma": 1, "kasra": 1}, {"fatha": 1, "damma": 0, "kasra": 1}]
 
 
-def test_a_swap_on_the_final_row_is_still_an_event():
-    """Muraja emits no wrong-haraka error at an exempt slot, so numerators are never filtered."""
-    result = {"final": [final(2, mp.TASHKEEL_ERROR, [tashkeel(DAMMA, FATHA, 2)])]}
-    (row, *_) = rows_of_item(item(("2",)), result, rows={2: PLAIN})
-    assert row["swaps"] == [["damma", "fatha", 2]]
+def test_a_swap_or_drop_on_the_excluded_final_group_is_kept_raw_and_is_no_event():
+    """Muraja does emit errors at a group the denominator excludes (the last-graded-word proxy and
+    the scorer's transcription end disagree), so the raw errors are kept apart and neither guard
+    count holds an event without an eligible slot."""
+    errors = [tashkeel(DAMMA, FATHA, 2), tashkeel(DAMMA, None, 2), tashkeel(FATHA, None, 0)]
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, errors)]}
+    (row,) = rows_of_item(item(("2",)), result, rows={2: PLAIN})
+    assert row["swaps"] == []
+    assert row["drops"] == [["fatha", 0]]
+    assert row["tashkeel_errors"] == [["damma", "fatha", 2], ["damma", None, 2], ["fatha", None, 0]]
+    assert row["slots"] == {"fatha": 1, "damma": 0, "kasra": 1}
+    assert [outcome["group"] for outcome in row["slot_outcomes"]] == [0, 1]
+
+
+@pytest.mark.parametrize("tail", ["وو", "ںںں"])
+def test_a_trailing_connection_group_is_trimmed_before_the_final_consonant_is_found(tail):
+    """10:10 word 7 (سَلَٰمٞۚ) ends ``مُ``, ``وو``: the scorer trims the connection sound, so ``مُ`` is
+    the final consonant and its damma slot is exempt."""
+    rows = {2: ["بَ", "مُ", tail]}
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, [tashkeel(DAMMA, FATHA, 1)])]}
+    (row,) = rows_of_item(item(("2",)), result, rows=rows, waqf={2})
+    assert row["slots"] == {"fatha": 1, "damma": 0, "kasra": 0}
+    assert row["swaps"] == []
+    assert row["tashkeel_errors"] == [["damma", "fatha", 1]]
+    # the same word, not exempt, keeps its damma slot and the event
+    (kept, *_) = rows_of_item(item(("2", "3")), {"final": [result["final"][0], LATER]}, rows=rows)
+    assert kept["slots"] == {"fatha": 1, "damma": 1, "kasra": 0}
+    assert kept["swaps"] == [["damma", "fatha", 1]]
+
+
+def test_a_trailing_long_vowel_row_is_the_final_consonant_so_the_haraka_before_it_stays():
+    rows = {2: ["بَ", "مَ", "اا"]}
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, [tashkeel(FATHA, KASRA, 1)])]}
+    (row,) = rows_of_item(item(("2",)), result, rows=rows)
+    assert row["slots"] == {"fatha": 2, "damma": 0, "kasra": 0}
+    assert row["swaps"] == [["fatha", "kasra", 1]]
+
+
+def test_the_raw_tashkeel_tuples_are_kept_in_the_grades_order_duplicates_included():
+    errors = [tashkeel(None, FATHA, 1), tashkeel(FATHA, SUKUN, 0), tashkeel(DAMMA, None, 2),
+              tashkeel(DAMMA, None, 2)]
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, errors), LATER, final(4, mp.PENDING, errors)]}
+    rows = rows_of_item(item(("2", "3", "4")), result)
+    assert rows[0]["tashkeel_errors"] == [
+        [None, "fatha", 1], ["fatha", "sukun", 0], ["damma", None, 2], ["damma", None, 2]]
+    assert rows[0]["tashkeel"] == 4
+    assert rows[1]["tashkeel_errors"] == [] == rows[2]["tashkeel_errors"]
+
+
+def test_each_eligible_slot_has_an_explicit_outcome_and_a_carrier_without_an_error_is_unobserved():
+    errors = [tashkeel(FATHA, KASRA, 1), tashkeel(KASRA, None, 2), tashkeel(DAMMA, SUKUN, 3)]
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, errors), LATER]}
+    (row, *_) = rows_of_item(item(("2", "3")), result, rows={2: ["وَ", "بَ", "سِ", "هُ", "مَ", "اا"]})
+    assert row["slot_outcomes"] == [
+        {"group": 0, "mark": "fatha", "carrier": True, "outcome": "unobserved", "heard": None},
+        {"group": 1, "mark": "fatha", "carrier": False, "outcome": "swapped", "heard": "kasra"},
+        {"group": 2, "mark": "kasra", "carrier": False, "outcome": "dropped", "heard": None},
+        {"group": 3, "mark": "damma", "carrier": False, "outcome": "other", "heard": "sukun"},
+        {"group": 4, "mark": "fatha", "carrier": False, "outcome": "matched", "heard": "fatha"},
+    ]
+    assert row["swaps"] == [["fatha", "kasra", 1]] and row["drops"] == [["kasra", 2]]
+
+
+def test_a_swap_on_a_carrier_is_an_observed_swap():
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, [tashkeel(FATHA, KASRA, 0)]), LATER]}
+    (row, *_) = rows_of_item(item(("2", "3")), result, rows={2: ["وَ", "بَ"]})
+    assert row["slot_outcomes"][0] == {
+        "group": 0, "mark": "fatha", "carrier": True, "outcome": "swapped", "heard": "kasra"}
+    assert row["swaps"] == [["fatha", "kasra", 0]]
+
+
+def test_the_slot_counts_are_the_outcomes_counted_and_an_ungraded_word_has_none():
+    result = {"final": [final(2, mp.CORRECT), LATER, final(4, mp.PENDING)]}
+    first, _, pending = rows_of_item(item(("2", "3", "4")), result, rows={2: ["وَ", "ءِ", "بَ", "سُ", "مَ"]})
+    assert first["slots"] == {"fatha": 3, "damma": 1, "kasra": 1}
+    assert first["drop_slots"] == {"fatha": 2, "damma": 1, "kasra": 0}
+    outcomes = first["slot_outcomes"]
+    assert [o["mark"] for o in outcomes].count("fatha") == first["slots"]["fatha"]
+    assert sum(not o["carrier"] for o in outcomes if o["mark"] == "fatha") == first["drop_slots"]["fatha"]
+    assert pending["slot_outcomes"] == [] and pending["drop_slots"] == {"fatha": 0, "damma": 0, "kasra": 0}
+
+
+def test_a_carrier_stays_a_swap_slot_but_is_no_drop_slot_or_drop_event():
+    errors = [tashkeel(FATHA, None, 0), tashkeel(FATHA, None, 1)]
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, errors), LATER]}
+    (row, *_) = rows_of_item(item(("2", "3")), result, rows={2: ["وَ", "بَ", "مُ"]})
+    assert row["slots"]["fatha"] == 2 and row["drop_slots"]["fatha"] == 1
+    assert row["drops"] == [["fatha", 1]]
+    assert [e[:2] for e in row["tashkeel_errors"]] == [["fatha", None]] * 2
 
 
 # --- rates -------------------------------------------------------------------------------------
 def word(key="k", number=1, surah=1, *, graded=True, flagged=False, pairs=(), letters=None,
-         slots=None, swaps=(), drops=(), causes=(), tashkeel_errors=0, gating=True) -> dict:
+         slots=None, swaps=(), drops=(), causes=(), tashkeel_errors=0, gating=True,
+         drop_slots=None) -> dict:
     return {"key": key, "word": number, "surah": surah, "gating": gating, "graded": graded,
             "flagged": flagged, "causes": list(causes), "pairs": [list(p) for p in pairs],
             "letters": letters or {}, "tashkeel": tashkeel_errors,
             "swaps": [list(s) for s in swaps], "drops": [list(d) for d in drops],
-            "slots": slots or {"fatha": 0, "damma": 0, "kasra": 0}}
+            "slots": slots or {"fatha": 0, "damma": 0, "kasra": 0},
+            "drop_slots": drop_slots or {"fatha": 0, "damma": 0, "kasra": 0}}
 
 
 def test_the_directed_pairs_are_every_target_pair_both_ways():
@@ -382,6 +508,14 @@ def test_drops_and_ungraded_words_are_not_swaps_or_slots():
             word(number=2, graded=False, slots={"fatha": 5, "damma": 0, "kasra": 0},
                  swaps=[("fatha", "kasra", 1)])]
     assert rate(rows, POOLED_SWAPS) == {"events": 0, "denominator": 5, "per_1000": 0.0}
+
+
+def test_a_drop_rate_is_over_the_non_carrier_slots_while_a_swap_rate_keeps_the_carriers():
+    rows = [word(slots={"fatha": 4, "damma": 0, "kasra": 0}, drop_slots={"fatha": 2, "damma": 0, "kasra": 0},
+                 swaps=[("fatha", "kasra", 0)], drops=[("fatha", 1)])]
+    assert rate(rows, swap_unit("fatha", "kasra")) == {"events": 1, "denominator": 4, "per_1000": 250.0}
+    assert rate(rows, drop_unit("fatha")) == {"events": 1, "denominator": 2, "per_1000": 500.0}
+    assert rate(rows, drop_unit("damma")) == {"events": 0, "denominator": 0, "per_1000": None}
 
 
 # --- paired differences ------------------------------------------------------------------------
@@ -472,6 +606,41 @@ def test_a_difference_with_no_events_in_either_model_is_zero_and_does_not_raise(
     assert diff["point"] == 0.0 and diff["discordant"] == 0
 
 
+def sparse_rows() -> tuple[list, list]:
+    """Ten ط words in surah 1, all heard as ق by h448 only; surah 2 has no opportunity at all."""
+    base = [word("a", n, 1, letters={TA: 1}) for n in range(1, 11)]
+    h448 = [word("a", n, 1, letters={TA: 1}, pairs=[(TA, QAF)]) for n in range(1, 11)]
+    for rows in (base, h448):
+        rows += [word("b", n, 2) for n in range(1, 4)]
+    return base, h448
+
+
+def test_a_difference_with_an_undefined_replicate_publishes_no_uncertainty_not_nan_or_infinity():
+    base, h448 = sparse_rows()
+    diff = paired_difference(base, h448, pair_unit(TA, QAF), replicates=500)
+    assert diff == {"point": 1000.0, "lower": None, "upper": None, "se": None, "discordant": 10}
+    json.dumps(diff, allow_nan=False)
+
+
+def test_a_guard_whose_margin_is_undefined_is_reported_only_and_serialises():
+    base, h448 = sparse_rows()
+    entry = guard(base, h448, pair_unit(TA, QAF), replicates=500)
+    assert (entry["se_look"], entry["se_confirm"], entry["m"]) == (None, None, None)
+    assert entry["demoted"] is True
+    assert entry["discordant"] == 10 and entry["h448_rate"] == 1000.0
+    json.dumps(entry, allow_nan=False)
+
+
+def test_a_defined_guard_is_the_difference_its_projection_and_its_demotion():
+    base, h448 = surah_rows({1, 2, 3, 4, 5})
+    entry = guard(base, h448, pair_unit(TA, QAF), replicates=300)
+    assert entry["difference"] == paired_difference(base, h448, pair_unit(TA, QAF), replicates=300)
+    assert entry["se_look"] == entry["difference"]["se"] and entry["discordant"] == 20
+    assert entry["m"] == pytest.approx(margin(project_se(entry["se_look"])))
+    assert entry["h448_rate"] == 500.0
+    assert entry["demoted"] is is_demoted(entry["m"], 500.0, 20)
+
+
 # --- the guard arithmetic ----------------------------------------------------------------------
 def test_the_confirm_projection_and_the_margin_are_the_specs():
     assert CONFIRM_SCALE == pytest.approx(math.sqrt(2828 / 5428))
@@ -491,6 +660,12 @@ def test_the_confirm_projection_and_the_margin_are_the_specs():
 def test_a_guard_is_demoted_when_its_margin_exceeds_h448s_rate_or_few_units_differ(
         m, h448_rate, discordant, demoted):
     assert is_demoted(m, h448_rate, discordant) is demoted
+
+
+def test_an_undefined_margin_or_rate_demotes_the_guard_and_projects_to_none():
+    assert is_demoted(None, 5.0, 500) is True
+    assert is_demoted(1.0, None, 500) is True
+    assert project_se(None) is None and margin(None) is None
 
 
 # --- the allowlist -----------------------------------------------------------------------------
@@ -679,6 +854,52 @@ def test_every_word_replayed_at_028bc51_has_the_frames_graded_flagged_and_causes
     check_against_frame(replayed["strict"], frame, model)
 
 
+# --- the grader database ------------------------------------------------------------------------
+def installed_grader_databases() -> list[Path]:
+    return [Path(h.quran_db) for h in (REGRESSION_HARNESS, PIN_HARNESS) if h is not None]
+
+
+def test_the_grader_database_the_installed_harnesses_open_is_verified():
+    databases = installed_grader_databases()
+    if not databases:
+        pytest.skip("no Muraja harness is built here")
+    for database in databases:
+        require_grader_database(database)
+
+
+def test_a_file_that_is_not_the_verified_grader_database_is_refused(tmp_path):
+    other = tmp_path / "quran.db"
+    other.write_bytes(b"not a grader database")
+    with pytest.raises(ValueError):
+        require_grader_database(other)
+    with pytest.raises(ValueError):
+        require_grader_database(QURAN_DB)      # the pinned input is not the split the harness opens
+
+
+def test_a_tampered_copy_of_the_installed_grader_database_is_refused(tmp_path):
+    databases = installed_grader_databases()
+    if not databases:
+        pytest.skip("no Muraja harness is built here")
+    copy = tmp_path / "quran.db"
+    shutil.copy(databases[0], copy)
+    with sqlite3.connect(copy) as connection:
+        connection.execute("UPDATE ayahs SET phonemes = phonemes || 'x' WHERE surah = 1 AND ayah = 1")
+    with pytest.raises(ValueError):
+        require_grader_database(copy)
+
+
+@needs_pin_harness
+def test_a_harness_with_an_unverified_grader_database_is_refused_before_any_grading(
+        manifests, text, tmp_path):
+    """The pinned ``data/quran.db`` the Python side reads has the right digest (``text`` is built on
+    it); the database the harness binary opens must be verified on its own."""
+    other = tmp_path / "quran.db"
+    other.write_bytes(b"not a grader database")
+    unverified = dataclasses.replace(PIN_HARNESS, quran_db=other)
+    with pytest.raises(ValueError):
+        replay(slice_of(manifests["base"], every=4000), harness=unverified, text=text)
+
+
 # --- the committed words, provenance and report ------------------------------------------------
 @pytest.fixture(scope="module")
 def words() -> list[dict]:
@@ -784,3 +1005,168 @@ def test_the_guards_are_ta_as_qaf_and_the_pooled_swaps_with_their_margins(report
         assert entry["se_confirm"] == pytest.approx(project_se(entry["se_look"]))
         assert entry["m"] == pytest.approx(margin(entry["se_confirm"]))
         assert entry["demoted"] is is_demoted(entry["m"], entry["h448_rate"], entry["discordant"])
+
+
+# --- review round 1: the committed words keep their evidence and their counts follow it --------------
+HARAKAS = ("fatha", "damma", "kasra")
+
+
+def test_the_words_carry_the_raw_tashkeel_and_the_slot_outcomes(words):
+    assert all({"tashkeel_errors", "slot_outcomes", "drop_slots"} <= set(row) for row in words)
+
+
+def test_every_counted_swap_and_drop_sits_on_an_eligible_slot_and_the_slot_counts_follow_the_outcomes(
+        words):
+    for row in words:
+        outcomes = row["slot_outcomes"]
+        by_group = {outcome["group"]: outcome for outcome in outcomes}
+        assert len(by_group) == len(outcomes), row["key"]
+        assert row["tashkeel"] == len(row["tashkeel_errors"])
+        for mark in HARAKAS:
+            assert row["slots"][mark] == sum(o["mark"] == mark for o in outcomes)
+            assert row["drop_slots"][mark] == sum(o["mark"] == mark and not o["carrier"] for o in outcomes)
+        for mark, heard, group in row["swaps"]:
+            assert by_group[group]["outcome"] == "swapped"
+            assert (by_group[group]["mark"], by_group[group]["heard"]) == (mark, heard)
+        for mark, group in row["drops"]:
+            assert by_group[group]["outcome"] == "dropped" and not by_group[group]["carrier"]
+        assert len(row["swaps"]) == sum(o["outcome"] == "swapped" for o in outcomes)
+        assert len(row["drops"]) == sum(o["outcome"] == "dropped" for o in outcomes)
+        if not row["graded"]:
+            assert not outcomes and not row["tashkeel_errors"]
+
+
+def test_h448s_swap_at_the_excluded_final_group_of_2_8_is_raw_only(words):
+    (row,) = [r for r in words if (r["model"], r["scoring"], r["key"], r["word"]) ==
+              ("h448", "strict", "clean:clean-00053-of-00411:286", 8)]
+    assert ["fatha", "damma", 6] in row["tashkeel_errors"]
+    assert [swap for swap in row["swaps"] if swap[2] == 6] == []
+    assert 6 not in [outcome["group"] for outcome in row["slot_outcomes"]]
+
+
+def test_the_trailing_connection_group_of_10_10_word_7_does_not_hide_its_exempt_final_slot(words):
+    graded = [r for r in words if r["key"] == "clean:clean-00010-of-00411:777" and r["word"] == 7
+              and r["graded"]]
+    assert graded
+    assert all(row["slots"]["damma"] == 0 for row in graded)
+
+
+# --- review round 1: the report -----------------------------------------------------------------
+PAIR_LABELS = {f"{a}→{b}" for a, b in DIRECTED_PAIRS}
+SWAP_LABELS = {f"{a}→{b}" for a, b in SWAPS}
+DIFFERENCE_KEYS = {"point", "lower", "upper", "se", "discordant"}
+
+
+def unit_of(kind: str, label: str | None):
+    if kind == "pooled_swaps":
+        return POOLED_SWAPS
+    first, second = label.split("→")
+    return pair_unit(first, second) if kind == "pairs" else swap_unit(first, second)
+
+
+def recomputed_difference(words, population, scoring, kind, label):
+    base, h448 = (select(words, model, scoring, population) for model in ("base", "h448"))
+    return paired_difference(base, h448, unit_of(kind, label))
+
+
+def test_the_report_pairs_every_reported_pair_and_swap_under_both_scorings_and_populations(report):
+    for population in POPULATIONS:
+        for scoring in SCORINGS:
+            cell = report["populations"][population]["paired"][scoring]
+            assert set(cell) == {"pairs", "swaps", "pooled_swaps"}
+            assert set(cell["pairs"]) == PAIR_LABELS and set(cell["swaps"]) == SWAP_LABELS
+            differences = [*cell["pairs"].values(), *cell["swaps"].values(), cell["pooled_swaps"]]
+            assert all(set(d) == DIFFERENCE_KEYS for d in differences)
+
+
+SAMPLED_CELLS = [
+    ("gating", "strict", "pairs", "ط→ق"),
+    ("gating", "shipped_default", "swaps", "fatha→kasra"),
+    ("frame", "shipped_default", "pooled_swaps", None),
+    ("frame", "strict", "pairs", "ق→ط"),
+]
+
+
+@pytest.mark.parametrize("population, scoring, kind, label", SAMPLED_CELLS)
+def test_a_paired_cell_is_the_h448_minus_base_difference_of_the_words(
+        report, words, population, scoring, kind, label):
+    cell = report["populations"][population]["paired"][scoring]
+    reported = cell[kind] if kind == "pooled_swaps" else cell[kind][label]
+    assert reported == recomputed_difference(words, population, scoring, kind, label)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("population", POPULATIONS)
+@pytest.mark.parametrize("scoring", SCORINGS)
+def test_every_paired_cell_is_the_h448_minus_base_difference_of_the_words(
+        report, words, population, scoring):
+    cell = report["populations"][population]["paired"][scoring]
+    for label in sorted(PAIR_LABELS):
+        assert cell["pairs"][label] == recomputed_difference(words, population, scoring, "pairs", label)
+    for label in sorted(SWAP_LABELS):
+        assert cell["swaps"][label] == recomputed_difference(words, population, scoring, "swaps", label)
+    assert cell["pooled_swaps"] == recomputed_difference(words, population, scoring, "pooled_swaps", None)
+
+
+@pytest.mark.parametrize("population", POPULATIONS)
+def test_the_strict_guards_are_the_strict_paired_cells(report, population):
+    cell = report["populations"][population]
+    assert cell["guards"]["G8"]["difference"] == cell["paired"]["strict"]["pairs"]["ط→ق"]
+    assert cell["guards"]["G9"]["difference"] == cell["paired"]["strict"]["pooled_swaps"]
+
+
+def interval_text(difference: dict) -> str | None:
+    if any(difference[key] is None for key in ("point", "lower", "upper")):
+        return None
+    return f"{difference['point']:.2f} [{difference['lower']:.2f}, {difference['upper']:.2f}]"
+
+
+def test_the_markdown_lists_every_paired_difference_beside_its_population_scoring_and_label(report):
+    lines = [line for line in REPORT_MD.read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    for population in POPULATIONS:
+        for scoring in SCORINGS:
+            cell = report["populations"][population]["paired"][scoring]
+            cells = [*((label, d) for label, d in cell["pairs"].items()),
+                     *((label, d) for label, d in cell["swaps"].items()),
+                     ("pooled six", cell["pooled_swaps"])]
+            for label, difference in cells:
+                shown = interval_text(difference) or "n/a"
+                assert any(f"| {population} |" in line and f"| {scoring} |" in line
+                           and f"| {label} |" in line and shown in line for line in lines), \
+                    (population, scoring, label, shown)
+
+
+def test_the_report_holds_no_nan_or_infinity_in_either_file(report):
+    def refuse(constant):
+        raise AssertionError(f"{constant} in {REPORT_JSON}")
+
+    json.loads(REPORT_JSON.read_text(encoding="utf-8"), parse_constant=refuse)
+
+    def finite(value):
+        if isinstance(value, float):
+            assert math.isfinite(value)
+        elif isinstance(value, dict):
+            for item_ in value.values():
+                finite(item_)
+        elif isinstance(value, list):
+            for item_ in value:
+                finite(item_)
+
+    finite(report)
+    markdown = REPORT_MD.read_text(encoding="utf-8")
+    assert not re.search(r"\b(nan|inf|infinity)\b", markdown, re.IGNORECASE)
+
+
+def test_a_reported_drop_rate_leaves_the_carriers_out_while_the_swap_rates_keep_them(report, words):
+    cell = report["populations"]["gating"]["models"]["h448"]["strict"]
+    rows = select(words, "h448", "strict", "gating")
+    assert set(cell["drops"]) == set(HARAKAS)
+    for mark in HARAKAS:
+        assert cell["drops"][mark] == rate(rows, drop_unit(mark))
+    assert cell["drops"]["fatha"]["denominator"] < cell["swaps"]["fatha→kasra"]["denominator"]
+    assert cell["drops"]["kasra"]["denominator"] < cell["swaps"]["kasra→fatha"]["denominator"]
+
+
+def test_the_markdown_says_carriers_leave_the_drop_denominators_only():
+    lines = [line for line in REPORT_MD.read_text(encoding="utf-8").splitlines() if "و ا ء ي" in line]
+    assert lines and all("drop" in line for line in lines)

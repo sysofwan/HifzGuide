@@ -419,19 +419,22 @@ number this work is accountable for. See ADR-0010.
   changes labels and not data. The noise pool is verified against its committed SHAs
   (`training.augmentation.load_training_pool`); a missing one refuses with
   `python -m training.augmentation noise-pool`, the rebuild path.
-  Run `--time-steps 200` first: it writes `timing.json` (`steps`, `steps_per_s`, the projected
-  wall time, the arm, its `mechanics_sha256` and `code_sha`, tlog rows/step, the projected
-  walk, the mean per-step KL/CE `loss_magnitudes` including the per-term
-  `label_ce_sub|sukun|blank` means, and `loss_window_100_200` — the same means plus per-term
-  frame totals over timing steps 100–200, which #345 reads for the `label_ce_weight`
-  proposal) and no checkpoint. The launch readout for the fresh non-provisional 600-step
-  control/labels_sukun pair is
-  `(cd tools && python -m training.arm_timing_readout --launch ROOT)`; it refuses provisional
-  timings, mismatched seed/steps/mechanics/commit, or a label weight other than 0.25, and
-  renders validity, R-b, the control haraka rail, reported-only lines, launch steps and the
-  4–12 GPU-h budget. A full launch passes that report with `--timing` and refuses one measured for
-  another arm, other mechanics, or under provisional values, and a projected walk past the
-  labelled rows. Give the gate
+  A 200-step timing (`--time-steps 200`, the launcher's default) is a smoke check only, not
+  launch evidence: it writes `timing.json` (`steps`, `steps_per_s`, the projected wall time,
+  the arm, its `mechanics_sha256` and `code_sha`, tlog rows/step, the projected walk, the mean
+  per-step KL/CE `loss_magnitudes` including the per-term `label_ce_sub|sukun|blank` means, and
+  `loss_window_100_200` — the same means plus per-term frame totals over timing steps 100–200,
+  which #345 reads for the `label_ce_weight` proposal) and no checkpoint. For the registered
+  pair, run each arm for 600 steps (`--time-steps 600`, or `TIMING_STEPS=600` with the
+  launcher); the launch readout for the fresh non-provisional 600-step control/labels_sukun
+  pair is `(cd tools && python -m training.arm_timing_readout --launch ROOT)`; it refuses
+  provisional timings, mismatched seed/steps/mechanics/commit, or a label weight other than
+  0.25, and renders validity, R-b, the control haraka rail, reported-only lines, launch steps
+  and the 4–12 GPU-h budget. Before `full`, require a passing readout and set the final shared
+  steps (min over both arms of floor(0.9 × 149,543 / tlog rows per step) from the
+  non-provisional 600-step timings) in the arm files. A full launch passes that report with
+  `--timing` and refuses one measured for another arm, other mechanics, or under provisional
+  values, and a projected walk past the labelled rows. Give the gate
   its own scratch `--out-dir` — the timed prefix also writes the run's provenance,
   `run_config.json` and `metrics.jsonl`, which a real run must not share; a timing run
   refuses an output directory that already holds `metrics.jsonl`, `timing.json` or

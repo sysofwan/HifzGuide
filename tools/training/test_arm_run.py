@@ -161,17 +161,17 @@ def noise_pool(tmp_path, monkeypatch) -> Path:
 
 
 def _arm_files(tmp_path, *, steps=None, label_ce_weight=None, **overrides) -> tuple[Path, Path]:
-    """A copy of the committed arm files with this test's steps and weight, and a stand-in h448
-    checkpoint whose digest they name. Returns ``(arms_dir, h448)``."""
+    """A copy of the committed arm files with this test's steps and weight in both files (so a
+    populated control proves its weight does not reach ``TrainConfig`` and ``label_ce_weight=None``
+    keeps the control's null case), and a stand-in h448 checkpoint whose digest they name."""
     h448 = tmp_path / "h448.pt"
     h448.write_bytes(b"h448 stands in for the warm start")
     arms = tmp_path / "arms"
     arms.mkdir(exist_ok=True)
     for arm in ARMS:
         record = dict(arm_run.load_arm(arm))
-        record.update(steps=steps, init_sha256=sha256_file(h448), **overrides)
-        if arm == "labels_sukun":
-            record["label_ce_weight"] = label_ce_weight
+        record.update(steps=steps, label_ce_weight=label_ce_weight,
+                      init_sha256=sha256_file(h448), **overrides)
         (arms / f"{arm}.json").write_text(json.dumps(record), encoding="utf-8")
     return arms, h448
 

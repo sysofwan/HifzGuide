@@ -1,0 +1,23 @@
+{
+  "steps": 600,
+  "elapsed_s": 929.9571018218994,
+  "steps_per_s": 0.6451910510974397,
+  "projected_wall_s": 23310.924685668946,
+  "arm": "control",
+  "mechanics_sha256": "825dbe71fcb6e5319ada6e95c642e7417073a39cdeb29dc037b4e44ffe8da177",
+  "code_sha": "fd99163b7b3d0ba8a9a291b31051df4d0b704c78",
+  "tlog_rows_per_step": 8.936666666666667,
+  "projected_walk_rows": 134408,
+  "loss_magnitudes": {
+    "n_steps": 60,
+    "logit_loss": 0.6489918333333332,
+    "kl_tlog": 0.7510394026835759,
+    "kl_tadabur": 0.26833663508296013
+  },
+  "loss_window_100_200": {
+    "n_steps": 11,
+    "logit_loss": 0.6621300000000001,
+    "kl_tlog": 0.786782519383864,
+    "kl_tadabur": 0.25398027761416003
+  }
+}

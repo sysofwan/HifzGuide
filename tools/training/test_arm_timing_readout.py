@@ -19,6 +19,8 @@ from training import arm_timing_readout as readout
 
 ROOT = Path(__file__).resolve().parent / "arm_timing" / "2026-12-18"
 ROOT_600 = ROOT.parent / "2026-12-18-600"
+ROOT_LAUNCH = ROOT.parent / "2026-12-23-launch"
+ARMS_DIR = Path(__file__).resolve().parent / "arms"
 W05 = readout.ARM_W05
 W025 = readout.ARM_W025
 
@@ -244,6 +246,27 @@ def test_the_600_readout_is_the_rendering_of_the_committed_records():
     assert readout.render_readout(ROOT_600) == (
         ROOT_600 / "readout.md"
     ).read_text(encoding="utf-8")
+
+
+def test_the_launch_readout_is_the_rendering_of_the_committed_records():
+    assert readout.render_launch_readout(ROOT_LAUNCH).encode("utf-8") == (
+        ROOT_LAUNCH / "readout.md"
+    ).read_bytes()
+
+
+def test_the_arm_steps_are_the_launch_readout_step_cap():
+    caps = []
+    for arm in readout.LAUNCH_ARMS:
+        timing = json.loads(
+            (ROOT_LAUNCH / arm / "timing.json").read_text(encoding="utf-8"))
+        caps.append(math.floor(
+            0.9 * readout.LABELLED_WALK_ROWS / timing["tlog_rows_per_step"]))
+    expected = min(caps)
+    assert expected == 15_060
+    for arm in readout.LAUNCH_ARMS:
+        record = json.loads(
+            (ARMS_DIR / f"{arm}.json").read_text(encoding="utf-8"))
+        assert record["steps"] == expected
 
 
 def _assert_summary_row(text: str, weight: str, labels_rows: list[dict],

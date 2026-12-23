@@ -2,18 +2,23 @@
 # issue-346-arms.sh — #346: cuda-dev launcher for the clean-tlog training arms.
 #
 # Mac side, from the worktree root:
-#   ARM=control scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
-#   ARM=labels_sukun [PROVISIONAL_LABEL_CE_WEIGHT=W] scripts/issue-346-arms.sh timing \
+#   TIMING_STEPS=600 ARM=control scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
+#   TIMING_STEPS=600 ARM=labels_sukun scripts/issue-346-arms.sh timing \
 #       [launch|check|fetch DIR]
 #   ARM=control scripts/issue-346-arms.sh full [launch|check|fetch DIR]
 #
 # `ARM` selects the arm (`control` or `labels_sukun`; `training.arm_run` refuses dropped and
-# unknown arms). `timing` runs the 200-step timing gate (`--time-steps`), writing timing.json
-# and no checkpoint; it passes `--provisional-steps` / `--provisional-label-ce-weight` only
-# for the fields still null in the selected arm file, so once #345 registers them the timing
-# report is non-provisional and licenses `full`. `full` is a launch path for the full arm
-# once #345 registers `steps` and `label_ce_weight` in the arm file: it never passes the
-# timing run's provisional flags, so arm_run refuses it until then. Both stage this branch as
+# unknown arms). `timing` runs `TIMING_STEPS` steps (default 200), writing timing.json and no
+# checkpoint; it passes `--provisional-steps` / `--provisional-label-ce-weight` only for a
+# field that is null in the selected arm file, so with the arm files' final registered
+# values (steps 15,060 from the 2026-12-23 launch readout; label_ce_weight 0.25) the report is
+# non-provisional. A 200-step run is a smoke check only, not launch evidence: for the
+# registered pair run each arm with `TIMING_STEPS=600`, require a passing
+# `training.arm_timing_readout --launch ROOT`, and set the final shared steps (min over both
+# arms of floor(0.9 x 149,543 / tlog rows per step) from the non-provisional 600-step timings)
+# in the arm files before `full`. `full` is a launch path for the full arm once `steps` and
+# `label_ce_weight` are filled in the arm file: it never passes the timing run's provisional
+# flags, so arm_run refuses a null one. Both stage this branch as
 # a bundle on cuda-dev, hold /root/scratch/gpu.lock and run detached under setsid, so the job
 # survives the ssh session. Each launch gets its own run directory (`runs/<run-id>/` for the
 # checkout, runner script, log and done markers) and publishes `jobs/<job>.record` with the
@@ -85,10 +90,11 @@ remote() { ssh -n "$HOST" "$@"; }
 
 usage() {
   cat >&2 <<'USAGE'
-usage: ARM=control scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
-       ARM=labels_sukun [PROVISIONAL_LABEL_CE_WEIGHT=W] \
-           scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
+usage: TIMING_STEPS=600 ARM=control scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
+       TIMING_STEPS=600 ARM=labels_sukun scripts/issue-346-arms.sh timing [launch|check|fetch DIR]
        ARM=control scripts/issue-346-arms.sh full [launch|check|fetch DIR]
+
+TIMING_STEPS defaults to 200, a smoke check; 600 is the registered timing pair's launch evidence.
 USAGE
   exit 2
 }

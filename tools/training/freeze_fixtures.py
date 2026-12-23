@@ -1,18 +1,32 @@
 """A complete, valid ``clean-tlog-freeze/1`` record, for the freeze tests (#348).
 
-Test support, not production code: it spells out every key architect r24 §1 lists, with
-placeholder values, so ``test_freeze_record`` (the schema) and ``test_freeze_guard`` (the guard)
-start from one record that ``training.freeze_record.validate`` must accept and then break one
-thing at a time. No number here is a bar, a margin or a measurement.
+Test support, not production code: it spells out every key architect r24 §1 and principal r11 §3
+list, with placeholder values, so ``test_freeze_record`` (the schema) and ``test_freeze_guard``
+(the guard) start from one record that ``training.freeze_record.validate`` must accept and then
+break one thing at a time. Every value obeys the signed rule identities of principal r11 §4
+(margins from SEs, ceilings from populations, demotion thresholds); each derived field is
+computed here by the same expression the identity states, so a validator comparing with
+``math.isclose`` accepts it. No number is a measurement.
 """
 
 from __future__ import annotations
+
+import math
 
 #: The pinned documents (SHA-256 of the committed files; the parent is the owner-signed draft).
 PREREGISTRATION_SHA256 = "b76f0b1b10128c2f87c4762a0b50ed76eaa00edba21a7e3b1203a5bc553f6615"
 AMENDMENT_1_SHA256 = "52eea09a6308927cd80da2c5386791067ff3c097b72244005591eaae0faf01b6"
 SIGNED_PARENT_SHA256 = "66517f716f1ef55690c5ed966a19a56e3b56d4ab029591506ee4ff710cfda63e"
 H448_SHA256 = "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a"
+#: Amendment 1 A8: the SHA-256 of each list's sorted site ids joined by newlines.
+A8_DIGESTS = {
+    "letter_swap": "0da76bdcdbb7da5fdb32252145f4b20b39f368c7c294f485c7714f19d22fc23f",
+    "shaddah_not_prescribed": "691dc4ef3cf9ea596e20e0ff714c61a55b236474aee6cbe976e376de406b3328",
+    "mushaf_letter": "05bc1986fae6fc54b20d30ef29085e51cd203e35222818854ae3b75498bc486d",
+    "shaddah_as_prescribed": "da48d572eac3fa090e936b5fd0d822f13c18b4d60f59f4f970c82b1f197f2eb5",
+}
+#: ``training/arms/*.json``'s ``steps``: what both keepers registered.
+ARM_STEPS = 15060
 
 #: Every name ``inputs`` must carry, each ``{"path": ..., "sha256": ...}``.
 INPUT_NAMES = (
@@ -20,14 +34,20 @@ INPUT_NAMES = (
     "dial_manifest_base_look", "dial_manifest_h448_look",
     "substitution_sizing_words", "substitution_sizing_json",
     "look_mistake_key", "look_mistake_draw", "look_mistake_allocation", "look_mistake_order",
-    "look_mistake_verdicts", "deliberate_sites", "deliberate_take_log",
+    "look_mistake_verdicts", "look_mistake_frame", "look_mistake_snips", "look_mistake_worklist",
+    "deliberate_sites", "deliberate_take_log",
     "deliberate_takes_provenance", "deliberate_decodes_base", "deliberate_decodes_h448",
     "truth_panel_worklist", "truth_panel_draw", "truth_panel_verdicts",
     "qdat_worklist", "qdat_decodes_base", "qdat_decodes_h448",
-    "ship_a_worklist", "listening_verdicts", "exclusion_verdicts",
+    "ship_a_worklist", "ship_a_sites", "ship_a_waqf_guard", "ship_a_onset_guard",
+    "staged_audio_clips", "listening_verdicts", "exclusion_verdicts",
     "exposure_registry", "plant_pairs", "arm_log_control", "arm_log_labels_sukun",
+    "arm_file_control", "arm_file_labels_sukun", "label_set_manifest", "x2_text_prior_references",
+    "g1_power_record",
 )
-LIST_NAMES = ("letter_swap", "shaddah_not_prescribed", "mushaf_letter", "shaddah_as_prescribed")
+#: The decode fingerprints the freeze fixes, one per committed baseline decode set.
+DECODE_SETS = ("fresh_look", "deliberate_takes", "qdat")
+LIST_NAMES = tuple(A8_DIGESTS)
 BAR_NAMES = ("H1", "G1", "G2", "G3", "G6", "G8", "G9", "X1")
 
 
@@ -36,14 +56,31 @@ def _hex(char: str, length: int = 64) -> str:
 
 
 def _keeper(sha256: str, arm: str) -> dict:
-    return {"sha256": sha256, "step": 15060, "registered_steps": 15060, "weights": "ema",
-            "ema_decay": 0.999, "config_arm": arm}
+    return {"sha256": sha256, "step": ARM_STEPS, "registered_steps": ARM_STEPS, "weights": "ema",
+            "ema_decay": 0.999, "config_arm": arm, "completion_sha256": _hex("6"),
+            "run_config_sha256": _hex("7"), "provenance_sha256": _hex("8")}
+
+
+def hurdle(*, se_confirm_1: float = 0.01, h448_look_rate: float = 0.3, discordant: int = 100,
+           demoted: bool = False, demotion_reason: str | None = None) -> dict:
+    """A G8/G9 entry whose margin is ``3.6 x se_confirm_1`` (prereg §5)."""
+    return {"se_look": 0.01, "se_confirm_1": se_confirm_1, "margin": 3.6 * se_confirm_1,
+            "h448_look_rate": h448_look_rate, "discordant": discordant, "demoted": demoted,
+            "demotion_reason": demotion_reason, "p_pass": 0.9}
+
+
+def g2_and_s4(n: int, margin_pts: int) -> tuple[dict, dict]:
+    """The G2 and S4 entries for ``n`` mid-word sites (S4 mirrors G2's n; ceiling ``floor(0.05 n)``)."""
+    g2 = {"n_mid_word": n, "margin_pts": margin_pts, "planning_discordant_per_100": 40,
+          "p_pass": 0.9}
+    return g2, {"n": n, "ceiling_sites": math.floor(0.05 * n)}
 
 
 def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = _hex("d")) -> dict:
     """A fresh, mutable record that passes ``freeze_record.validate`` (the keepers' SHA-256 are
     arguments because the guard compares them with the checkpoint file's)."""
-    record = {
+    g2, s4 = g2_and_s4(100, -20)
+    return {
         "schema": "clean-tlog-freeze/1",
         "status": "complete",
         "frozen_on": "2026-12-24",
@@ -55,6 +92,7 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
         },
         "pins": {
             "muraja_commit": _hex("2", 40),
+            "muraja_regression_commit": "028bc51",
             "harness_binary_sha256": _hex("3"),
             "quran_db_sha256": _hex("4"),
             "base_model": {"hub_id": "obadx/muaalem-model-v3_2", "revision": _hex("5", 40)},
@@ -62,8 +100,21 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
         },
         "keepers": {"control": _keeper(control_sha256, "control"),
                     "labels_sukun": _keeper(labels_sukun_sha256, "labels_sukun")},
-        "inputs": {name: {"path": f"data/{name}.json", "sha256": _hex("a")}
-                   for name in INPUT_NAMES},
+        "inputs": {
+            **{name: {"path": f"data/{name}.json", "sha256": _hex("a")} for name in INPUT_NAMES},
+            # A directory is hashed by listing the files used.
+            "exposure_registry": {"path": "tools/tadabur/exposure", "sha256": _hex("a"),
+                                  "files": [{"path": "tools/tadabur/exposure/h448.json",
+                                             "sha256": _hex("9")}]},
+        },
+        "decode": {name: {"mode": "checks", "weights_dtype": "bf16", "batch_size": 16,
+                          "device_type": "cuda", "autocast": True} for name in DECODE_SETS},
+        "preconditions": {
+            "look_mistakes_sitting_last_commit": _hex("e", 40),
+            "deliberate_takes_sitting_last_commit": _hex("f", 40),
+            "no_arm_decoded_on_evaluation_audio": True,
+            "fresh_confirm_1_not_opened": True,
+        },
         "statistics": {
             "replicates": 10000,
             "seed": "clean-tlog-verdict-2026-12",
@@ -80,32 +131,26 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
         "h1": {"se_look": 0.01, "se_confirm_1_projected": 0.01, "bar_point": 0.80,
                "bar_upper": 1.00},
         "g1": {"cells": ["consonant", "shaddah", "skipped", "unrecorded"], "n": 100, "x": 50,
-               "se_bootstrap": 0.05, "se_binomial": 0.05, "se_used": 0.05, "p_10": 0.9,
-               "p_15": 0.9, "margin_pts": -10, "stop_reason": "power", "blocks": 2,
-               "owner_amendment": None},
-        "g2": {"n_mid_word": 100, "margin_pts": -20, "planning_discordant_per_100": 40,
-               "p_pass": 0.9},
-        "g3": {"gap_pts": 1.0, "se3": 0.5, "m3_pts": 1.0, "p_pass": 0.9},
-        "g6": {"se_per_1000": 1.0, "margin_per_1000": 2.0},
-        "g8": _hurdle(),
-        "g9": _hurdle(),
+               "se_bootstrap": 0.05, "se_binomial": 0.04, "se_used": 0.05, "p_10": 0.9,
+               "p_15": 0.95, "margin_pts": -10, "stop_reason": "power", "blocks": 2,
+               "listening_minutes": 120, "owner_amendment": None},
+        "g2": g2,
+        "g3": {"gap_pts": 1.0, "se3": 0.5, "m3_pts": 1.0 + 3.6 * 0.5, "p_pass": 0.9},
+        "g6": {"se_per_1000": 1.0, "margin_per_1000": 3.0 * 1.0},
+        "g8": hurdle(),
+        "g9": hurdle(),
         "x1": {"discordant_base_h448": 100, "k": 60, "p_pass": 0.9},
-        "s1": {"population_n": 100, "ceiling_items": [], "demoted": False},
-        "s3": {"unseen_slots": 100, "demoted": False},
-        "s4": {"n": 100, "ceiling_sites": []},
+        "s1": {"population_n": 100, "ceiling_items": math.floor(0.10 * 100), "demoted": False},
+        "s3": {"unseen_slots": 300, "demoted": False},
+        "s4": s4,
         "g7": {"seed": "clean-tlog-catch-loss-2026-12", "sample_size": 100,
                "excluded_words_from": ["truth_panel_verdicts", "look_mistake_verdicts"]},
         "flag_cause_split": {"other_consonant_only_share": 0.1, "tashkeel_only_share": 0.2,
                              "h448_only_words": 10, "h448_only_other_consonant_only": 2},
-        "a8": {"lists": {name: {"sha256": _hex("b"), "sites": 10, "clips": 9}
-                         for name in LIST_NAMES},
+        "a8": {"lists": {name: {"sha256": digest, "sites": 10, "clips": 9}
+                         for name, digest in A8_DIGESTS.items()},
                "h448_check_sites": 443},
-        "power": {"per_bar": {name: 0.9 for name in BAR_NAMES}, "product": 0.5},
+        "power": {"per_bar": {name: 0.9 for name in BAR_NAMES}, "product": 0.5,
+                  "h4": 0.8, "h5": 0.8},
         "remedies": [],
     }
-    return record
-
-
-def _hurdle() -> dict:
-    return {"se_look": 0.01, "se_confirm_1": 0.01, "margin": 0.02, "h448_look_rate": 0.3,
-            "discordant": 100, "demoted": False, "demotion_reason": None, "p_pass": 0.9}

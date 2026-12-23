@@ -427,11 +427,10 @@ def test_the_guard_names_every_evaluation_set_the_preregistration_lists():
     assert set(SETS) <= set(freeze_guard.EVALUATION_SETS)
 
 
-@pytest.mark.parametrize("arm", [*ARMS, None])
-def test_with_no_evaluation_set_the_load_is_what_it_always_was(tmp_path, arm):
-    """Training-time metrics and offline validation load arms and unknown files freely, with no
-    freeze doc anywhere: this is the real checkout, which has none."""
-    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm=arm)
+def test_with_no_evaluation_set_the_load_of_a_file_that_is_no_arm_is_what_it_always_was(tmp_path):
+    """Offline validation loads unknown files freely, with no freeze doc anywhere: this is the
+    real checkout, which has none. (A #346 arm no longer does: principal r11 §1, below.)"""
+    checkpoint = _checkpoint(tmp_path / "checkpoint.pt")
 
     assert _load(checkpoint, None).model_ref == str(checkpoint)
     assert dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32").model_ref == str(checkpoint)
@@ -445,8 +444,9 @@ def test_the_guard_takes_no_bypass():
     assert parameters["use_ema"].default is False
     load = inspect.signature(dc.Decoder.load).parameters
     assert load["evaluation_set"].default is None
+    assert load["non_evaluation"].default is None
     assert set(load) == {"model_ref", "device", "weights_dtype", "batch_size", "use_ema",
-                         "revision", "tau_s", "evaluation_set"}
+                         "revision", "tau_s", "evaluation_set", "non_evaluation"}
     decoders = inspect.signature(ed.load_decoders).parameters
     assert decoders["evaluation_set"].default is None
     assert set(decoders) == {"identity_path", "models", "evaluation_set"}
@@ -989,3 +989,163 @@ def test_ship_a_mining_scan_does_not_refuse_the_h448_baseline(
 
     with pytest.raises(FileNotFoundError):
         ship_a_mining.main()
+
+
+# =================================================================================================
+# Principal r11 §1: the loader refuses an arm by default. The guard was opt-in
+# (``evaluation_set=None`` skipped it), so a tool that never named a set could decode an arm's
+# intermediate step or live weights on evaluation audio. Now ``Decoder.load`` refuses a #346 arm
+# (read from the checkpoint's own config, as the guard does) when it is given no ``evaluation_set``,
+# unless the caller passes ``non_evaluation="<reason>"``: an explicit, non-empty claim that the
+# audio is no evaluation set. Giving both is a ``ValueError``. The refusal says "refusing", names
+# ``evaluation_set`` and ``non_evaluation``, and comes before any weight is loaded. A file that is
+# no arm (unknown, h448, a hub id) loads as before, whatever ``non_evaluation`` says.
+# =================================================================================================
+
+REASON = "training-time gate on held-out validation clips"
+
+
+@pytest.mark.parametrize("use_ema", [False, True])
+@pytest.mark.parametrize("arm", ARMS)
+def test_an_arm_is_refused_when_no_evaluation_set_and_no_reason_is_given(
+        tmp_path, repo, weights_must_not_load, arm, use_ema):
+    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm=arm, ema=True)
+
+    with pytest.raises(REFUSED, match="refusing") as refusal:
+        dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", use_ema=use_ema)
+    assert "evaluation_set" in str(refusal.value) and "non_evaluation" in str(refusal.value)
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_a_frozen_keeper_is_still_refused_with_no_evaluation_set(frozen, weights_must_not_load, arm):
+    with pytest.raises(REFUSED, match="refusing"):
+        dc.Decoder.load(getattr(frozen, arm), CPU, weights_dtype="fp32", use_ema=True)
+
+
+@pytest.mark.parametrize("use_ema", [False, True])
+@pytest.mark.parametrize("arm", ARMS)
+def test_an_arm_loads_for_non_evaluation_audio_with_an_explicit_reason(
+        tmp_path, repo, arm, use_ema):
+    """No freeze doc is needed: the reason is a claim about the audio, and the entry-point test
+    pins which modules may make it."""
+    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm=arm, ema=True)
+
+    decoder = dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", use_ema=use_ema,
+                              non_evaluation=REASON)
+
+    assert decoder.model_ref == str(checkpoint)
+
+
+@pytest.mark.parametrize("reason", ["", "   ", "\n"])
+def test_an_empty_reason_is_no_reason(tmp_path, repo, weights_must_not_load, reason):
+    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
+
+    with pytest.raises(REFUSED):
+        dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", non_evaluation=reason)
+
+
+def test_an_evaluation_set_and_a_non_evaluation_reason_together_are_contradictory(
+        tmp_path, frozen, weights_must_not_load):
+    with pytest.raises(ValueError):
+        dc.Decoder.load(frozen.control, CPU, weights_dtype="fp32", use_ema=True,
+                        evaluation_set="qdat", non_evaluation=REASON)
+    with pytest.raises(ValueError):
+        dc.Decoder.load(_checkpoint(tmp_path / "other.pt"), CPU, weights_dtype="fp32",
+                        evaluation_set="qdat", non_evaluation=REASON)
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"non_evaluation": REASON}])
+def test_a_file_that_is_no_arm_loads_with_no_evaluation_set_whatever_the_reason(tmp_path, kwargs):
+    checkpoint = _checkpoint(tmp_path / "unknown.pt")
+
+    assert dc.Decoder.load(checkpoint, CPU, weights_dtype="fp32", **kwargs).model_ref == str(
+        checkpoint)
+
+
+def test_a_non_evaluation_reason_does_not_unlock_an_evaluation_set_for_an_arm(
+        tmp_path, repo, keepers, weights_must_not_load):
+    """The reason is only for a load that names no set; a set always runs the guard."""
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(keepers.control, "qdat", use_ema=True)
+
+
+def test_load_decoders_refuses_an_arm_given_no_evaluation_set(
+        tmp_path, repo, keepers, weights_must_not_load):
+    identity = tmp_path / "arm.identity.json"
+
+    with pytest.raises(REFUSED, match="refusing"):
+        ed.load_decoders(lambda name: identity, {"arm": ed.ModelSpec(str(keepers.control))})
+
+    assert not identity.exists()
+
+
+# --- truth_baseline and haraka_gap reach the Ship A clips with a caller-chosen model -----------
+# Both decode clips of the A8 lists. Whatever they do instead (pass ``ship_a_clips``, or check the
+# identity themselves), a non-baseline must be refused before any weight is loaded, and the h448
+# baseline must still reach the loader.
+
+
+class Reached(Exception):
+    """The checkpoint loader was reached: the tool let the model through its own check."""
+
+
+@pytest.fixture
+def weights_reached(monkeypatch):
+    def reached(*args, **kwargs):
+        raise Reached
+
+    monkeypatch.setattr(dc, "load_student_from_checkpoint", reached)
+
+
+def _truth_baseline_decode(model_ref, tmp_path, **kwargs):
+    from training import truth_baseline as tb
+
+    store = tb.Store(tmp_path / "cache", {"spans": tb.SPANS}, lambda decoder, span: {})
+    items = {"site": SimpleNamespace(audio_sha256="0" * 64)}
+    return tb.update_cache(store, "model", str(model_ref), items, {}, tmp_path, **kwargs)
+
+
+def _haraka_gap_decode(model_ref, tmp_path):
+    from training import haraka_gap
+
+    return haraka_gap.decode_model("model", str(model_ref), [], tmp_path, tmp_path / "cache",
+                                   "cuda")
+
+
+DECODERS = {"truth_baseline": _truth_baseline_decode,
+            "haraka_gap": lambda ref, tmp_path, **_: _haraka_gap_decode(ref, tmp_path)}
+
+
+@pytest.mark.parametrize("tool", DECODERS)
+@pytest.mark.parametrize("arm", ARMS)
+def test_a_tool_that_reaches_the_ship_a_clips_refuses_an_arm_before_the_freeze(
+        tmp_path, repo, keepers, weights_must_not_load, tool, arm):
+    with pytest.raises(REFUSED, match="refusing"):
+        DECODERS[tool](getattr(keepers, arm), tmp_path)
+
+
+@pytest.mark.parametrize("tool", DECODERS)
+def test_a_tool_that_reaches_the_ship_a_clips_refuses_an_arm_on_a_live_weights_request(
+        tmp_path, repo, keepers, weights_must_not_load, tool):
+    """Neither a missing freeze nor a ``use_ema`` flag unlocks it before the freeze."""
+    kwargs = {"use_ema": True} if tool == "truth_baseline" else {}
+    with pytest.raises(REFUSED, match="refusing"):
+        DECODERS[tool](keepers.control, tmp_path, **kwargs)
+
+
+@pytest.mark.parametrize("tool", DECODERS)
+def test_a_tool_that_reaches_the_ship_a_clips_refuses_a_checkpoint_of_unknown_identity(
+        tmp_path, repo, weights_must_not_load, tool):
+    unknown = _checkpoint(tmp_path / "unknown.pt")
+
+    with pytest.raises(REFUSED, match="refusing"):
+        DECODERS[tool](unknown, tmp_path)
+
+
+@pytest.mark.parametrize("tool", DECODERS)
+def test_a_tool_that_reaches_the_ship_a_clips_still_decodes_with_h448(
+        tmp_path, repo, monkeypatch, weights_reached, tool):
+    h448 = _h448(tmp_path, monkeypatch)
+
+    with pytest.raises(Reached):
+        DECODERS[tool](h448, tmp_path)

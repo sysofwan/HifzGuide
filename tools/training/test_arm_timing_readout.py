@@ -249,9 +249,9 @@ def test_the_600_readout_is_the_rendering_of_the_committed_records():
 
 
 def test_the_launch_readout_is_the_rendering_of_the_committed_records():
-    assert readout.render_launch_readout(ROOT_LAUNCH) == (
+    assert readout.render_launch_readout(ROOT_LAUNCH).encode("utf-8") == (
         ROOT_LAUNCH / "readout.md"
-    ).read_text(encoding="utf-8")
+    ).read_bytes()
 
 
 def test_the_arm_steps_are_the_launch_readout_step_cap():

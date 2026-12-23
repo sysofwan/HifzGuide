@@ -33,12 +33,14 @@ Hand-written phonetizer-style strings, as in ``test_plant_sites``; the real-ayah
 from __future__ import annotations
 
 import dataclasses
+from collections import Counter
 
 import pytest
 
 from tadabur.deliberate_sites import (
     CAPS,
     COUNTS,
+    EXTENSIONS,
     FINAL_WASL,
     MID_WORD,
     SALT,
@@ -46,6 +48,7 @@ from tadabur.deliberate_sites import (
     Site,
     ayah_sites,
     build_site_list,
+    extend_sites,
     in_scope,
     select_sites,
     worklist,
@@ -93,6 +96,7 @@ def test_the_draw_is_salted_capped_and_sized_as_the_architect_fixed_it():
     assert STRATA == (MID_WORD, FINAL_WASL) == ("mid_word", "final_wasl")
     assert COUNTS == {MID_WORD: 100, FINAL_WASL: 10}
     assert CAPS == {MID_WORD: 5, FINAL_WASL: 2}
+    assert EXTENSIONS == {MID_WORD: (200, 6)}
 
 
 @pytest.mark.parametrize("surah, ayah, expected", [
@@ -273,6 +277,29 @@ def test_a_stratum_is_selected_from_its_own_sites_alone():
         == select_sites(_pool(), MID_WORD, count=3, cap=5)
 
 
+def test_extension_keeps_the_frozen_prefix_and_counts_it_against_the_cap():
+    pool = _pool()
+    chosen = select_sites(pool, MID_WORD, count=8, cap=2)
+    grown = extend_sites(chosen, pool, MID_WORD, count=12, cap=3)
+    assert grown[:8] == chosen
+    assert len(grown) == 12 and len({site.site_id for site in grown}) == 12
+    extended = grown[8:]
+    assert [rank(site.site_id, SALT) for site in extended] == sorted(
+        rank(site.site_id, SALT) for site in extended)
+    per_surah = {s: [c.surah for c in grown].count(s) for s in range(2, 7)}
+    assert max(per_surah.values()) <= 3
+    for cap in range(9, 13):
+        assert extend_sites(chosen, pool, MID_WORD, count=cap, cap=3)[:cap] \
+            == extend_sites(chosen, pool, MID_WORD, count=12, cap=3)[:cap]
+
+
+def test_extension_refuses_to_unseat_a_frozen_site():
+    pool = _pool()
+    chosen = select_sites(pool, MID_WORD, count=8, cap=2)
+    with pytest.raises(ValueError):
+        extend_sites(chosen, pool, MID_WORD, count=7, cap=3)
+
+
 # --- the alternation ----------------------------------------------------------------------
 
 
@@ -366,6 +393,46 @@ def test_the_draw_is_deterministic_and_extends_as_a_nested_prefix():
         short = [s for s in small.selected if s.stratum == stratum]
         long = [s for s in large.selected if s.stratum == stratum]
         assert long[:len(short)] == short
+
+
+def test_the_draw_extension_follows_the_first_draw_and_continues_the_original_cap():
+    ayat, text = _corpus()
+    base = build_site_list(ayat, _load(text), counts={MID_WORD: 8, FINAL_WASL: 3},
+                           caps={MID_WORD: 3, FINAL_WASL: 1})
+    grown = build_site_list(ayat, _load(text), counts={MID_WORD: 8, FINAL_WASL: 3},
+                            caps={MID_WORD: 3, FINAL_WASL: 1},
+                            extensions={MID_WORD: (16, 4)})
+    assert grown.selected[:len(base.selected)] == base.selected
+    pool = []
+    for surah, ayah in ayat:
+        loaded = text[(surah, ayah)]
+        if not in_scope(surah, ayah) or loaded is None:
+            continue
+        try:
+            sites = ayah_sites(surah, ayah, *loaded)
+        except ValueError:
+            continue
+        pool.extend(site for site in sites if site.stratum == MID_WORD)
+    cap3 = select_sites(pool, MID_WORD, len(pool), 3)
+    assert len(cap3) == 12
+    taken = {site.site_id for site in cap3}
+    per_surah = Counter(site.surah for site in cap3)
+    tail = []
+    for site in sorted((site for site in pool if site.site_id not in taken),
+                       key=lambda site: rank(site.site_id, SALT)):
+        if len(tail) == 4:
+            break
+        if per_surah[site.surah] >= 4:
+            continue
+        per_surah[site.surah] += 1
+        tail.append(site)
+    assert len(tail) == 4
+    assert grown.selected[len(base.selected):] == cap3[8:] + tail
+    assert grown.extensions == {MID_WORD: (16, 4)}
+    with pytest.raises(ValueError):
+        build_site_list(ayat, _load(text), counts={MID_WORD: 8, FINAL_WASL: 3},
+                        caps={MID_WORD: 3, FINAL_WASL: 1},
+                        extensions={MID_WORD: (5, 4)})
 
 
 def test_the_draw_names_its_sites_by_their_phonetizer_reference():

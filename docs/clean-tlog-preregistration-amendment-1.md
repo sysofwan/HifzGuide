@@ -4,9 +4,22 @@
 (`.orch/topics/clean-tlog/345-signed-2026-12-23.md`). It is committed with every owner value resolved as
 `docs/clean-tlog-preregistration.md` (`345-final.md`, SHA-256 `b76f0b1b10128c2f87c4762a0b50ed76eaa00edba21a7e3b1203a5bc553f6615`).
 The parent is not edited.
-**Status:** approved by the owner on 2026-12-23, including the reported line A8, before any arm was trained or decoded.
+**Status:** approved by the owner on 2026-12-23, including the reported line A8, before either full arm was trained and before any arm was decoded on an evaluation set.
 The owner first approved the stop rules of A3 and A4 in version 1, then this version 2, which folds in the principal's
 cross-check of the old listening sets and the code review of version 1. It changes nothing about training.
+**Drafted by:** architect r22 (v1), architect r23 (v2), from principal r10 §5–§6 and review round 1 (R1.1–R1.5).
+
+### What v2 changes from the approved v1
+
+| where | change | source | changes a bar? |
+|---|---|---|---|
+| A1 | `listening_session` split into three rows with corrected counts (70 kept real mistakes, not "very few"); round-3 catch-loss date 2026-11-02; plant exposure stated as inferred | principal r10 §6; R1.5 | no |
+| A2 | the catch-loss sets are out under the owner's rule of 2026-12-23, with the statistical reason kept | principal r10 §6 | no |
+| A3 | the 30-mistake minimum, x and n count only confirmed mistakes in G1's cells | principal r10 §5; R1.3 | no (closes a loophole) |
+| A3 | the freeze uses the listening stop's SE (the larger of two) for both G1 margin checks | R1.2 | **G1's margin choice only:** it can move G1 from −10 to −15, never the reverse |
+| A4 | the 200-site extension is specified exactly (cap 5 to site 197, cap 6 for 198–200) | R1.1 | no; thresholds unchanged |
+| A5 | the freeze also waits for the two arm keepers and every other §6 input | R1.4 | no |
+| A8 | **new:** a reported-only Ship A line on 473 old listening sites | principal r10 §6 | no; never a gate |
 
 ## A1. No earlier listening replaces #381 or #341 (record only, no rule change)
 

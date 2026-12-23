@@ -449,3 +449,29 @@ def test_an_assume_unchanged_freeze_file_edited_locally_is_refused(
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
         _load(checkpoint, "fresh.look")
+
+
+def test_a_checkpoint_whose_config_module_is_unavailable_has_an_unknown_identity(
+        tmp_path, repo, weights_must_not_load, monkeypatch):
+    import sys
+    import types
+
+    module_name = "producer_only_freeze_config"
+    module = types.ModuleType(module_name)
+
+    class ProducerConfig(dict):
+        pass
+
+    ProducerConfig.__module__ = module_name
+    ProducerConfig.__qualname__ = "ProducerConfig"
+    module.ProducerConfig = ProducerConfig
+    monkeypatch.setitem(sys.modules, module_name, module)
+    checkpoint = tmp_path / "checkpoint.pt"
+    torch.manual_seed(0)
+    state = {k: v.clone() for k, v in ds.build_student(SPEC).state_dict().items()}
+    torch.save({"config": ProducerConfig(preset=TINY), "student": state, "step": 5}, checkpoint)
+    monkeypatch.delitem(sys.modules, module_name)
+
+    with pytest.raises(REFUSED, match="identity") as refusal:
+        _load(checkpoint, "qdat")
+    assert FREEZE_NAME in str(refusal.value)

@@ -76,8 +76,8 @@ def _identity(model_ref) -> str:
             state = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
             config = state.get("config") if isinstance(state, dict) else None
             arm = config.get("arm") if isinstance(config, dict) else None
-        except (OSError, RuntimeError, ValueError, EOFError, pickle.UnpicklingError,
-                zipfile.BadZipFile):
+        except (OSError, RuntimeError, ValueError, EOFError, ImportError, AttributeError,
+                pickle.UnpicklingError, zipfile.BadZipFile):
             return "unknown"
         if arm is not None:
             return f"arm:{arm}" if isinstance(arm, str) and arm in _arm_names() else "unknown"

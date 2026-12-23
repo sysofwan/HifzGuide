@@ -51,7 +51,12 @@ LOGS=$ROOT/logs
 REPO=$ROOT/repo
 RUNS=$ROOT/runs
 VERDICTS=$ROOT/verdicts.jsonl
-AUDIT=$REPO/tools/tadabur/look_mistake
+# The draw directory to serve: the frozen pilot by default, or an extension's directory
+# (e.g. tools/tadabur/look_mistake/extension_1). PREVIOUS_WORKLIST marks an extension: align
+# only the ids it lacks, and build the snips from the pilot's word times plus the new ones.
+AUDIT=${AUDIT:-$REPO/tools/tadabur/look_mistake}
+PREVIOUS_WORKLIST=${PREVIOUS_WORKLIST:-}
+PREVIOUS_WORD_TIMES=${PREVIOUS_WORD_TIMES:-$RUNS/word_times.jsonl.gz}
 
 job=${1:-}
 action=${2:-}
@@ -67,17 +72,24 @@ command_for() {
     prepare)
       # One `&&` chain: a failed step stops the rest and its status is the runner's, so the
       # shared runner writes this job's exit file (a bare `|| exit` skips that write).
+      local align_extra="" times_out="$RUNS/word_times.jsonl.gz"
+      local build_times="'$RUNS/word_times.jsonl.gz'"
+      if [ -n "$PREVIOUS_WORKLIST" ]; then
+        align_extra="--previous-worklist '$PREVIOUS_WORKLIST'"
+        times_out="$RUNS/word_times.new.jsonl.gz"
+        build_times="'$PREVIOUS_WORD_TIMES' '$times_out'"
+      fi
       echo "mkdir -p '$RUNS' '$ROOT/wav' \
         && python -u -m tadabur.look_mistake_snips cache \
           --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
           --shard-cache '$SHARD_CACHE' \
         && flock '$GPU_LOCK' python -u -m tadabur.look_mistake_snips align \
           --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
-          --ident-dir '$IDENT_DIR' --clip-cache '$CLIP_CACHE' \
-          --out '$RUNS/word_times.jsonl.gz' \
+          --ident-dir '$IDENT_DIR' --clip-cache '$CLIP_CACHE' $align_extra \
+          --out '$times_out' \
         && python -u -m tadabur.look_mistake_snips build \
           --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
-          --word-times '$RUNS/word_times.jsonl.gz' \
+          --word-times $build_times \
           --out '$RUNS/snips.jsonl' --report '$RUNS/snips.report.json' \
         && python -u -m tadabur.look_mistake_snips stage \
           --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
@@ -96,7 +108,11 @@ fetch_into() {  # destination directory: this job's artifacts
     prepare)
       fetch_file "$RUNS/snips.jsonl" "$1"
       fetch_file "$RUNS/snips.report.json" "$1"
-      fetch_file "$RUNS/word_times.jsonl.gz" "$1" ;;
+      if [ -n "$PREVIOUS_WORKLIST" ]; then
+        fetch_file "$RUNS/word_times.new.jsonl.gz" "$1"
+      else
+        fetch_file "$RUNS/word_times.jsonl.gz" "$1"
+      fi ;;
     ui)
       fetch_file "$VERDICTS" "$1" ;;
   esac

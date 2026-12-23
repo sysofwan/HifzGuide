@@ -86,6 +86,11 @@ wandb/
 !tools/tadabur/look_mistake/worklist.jsonl
 !tools/tadabur/look_mistake/order.jsonl
 !tools/tadabur/look_mistake/verdicts.jsonl
+# The first nested-prefix extension block (#381): the 150 -> 195 draw, committed before any of
+# its words is served beside the frozen pilot.
+!tools/tadabur/look_mistake/extension_1/key.jsonl
+!tools/tadabur/look_mistake/extension_1/worklist.jsonl
+!tools/tadabur/look_mistake/extension_1/order.jsonl
 # The look-mistake sitting's rows (#380), written after it: the clean fine-tune's real-mistake
 # catch set, each row bound to its drawn word and provenance.
 !tools/tadabur/truth_sites/tlog_mistakes.jsonl

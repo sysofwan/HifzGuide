@@ -212,12 +212,14 @@ def _window_windows(worklist: Sequence[Mapping], keyed: Mapping[str, Mapping],
 
 
 def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: Path,
-          fresh_dir: Path | None = None) -> Path:
+          fresh_dir: Path | None = None, previous_worklist: Path | None = None) -> Path:
     """Align every drawn clip's window with the base teacher and write its word-time records.
 
     The identification tree must be the fresh producer's binding and each window must land on
     the draw's printed word (:func:`bound_ident_files`, :func:`_window_windows`); both checks
     run before the teacher is loaded, so a stale or shifted tree costs no GPU time.
+    ``previous_worklist`` skips the ids an earlier draw's worklist already aligned: an
+    extension aligns only its new rows.
     """
     from tadabur import tlog_eval_decode as ted
     from tadabur.tlog_pool import read_ident_tree
@@ -227,6 +229,12 @@ def align(*, worklist: Path, key: Path, ident_dir: Path, clip_cache: Path, out: 
     keyed = _by_id(_read_jsonl(Path(key)), "key")
     if set(keyed) != {row["id"] for row in rows}:
         raise ValueError("the worklist and the key do not pair up: the draw is not one")
+    if previous_worklist is not None:
+        previous = {row["id"] for row in _read_jsonl(Path(previous_worklist))}
+        unknown = sorted(previous - set(keyed))
+        if unknown:
+            raise ValueError(f"{previous_worklist} names ids the worklist lacks: {unknown[:3]}")
+        rows = [row for row in rows if row["id"] not in previous]
     bound_ident_files(Path(ident_dir), fresh_dir=fresh_dir)
     ident = read_ident_tree(ROLE, ident_dir=Path(ident_dir))
     windows = _window_windows(rows, keyed, ident, uthmani_words)
@@ -321,6 +329,8 @@ def build_parser() -> argparse.ArgumentParser:
                               help="the fresh slice whose provenance binds the ident tree "
                                    "(default: the committed fresh.look directory)")
     align_parser.add_argument("--clip-cache", type=Path, required=True)
+    align_parser.add_argument("--previous-worklist", type=Path, default=None,
+                              help="skip the ids this earlier worklist already aligned")
     align_parser.add_argument("--out", type=Path, required=True)
     align_parser.set_defaults(handler=align)
 

@@ -1,0 +1,50 @@
+{
+ "context_grades": [
+  {
+   "model": "h448",
+   "selector": false,
+   "sha256": "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a"
+  }
+ ],
+ "data_slices": [
+  {
+   "role": "fresh.look",
+   "rows": 9708
+  },
+  {
+   "path": "tools/tadabur/tlog/fresh/look.jsonl",
+   "sha256": "f2a1d977054b378897fb35b54988c20adf8c683ee5f655f5acef79671db3c42e"
+  }
+ ],
+ "kind": "label",
+ "label_files": [
+  {
+   "path": "tools/tadabur/look_mistake/frame.jsonl.gz",
+   "sha256": "23782c198c5a965d4ecf33c918c6ce595a5dccd9a6ed2f03b5df9a00480e4e73"
+  },
+  {
+   "path": "tools/tadabur/confidence_dial/base/manifest.json.gz",
+   "sha256": "99667a7d6b3046f98ef7250e45b5044338308cce69f36740f5023bcd9627b906"
+  },
+  {
+   "path": "tools/tadabur/confidence_dial/h448/manifest.json.gz",
+   "sha256": "5c4dcd4379fbe468b99f1c6ff35aaa434b7e40cc4eeb6fc24158cea95b167ddb"
+  }
+ ],
+ "parents": [
+  {
+   "hub_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+   "name": "muaalem-base",
+   "path": "obadx/muaalem-model-v3_2"
+  }
+ ],
+ "selector": {
+  "hub_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+  "model_ref": "obadx/muaalem-model-v3_2",
+  "models": [
+   "base"
+  ],
+  "scoring": "strict"
+ },
+ "source": "tlog"
+}

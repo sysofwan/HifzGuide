@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import shutil
 from argparse import Namespace
 from dataclasses import replace
 from itertools import islice
@@ -699,7 +700,7 @@ _REUSED_RECORDS = (dt.METRICS_FILENAME, dt.TIMING_FILENAME, dm.TLOG_RUN_LOG_NAME
 @pytest.mark.parametrize("arm", ARMS)
 @pytest.mark.parametrize("record", _REUSED_RECORDS)
 def test_a_timing_run_refuses_an_output_directory_an_earlier_run_wrote_to(
-        tmp_path, monkeypatch, launch, arm, record):
+        tmp_path, monkeypatch, launch, noise_pool, arm, record):
     run = tmp_path / "run"
     run.mkdir()
     (run / record).write_bytes(b"an earlier run's record")
@@ -714,6 +715,10 @@ def test_a_timing_run_refuses_an_output_directory_an_earlier_run_wrote_to(
     assert not (run / arm_run.FRAME_MANIFEST_NAME).exists()  # and before `build_config` wrote
     assert (run / record).read_bytes() == b"an earlier run's record"
 
-    (run / record).unlink()  # the same launch into a clean directory is not refused
-    _main(tmp_path, monkeypatch, arm, *extra, steps=None, ce=None, timing_rate=None)
+    # The same launch into a clean directory is not refused. It gets its own tmp directory: the
+    # refused launch already wrote its label set, and a label set is never overwritten.
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    shutil.copy(noise_pool, clean / "pool.npz")
+    _main(clean, monkeypatch, arm, *extra, steps=None, ce=None, timing_rate=None)
     assert len(launch.calls) == 1

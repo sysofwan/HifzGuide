@@ -224,3 +224,46 @@ def test_s1_engine_is_the_harness_and_nothing_else(engine):
     record["s1"]["engine"] = engine
 
     _refused(record, r"s1\.engine")
+
+
+# --- R1.1: G6's optional p_pass agrees with its bar power ------------------------------------------
+
+
+def test_an_absent_g6_p_pass_is_accepted():
+    record = fixtures.valid_record()
+    assert "p_pass" not in record["g6"]
+
+    _accepted(record)
+
+
+def test_a_g6_p_pass_matching_its_bar_power_is_accepted():
+    record = fixtures.valid_record()
+    record["g6"]["p_pass"] = record["power"]["per_bar"]["G6"]
+
+    _accepted(record)
+
+
+def test_a_g6_p_pass_that_disagrees_with_its_bar_power_is_refused():
+    record = fixtures.valid_record()
+    record["g6"]["p_pass"] = 0.1
+
+    _refused(record, r"power\.per_bar\.G6")
+
+
+def test_a_g6_p_pass_must_be_a_number():
+    record = fixtures.valid_record()
+    record["g6"]["p_pass"] = "0.9"
+
+    _refused(record, r"g6\.p_pass")
+
+
+# --- R1.2: the product comparison tolerates a provably different float ---------------------------
+
+
+def test_a_product_one_ulp_away_from_the_computed_one_is_accepted():
+    record = fixtures.valid_record()
+    expected = _product(record)
+    record["power"]["product"] = math.nextafter(expected, math.inf)
+
+    assert record["power"]["product"] != expected
+    _accepted(record)

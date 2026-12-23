@@ -492,6 +492,8 @@ def _check_g6(record: dict) -> None:
     section = _object(record["g6"], "g6", keys)
     for name in keys:
         _number(section[name], f"g6.{name}")
+    if "p_pass" in section:
+        _number(section["p_pass"], "g6.p_pass")
 
 
 def _check_hurdle(record: dict, bar: str) -> None:
@@ -796,6 +798,9 @@ def _check_power_and_a8_rules(record: dict) -> None:
         if not _close(record["power"]["per_bar"][bar], record[section_name]["p_pass"]):
             _fail(f"power.per_bar.{bar}",
                   f"must equal {section_name}.p_pass (one probability per bar)")
+    if "p_pass" in record["g6"] and not _close(record["power"]["per_bar"]["G6"],
+                                               record["g6"]["p_pass"]):
+        _fail("power.per_bar.G6", "must equal g6.p_pass when the record carries one")
     g1 = record["g1"]
     if g1["margin_pts"] == -10 and g1["p_10"] >= 0.85:
         canonical = g1["p_10"]

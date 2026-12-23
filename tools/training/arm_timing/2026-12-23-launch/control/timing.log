@@ -1,0 +1,81 @@
+Loading weights:   0%|          | 0/816 [00:00<?, ?it/s]Loading weights:  46%|████▌     | 372/816 [00:00<00:00, 3688.68it/s]Loading weights:  92%|█████████▏| 748/816 [00:00<00:00, 3703.46it/s]Loading weights: 100%|██████████| 816/816 [00:00<00:00, 3765.60it/s]
+[preflight] peak 11.05 GiB vs 15.0 GiB budget at batch 32 -- fits
+[setup] preset h448: StudentSpec(name='h448', hidden_size=448, intermediate_size=1792, num_attention_heads=7, num_hidden_layers=24, position_embeddings_type='rotary')
+[setup] arm control: terms none, 43-class head, label CE    off
+Loading weights:   0%|          | 0/816 [00:00<?, ?it/s]Loading weights: 100%|██████████| 816/816 [00:00<00:00, 9514.91it/s]
+[setup] teacher 605.8M (frozen, bf16) @ 01a1ef9fbe40d144ef845101e89ff924aed3fef5
+[setup] student 116.3M trainable
+[setup] projector 2.8M (training only)
+[init] warm-started from /root/scratch/issue-346-arms/inputs/h448/checkpoint.pt (its step 40000, weights=live); fresh optimiser and schedule
+[setup] weight averaging on, decay 0.999
+[augment] aug94-mixture-v2: 458 noise recordings, codec lags {'voip_8k_cutoff4000_20ms': 1.586288836555405, 'voip_12k_cutoff4000_20ms': 1.5909973840623537, 'voip_16k_cutoff4000_20ms': 1.5856337084680712}
+[data] streaming shards 21-38,40-57,59-76,78-95,97-114,116-133,135-152,154-171,173-190,192-209,211-228,230-247,249-266,268-285,287-304,306-323,325-342,344-361,363-380,382-384 (one shard per worker on disk), 28 monitoring-only val windows from --audio-root (never streamed)
+[data] mixed stream: every 32-window batch is 24 tlog + 8 Tadabur; tlog schedule a3cfc6433df5 (/root/scratch/issue-346-arms/control/runs/20261223T152136Z-33070/repo/tools/tadabur/tlog/training_schedule.v2.json), frame b55ea91f7189
+[training] 378540 rows, windows per clip: 3.3 at a 5.0 s window and a 2.5 s hop, 1247766 windows
+[    10/15040] loss 1.1568 kl 1.1568 feat    off ctc    off hard    off cos   off conf-agree 0.850 blank-margin +0.018 |g| 2.4 | tlog-kl 1.2054 tadabur-kl 1.0027 tlog-blank 0.707 tadabur-blank 0.678
+[    20/15040] loss 1.0785 kl 1.0785 feat    off ctc    off hard    off cos   off conf-agree 0.848 blank-margin -0.005 |g| 1.9 | tlog-kl 1.2403 tadabur-kl 0.5971 tlog-blank 0.701 tadabur-blank 0.699
+[    30/15040] loss 0.9185 kl 0.9185 feat    off ctc    off hard    off cos   off conf-agree 0.896 blank-margin -0.006 |g| 1.8 | tlog-kl 1.1429 tadabur-kl 0.2729 tlog-blank 0.691 tadabur-blank 0.630
+[    40/15040] loss 0.7966 kl 0.7966 feat    off ctc    off hard    off cos   off conf-agree 0.917 blank-margin -0.017 |g| 1.6 | tlog-kl 0.9142 tadabur-kl 0.4389 tlog-blank 0.717 tadabur-blank 0.664
+[    50/15040] loss 0.9772 kl 0.9772 feat    off ctc    off hard    off cos   off conf-agree 0.880 blank-margin -0.025 |g| 1.9 | tlog-kl 1.2211 tadabur-kl 0.2549 tlog-blank 0.667 tadabur-blank 0.639
+[    60/15040] loss 1.0971 kl 1.0971 feat    off ctc    off hard    off cos   off conf-agree 0.902 blank-margin -0.009 |g| 1.7 | tlog-kl 1.3554 tadabur-kl 0.3717 tlog-blank 0.686 tadabur-blank 0.584
+[    70/15040] loss 0.6019 kl 0.6019 feat    off ctc    off hard    off cos   off conf-agree 0.934 blank-margin -0.018 |g| 1.6 | tlog-kl 0.7081 tadabur-kl 0.2603 tlog-blank 0.682 tadabur-blank 0.689
+[    80/15040] loss 0.8349 kl 0.8349 feat    off ctc    off hard    off cos   off conf-agree 0.895 blank-margin -0.026 |g| 1.8 | tlog-kl 0.9784 tadabur-kl 0.4230 tlog-blank 0.665 tadabur-blank 0.563
+[augment] silent noise segment at (clean:clean-00355-of-00411, 186): 1 re-draw(s); this worker: 1 re-drawn, 0 left clean
+[    90/15040] loss 0.6546 kl 0.6546 feat    off ctc    off hard    off cos   off conf-agree 0.891 blank-margin -0.033 |g| 2.1 | tlog-kl 0.7937 tadabur-kl 0.1864 tlog-blank 0.611 tadabur-blank 0.619
+[   100/15040] loss 0.6652 kl 0.6652 feat    off ctc    off hard    off cos   off conf-agree 0.895 blank-margin -0.032 |g| 1.4 | tlog-kl 0.7957 tadabur-kl 0.2600 tlog-blank 0.652 tadabur-blank 0.635
+[   110/15040] loss 0.8641 kl 0.8641 feat    off ctc    off hard    off cos   off conf-agree 0.900 blank-margin -0.010 |g| 2.4 | tlog-kl 1.0098 tadabur-kl 0.3823 tlog-blank 0.646 tadabur-blank 0.642
+[   120/15040] loss 0.6629 kl 0.6629 feat    off ctc    off hard    off cos   off conf-agree 0.887 blank-margin -0.020 |g| 1.3 | tlog-kl 0.8176 tadabur-kl 0.1849 tlog-blank 0.682 tadabur-blank 0.641
+[   130/15040] loss 0.8597 kl 0.8597 feat    off ctc    off hard    off cos   off conf-agree 0.875 blank-margin -0.011 |g| 1.7 | tlog-kl 1.0868 tadabur-kl 0.1499 tlog-blank 0.666 tadabur-blank 0.630
+[   140/15040] loss 0.7906 kl 0.7906 feat    off ctc    off hard    off cos   off conf-agree 0.887 blank-margin -0.026 |g| 1.4 | tlog-kl 0.9931 tadabur-kl 0.1647 tlog-blank 0.648 tadabur-blank 0.640
+[   150/15040] loss 0.7077 kl 0.7077 feat    off ctc    off hard    off cos   off conf-agree 0.900 blank-margin -0.033 |g| 1.9 | tlog-kl 0.8107 tadabur-kl 0.3300 tlog-blank 0.652 tadabur-blank 0.655
+[   160/15040] loss 0.5070 kl 0.5070 feat    off ctc    off hard    off cos   off conf-agree 0.910 blank-margin -0.034 |g| 1.3 | tlog-kl 0.5346 tadabur-kl 0.3772 tlog-blank 0.655 tadabur-blank 0.708
+[   170/15040] loss 0.5951 kl 0.5951 feat    off ctc    off hard    off cos   off conf-agree 0.907 blank-margin -0.040 |g| 1.4 | tlog-kl 0.7224 tadabur-kl 0.1979 tlog-blank 0.657 tadabur-blank 0.605
+[   180/15040] loss 0.5592 kl 0.5592 feat    off ctc    off hard    off cos   off conf-agree 0.881 blank-margin -0.032 |g| 1.1 | tlog-kl 0.6490 tadabur-kl 0.2525 tlog-blank 0.665 tadabur-blank 0.666
+[   190/15040] loss 0.5185 kl 0.5185 feat    off ctc    off hard    off cos   off conf-agree 0.934 blank-margin -0.034 |g| 1.2 | tlog-kl 0.5690 tadabur-kl 0.3208 tlog-blank 0.603 tadabur-blank 0.614
+[   200/15040] loss 0.5534 kl 0.5534 feat    off ctc    off hard    off cos   off conf-agree 0.911 blank-margin -0.011 |g| 1.1 | tlog-kl 0.6659 tadabur-kl 0.1736 tlog-blank 0.638 tadabur-blank 0.648
+[   210/15040] loss 0.5628 kl 0.5628 feat    off ctc    off hard    off cos   off conf-agree 0.906 blank-margin -0.018 |g| 1.4 | tlog-kl 0.6387 tadabur-kl 0.2771 tlog-blank 0.674 tadabur-blank 0.667
+[   220/15040] loss 0.7672 kl 0.7672 feat    off ctc    off hard    off cos   off conf-agree 0.889 blank-margin -0.011 |g| 1.4 | tlog-kl 0.9060 tadabur-kl 0.3150 tlog-blank 0.703 tadabur-blank 0.629
+[   230/15040] loss 0.5796 kl 0.5796 feat    off ctc    off hard    off cos   off conf-agree 0.902 blank-margin -0.029 |g| 1.3 | tlog-kl 0.6540 tadabur-kl 0.3138 tlog-blank 0.658 tadabur-blank 0.612
+[   240/15040] loss 0.6443 kl 0.6443 feat    off ctc    off hard    off cos   off conf-agree 0.911 blank-margin -0.017 |g| 1.6 | tlog-kl 0.7643 tadabur-kl 0.2141 tlog-blank 0.691 tadabur-blank 0.654
+[   250/15040] loss 0.8536 kl 0.8536 feat    off ctc    off hard    off cos   off conf-agree 0.896 blank-margin -0.015 |g| 1.7 | tlog-kl 1.0358 tadabur-kl 0.2287 tlog-blank 0.634 tadabur-blank 0.642
+[   260/15040] loss 0.5417 kl 0.5417 feat    off ctc    off hard    off cos   off conf-agree 0.904 blank-margin -0.027 |g| 1.2 | tlog-kl 0.6161 tadabur-kl 0.2472 tlog-blank 0.618 tadabur-blank 0.672
+[   270/15040] loss 0.6868 kl 0.6868 feat    off ctc    off hard    off cos   off conf-agree 0.907 blank-margin -0.019 |g| 1.6 | tlog-kl 0.8471 tadabur-kl 0.1790 tlog-blank 0.716 tadabur-blank 0.627
+[   280/15040] loss 0.4442 kl 0.4442 feat    off ctc    off hard    off cos   off conf-agree 0.925 blank-margin -0.027 |g| 1.3 | tlog-kl 0.5102 tadabur-kl 0.1995 tlog-blank 0.689 tadabur-blank 0.652
+[   290/15040] loss 0.6160 kl 0.6160 feat    off ctc    off hard    off cos   off conf-agree 0.902 blank-margin -0.014 |g| 1.7 | tlog-kl 0.7213 tadabur-kl 0.2252 tlog-blank 0.677 tadabur-blank 0.639
+[   300/15040] loss 0.6816 kl 0.6816 feat    off ctc    off hard    off cos   off conf-agree 0.906 blank-margin -0.009 |g| 1.8 | tlog-kl 0.7591 tadabur-kl 0.3166 tlog-blank 0.634 tadabur-blank 0.638
+[   310/15040] loss 0.6020 kl 0.6020 feat    off ctc    off hard    off cos   off conf-agree 0.882 blank-margin -0.021 |g| 1.9 | tlog-kl 0.6964 tadabur-kl 0.1901 tlog-blank 0.674 tadabur-blank 0.622
+[   320/15040] loss 0.8226 kl 0.8226 feat    off ctc    off hard    off cos   off conf-agree 0.856 blank-margin -0.024 |g| 2.0 | tlog-kl 0.9770 tadabur-kl 0.1897 tlog-blank 0.679 tadabur-blank 0.653
+[   330/15040] loss 0.5125 kl 0.5125 feat    off ctc    off hard    off cos   off conf-agree 0.921 blank-margin -0.027 |g| 1.2 | tlog-kl 0.5963 tadabur-kl 0.1791 tlog-blank 0.638 tadabur-blank 0.681
+[   340/15040] loss 0.6392 kl 0.6392 feat    off ctc    off hard    off cos   off conf-agree 0.911 blank-margin -0.030 |g| 1.6 | tlog-kl 0.7274 tadabur-kl 0.2359 tlog-blank 0.619 tadabur-blank 0.629
+[   350/15040] loss 0.6487 kl 0.6487 feat    off ctc    off hard    off cos   off conf-agree 0.927 blank-margin -0.019 |g| 1.7 | tlog-kl 0.7606 tadabur-kl 0.2186 tlog-blank 0.660 tadabur-blank 0.609
+[   360/15040] loss 0.3514 kl 0.3514 feat    off ctc    off hard    off cos   off conf-agree 0.924 blank-margin -0.021 |g| 1.0 | tlog-kl 0.3620 tadabur-kl 0.2795 tlog-blank 0.642 tadabur-blank 0.664
+[   370/15040] loss 0.5052 kl 0.5052 feat    off ctc    off hard    off cos   off conf-agree 0.901 blank-margin -0.023 |g| 1.7 | tlog-kl 0.5703 tadabur-kl 0.1758 tlog-blank 0.633 tadabur-blank 0.614
+[   380/15040] loss 0.4897 kl 0.4897 feat    off ctc    off hard    off cos   off conf-agree 0.909 blank-margin -0.029 |g| 0.9 | tlog-kl 0.5765 tadabur-kl 0.1722 tlog-blank 0.650 tadabur-blank 0.657
+[   390/15040] loss 0.6907 kl 0.6907 feat    off ctc    off hard    off cos   off conf-agree 0.912 blank-margin -0.032 |g| 1.8 | tlog-kl 0.7367 tadabur-kl 0.3777 tlog-blank 0.664 tadabur-blank 0.603
+[   400/15040] loss 0.6581 kl 0.6581 feat    off ctc    off hard    off cos   off conf-agree 0.896 blank-margin -0.008 |g| 2.1 | tlog-kl 0.7618 tadabur-kl 0.1758 tlog-blank 0.726 tadabur-blank 0.652
+[   410/15040] loss 0.4255 kl 0.4255 feat    off ctc    off hard    off cos   off conf-agree 0.912 blank-margin -0.043 |g| 1.1 | tlog-kl 0.4859 tadabur-kl 0.1692 tlog-blank 0.603 tadabur-blank 0.637
+[   420/15040] loss 0.5299 kl 0.5299 feat    off ctc    off hard    off cos   off conf-agree 0.875 blank-margin -0.026 |g| 1.4 | tlog-kl 0.5719 tadabur-kl 0.2944 tlog-blank 0.642 tadabur-blank 0.683
+[   430/15040] loss 0.5587 kl 0.5587 feat    off ctc    off hard    off cos   off conf-agree 0.916 blank-margin -0.020 |g| 1.5 | tlog-kl 0.6209 tadabur-kl 0.2660 tlog-blank 0.690 tadabur-blank 0.648
+[   440/15040] loss 0.4717 kl 0.4717 feat    off ctc    off hard    off cos   off conf-agree 0.915 blank-margin -0.029 |g| 1.1 | tlog-kl 0.5182 tadabur-kl 0.2943 tlog-blank 0.682 tadabur-blank 0.563
+[   450/15040] loss 0.6300 kl 0.6300 feat    off ctc    off hard    off cos   off conf-agree 0.910 blank-margin -0.025 |g| 1.6 | tlog-kl 0.6567 tadabur-kl 0.3659 tlog-blank 0.644 tadabur-blank 0.674
+[   460/15040] loss 0.7235 kl 0.7236 feat    off ctc    off hard    off cos   off conf-agree 0.884 blank-margin -0.021 |g| 1.4 | tlog-kl 0.8785 tadabur-kl 0.1804 tlog-blank 0.701 tadabur-blank 0.637
+[   470/15040] loss 0.5076 kl 0.5076 feat    off ctc    off hard    off cos   off conf-agree 0.921 blank-margin -0.032 |g| 1.1 | tlog-kl 0.6101 tadabur-kl 0.1332 tlog-blank 0.692 tadabur-blank 0.672
+[   480/15040] loss 0.5851 kl 0.5851 feat    off ctc    off hard    off cos   off conf-agree 0.902 blank-margin -0.020 |g| 1.3 | tlog-kl 0.6713 tadabur-kl 0.2567 tlog-blank 0.691 tadabur-blank 0.628
+[   490/15040] loss 0.4223 kl 0.4223 feat    off ctc    off hard    off cos   off conf-agree 0.939 blank-margin -0.016 |g| 1.2 | tlog-kl 0.4936 tadabur-kl 0.1505 tlog-blank 0.728 tadabur-blank 0.661
+[   500/15040] loss 0.3782 kl 0.3782 feat    off ctc    off hard    off cos   off conf-agree 0.943 blank-margin -0.013 |g| 1.3 | tlog-kl 0.4124 tadabur-kl 0.1764 tlog-blank 0.694 tadabur-blank 0.661
+[   510/15040] loss 0.5615 kl 0.5615 feat    off ctc    off hard    off cos   off conf-agree 0.925 blank-margin -0.011 |g| 1.2 | tlog-kl 0.6800 tadabur-kl 0.1473 tlog-blank 0.728 tadabur-blank 0.627
+[data] exposure exclusion through shard 169 {'use': 'clean_tlog.training', 'excluded_reciters': 79, 'barred_recordings': 7268, 'rows_seen': 1000, 'rows_excluded': 8, 'excluded_by': {'decode_evalset.dev': 3, 'decode_evalset.legacy_stratified': 2, 'reciter': 3}}
+[   520/15040] loss 0.7162 kl 0.7163 feat    off ctc    off hard    off cos   off conf-agree 0.896 blank-margin -0.018 |g| 1.9 | tlog-kl 0.7985 tadabur-kl 0.2766 tlog-blank 0.717 tadabur-blank 0.619
+[   530/15040] loss 0.6514 kl 0.6514 feat    off ctc    off hard    off cos   off conf-agree 0.875 blank-margin -0.026 |g| 1.5 | tlog-kl 0.7380 tadabur-kl 0.2399 tlog-blank 0.663 tadabur-blank 0.610
+[   540/15040] loss 0.5496 kl 0.5496 feat    off ctc    off hard    off cos   off conf-agree 0.896 blank-margin -0.030 |g| 1.8 | tlog-kl 0.5702 tadabur-kl 0.2795 tlog-blank 0.628 tadabur-blank 0.673
+[   550/15040] loss 0.6994 kl 0.6994 feat    off ctc    off hard    off cos   off conf-agree 0.890 blank-margin -0.013 |g| 1.5 | tlog-kl 0.8027 tadabur-kl 0.2512 tlog-blank 0.632 tadabur-blank 0.603
+[   560/15040] loss 0.7195 kl 0.7196 feat    off ctc    off hard    off cos   off conf-agree 0.896 blank-margin -0.029 |g| 1.6 | tlog-kl 0.7965 tadabur-kl 0.3239 tlog-blank 0.635 tadabur-blank 0.666
+[   570/15040] loss 0.5093 kl 0.5093 feat    off ctc    off hard    off cos   off conf-agree 0.915 blank-margin -0.023 |g| 1.3 | tlog-kl 0.5622 tadabur-kl 0.2297 tlog-blank 0.675 tadabur-blank 0.637
+[   580/15040] loss 0.5605 kl 0.5605 feat    off ctc    off hard    off cos   off conf-agree 0.927 blank-margin -0.037 |g| 1.7 | tlog-kl 0.6353 tadabur-kl 0.2208 tlog-blank 0.711 tadabur-blank 0.656
+[   590/15040] loss 0.5899 kl 0.5899 feat    off ctc    off hard    off cos   off conf-agree 0.897 blank-margin -0.015 |g| 1.4 | tlog-kl 0.6463 tadabur-kl 0.2803 tlog-blank 0.664 tadabur-blank 0.618
+[   600/15040] loss 0.4522 kl 0.4522 feat    off ctc    off hard    off cos   off conf-agree 0.912 blank-margin -0.033 |g| 1.3 | tlog-kl 0.4819 tadabur-kl 0.2517 tlog-blank 0.690 tadabur-blank 0.661
+[timing] 600 steps in 930.0s = 0.645 steps/s -> 6.48h for 15040 steps
+[training] clean: 5353 rows, 5353 clips, 15093 windows, 43920.354 s of real audio
+[training] unclean: 9 rows, 9 clips, 31 windows, 85.652 s of real audio
+[data] tadabur: 1143 clips, 5319 windows, 14896.550 s of real audio
+[timing] 8.937 tlog rows/step -> 134,408 rows over 15,040 steps

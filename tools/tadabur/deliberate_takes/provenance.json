@@ -5,13 +5,16 @@
   },
   {
    "scope": "juz 1-3 (1:1-3:92) and juz 29-30 (67:1-114:6)"
+  },
+  {
+   "extension": "mid_word: cap 5 to exhaustion then cap 6, to 200 sites"
   }
  ],
  "kind": "deliberate-takes-site-list",
  "label_files": [
   {
    "path": "tools/tadabur/deliberate_takes/sites.jsonl",
-   "sha256": "0683bf792074a880f3af712500ee852a70725e2c27f1750e383018054dbabb4f"
+   "sha256": "a60d315c428d1f29f1a83ab10b0a32a802f618f42371d871966a427df5ac69e5"
   }
  ],
  "parents": [],

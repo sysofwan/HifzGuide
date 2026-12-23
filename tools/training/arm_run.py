@@ -8,8 +8,12 @@ the labeller's frame CE including the omission rule). ``labels`` -- the 43-class
 -- is dropped by the owner (2026-12-07) and refused by name; ``ARM_TERMS`` keeps its entry for
 the format's locked tests.
 
-``steps`` and ``label_ce_weight`` are null in the files: #345 pre-registers them. A timing run
-(``--time-steps``) may stand provisional values in for a null one, and its report carries the
+The files hold the final registered values: ``label_ce_weight`` 0.25 and ``steps`` 15,060, set
+from the non-provisional 600-step launch readout (``arm_timing/2026-12-23-launch``) as min
+over both arms of floor(0.9 x 149,543 / tlog rows per step). #345's pre-registration had
+planned 15,040 from the provisional timings; the final ``steps`` is the value in the arm files
+before any full launch. A timing run (``--time-steps``) may stand provisional
+values in for a null one, and its report carries the
 arm, a digest of the shared mechanics, the measured tlog rows per step, the walk it projects
 and the mean per-step KL/CE magnitudes #345 reads. A full launch reads that rate from its
 ``--timing`` report, refusing one measured for another arm, another mechanics digest or under
@@ -41,7 +45,7 @@ import torch
 
 from tadabur import exposure, tlog_schedule
 from tadabur.shard_reader import parse_shard_spec
-from tadabur.tlog_index import sha256_file
+from tadabur.tlog_index import head_sha, sha256_file
 from training import augmentation
 from training import distill_mixed
 from training import distill_train as dt
@@ -189,9 +193,11 @@ def build_config(
 ) -> dt.TrainConfig:
     """An arm file plus this machine's paths, with every guard a launch must pass.
 
-    The arm's own file is authoritative: a value #345 pre-registers stays null and the launch
-    refuses until it is filled (or a timing run stands a provisional value in, which
-    ``timing=False`` refuses). A full launch also needs the row rate its timing run measured
+    The arm's own file is authoritative: a null ``steps`` or, for a label arm,
+    ``label_ce_weight`` refuses the launch until it is filled (or a timing run stands a
+    provisional value in, which ``timing=False`` refuses). The control trains no label terms
+    and records no label CE weight, so its file's registered weight does not reach its config.
+    A full launch also needs the row rate its timing run measured
     and refuses a projection past :data:`WALK_MARGIN` of the walk; a timing run measures one,
     so the projection is checked only for a full launch. The frame manifest is written into
     ``out_dir`` here, so the run it certifies and the file it replays are the same object.
@@ -215,7 +221,7 @@ def build_config(
             "is a different experiment under the same name"
         )
 
-    weight = record["label_ce_weight"]
+    weight = record["label_ce_weight"] if labels_arm else None
     if labels_arm and weight is None:
         weight = provisional_label_ce_weight
     if labels_arm and weight is None:
@@ -483,6 +489,7 @@ def _record_timing(out_dir: Path, args: argparse.Namespace, config: dt.TrainConf
         )
     report["arm"] = args.arm
     report["mechanics_sha256"] = mechanics_digest(load_arm(args.arm))
+    report["code_sha"] = head_sha()
     report.update(walk_projection(rows_read, ran, config.steps))
     report["loss_magnitudes"] = _loss_magnitudes(out_dir)
     report["loss_window_100_200"] = _loss_window(out_dir)
@@ -537,6 +544,17 @@ def main(argv: list[str] | None = None) -> None:
                 "rows per step it measured"
             )
         tlog_rows_per_step = _timing_rate(args.timing, args.arm)
+
+    if args.time_steps:
+        for name in (dt.METRICS_FILENAME, dt.TIMING_FILENAME,
+                     distill_mixed.TLOG_RUN_LOG_NAME):
+            existing = args.out_dir / name
+            if existing.exists():
+                raise SystemExit(
+                    f"refusing to time into a reused output directory: {existing} already "
+                    "exists, and the metrics and consumed-keys logs are appended, so a "
+                    "second run would mix two runs' records. Start a fresh --out-dir."
+                )
 
     config = build_config(
         args.arm,

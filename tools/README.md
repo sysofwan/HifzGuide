@@ -384,7 +384,12 @@ number this work is accountable for. See ADR-0010.
   under `(split:shard_file, row)`, so a tlog draw cannot collide with a Tadabur row's; the
   stream stops when either side runs out and never emits a short or skewed batch.
   `per_source_stats` reports KL, blank ratios and the collapse margin per source from the same
-  weighted KL the step optimised. `distill_train --mix tlog=24,tadabur=8` builds it; a mixed
+  weighted KL the step optimised. `tlog_haraka_stats` is a sibling over the same logits: on
+  tlog frames whose teacher argmax is fatha, damma or kasra, it logs
+  `haraka_agreement_tlog` (student folded argmax is the same haraka),
+  `haraka_wrong_tlog` (a different haraka) and `haraka_frames_tlog` (eligible frame count);
+  blank, sukun and consonants are neither, and zero eligible frames logs null shares.
+  `distill_train --mix tlog=24,tadabur=8` builds it; a mixed
   run refuses `--resume`, because its consumed-keys log cannot be replayed without duplicating
   rows. `--tlog-after <committed keys>` starts the tlog walk past a prefix a later round
   continues from (round 3: `tadabur/tlog/consumed/consonant2.jsonl.gz`, the frozen schedule's
@@ -396,8 +401,12 @@ number this work is accountable for. See ADR-0010.
   tlog 24 + Tadabur 8, 2.56 s hop, lr/warmup/cooldown, EMA, `aug94-mixture-v2`, seed, teacher
   pin `01a1ef9`, h448 warm start, `clean_tlog.training`), not in flags. `distill_train.main`
   refuses a non-empty `--arm`: `arm_run` is the only launch path, so the arm file and its
-  guards cannot be bypassed. `steps` and `label_ce_weight` are null there until #345
-  pre-registers them, and a launch refuses while either is null. The owner dropped the
+  guards cannot be bypassed. Both arm files hold the final registered values:
+  `label_ce_weight` 0.25 and `steps` 15,060, set from the non-provisional 600-step launch
+  readout (`2026-12-23-launch`) as min over both arms of floor(0.9 × 149,543 / tlog rows
+  per step); #345's pre-registration planned 15,040 from the provisional timings. The weight
+  applies to the label arm only (the control records no label CE weight), and a launch
+  refuses while either field is null. The owner dropped the
   43-class labels-only arm: the driver refuses `labels` by name. Each arm warm-starts h448
   with the full-weight folded KL and, on the label arm, the labeller's frame CE over the tlog
   windows' `tlog-labels/1` records (`--label-set`,
@@ -410,15 +419,31 @@ number this work is accountable for. See ADR-0010.
   changes labels and not data. The noise pool is verified against its committed SHAs
   (`training.augmentation.load_training_pool`); a missing one refuses with
   `python -m training.augmentation noise-pool`, the rebuild path.
-  Run `--time-steps 200` first: it writes `timing.json` (`steps`, `steps_per_s`, the projected
-  wall time, the arm and its `mechanics_sha256`, tlog rows/step, the projected walk, the
-  mean per-step KL/CE `loss_magnitudes` including the per-term `label_ce_sub|sukun|blank`
-  means, and `loss_window_100_200` — the same means plus per-term frame totals over timing
-  steps 100–200, which #345 reads for the `label_ce_weight` proposal) and no checkpoint. A full launch passes that report with `--timing` and refuses one measured for
-  another arm, other mechanics, or under provisional values, and a projected walk past the
-  labelled rows. Give the gate
+  A 200-step timing (`--time-steps 200`, the launcher's default) is a smoke check only, not
+  launch evidence: it writes `timing.json` (`steps`, `steps_per_s`, the projected wall time,
+  the arm, its `mechanics_sha256` and `code_sha`, tlog rows/step, the projected walk, the mean
+  per-step KL/CE `loss_magnitudes` including the per-term `label_ce_sub|sukun|blank` means, and
+  `loss_window_100_200` — the same means plus per-term frame totals over timing steps 100–200,
+  which #345 reads for the `label_ce_weight` proposal) and no checkpoint. For the registered
+  pair, run each arm for 600 steps (`--time-steps 600`, or `TIMING_STEPS=600` with the
+  launcher); the launch readout for the fresh non-provisional 600-step control/labels_sukun
+  pair is `(cd tools && python -m training.arm_timing_readout --launch ROOT)`; it refuses
+  provisional timings, mismatched seed/steps/mechanics/commit, or a label weight other than
+  0.25, and renders validity, R-b, the control haraka rail, reported-only lines, launch steps
+  and the 4–12 GPU-h budget. Before `full`, require a passing readout and set the final shared
+  steps (min over both arms of floor(0.9 × 149,543 / tlog rows per step) from the
+  non-provisional 600-step timings) in the arm files. The paired readout is the
+  pre-launch decision; each full arm launch then takes its own arm's 600-step `timing.json` as
+  `--timing`, and refuses one measured for another arm, other mechanics, or under provisional
+  values, and a projected walk past the labelled rows. Give the gate
   its own scratch `--out-dir` — the timed prefix also writes the run's provenance,
-  `run_config.json` and `metrics.jsonl`, which a real run must not share. A 44-class
+  `run_config.json` and `metrics.jsonl`, which a real run must not share; a timing run
+  refuses an output directory that already holds `metrics.jsonl`, `timing.json` or
+  `tlog_consumed.jsonl.gz`, because those files are appended and the reporter reads the whole
+  file. The 600-step readout's control haraka stop rail passes when mean haraka agreement over
+  logged steps 500–600 is above its 10–100 mean or mean wrong-haraka share is below its
+  10–100 mean; missing values read NO DATA, never PASS, and provisional snapshots render no
+  haraka section. A 44-class
   checkpoint decodes through `Decoder.load(..., tau_s=...)`, the sukun gate the arm chose.
   The keeper is the **final step** (no "best" checkpoint): at most two rolling
   `checkpoint.step<N>.pt` snapshots stay, and

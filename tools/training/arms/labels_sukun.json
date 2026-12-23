@@ -18,6 +18,6 @@
   "exposure_use": "clean_tlog.training",
   "tlog_schedule_sha256": "a3cfc6433df57a87c1aa0afa390f8553b2ff693b36da0acada26e972711a9ea7",
   "walk_rows": 149543,
-  "steps": null,
-  "label_ce_weight": null
+  "steps": 15060,
+  "label_ce_weight": 0.25
 }

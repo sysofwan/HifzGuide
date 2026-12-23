@@ -21,15 +21,18 @@ other pipeline aligns against. Two strata, never pooled:
 
 The draw is fixed before any recording: a salted rank order (:func:`select_sites`), a cap per
 surah, and a count per stratum, so :func:`build_site_list` over the in-scope ayat is
-deterministic and extends as a nested prefix. :func:`worklist` lays the takes out per site,
-one correct and one drop, with which comes first alternating site by site (ADR-0006).
+deterministic and extends as a nested prefix. Amendment A4 (2026-12-23) extends ``mid_word``
+to 200 sites (:data:`EXTENSIONS`): the original cap 5 continues until every surah is full
+(site 197), then the rest are drawn at cap 6. The committed 110 rows stay an exact prefix and
+only ``mid_word`` grows. :func:`worklist` lays the takes out per site, one correct and one
+drop, with which comes first alternating site by site (ADR-0006).
 
 Usage (from ``tools/``)::
 
   python -m tadabur.deliberate_sites [--out-dir DIR]   # writes the committed site list
 
 The output directory holds ``sites.jsonl`` (one row per site, in selection order),
-``summary.json`` (salt, caps, counts, population and the skipped ayat) and
+``summary.json`` (salt, caps, extensions, counts, population and the skipped ayat) and
 ``provenance.json`` (no model, no parent). Regenerating reproduces them byte for byte.
 """
 
@@ -58,10 +61,15 @@ FINAL_WASL = "final_wasl"
 #: The strata, in the order the site list and the readouts name them.
 STRATA = (MID_WORD, FINAL_WASL)
 
-#: How many sites each stratum draws (architect r5; the verb-prefix stratum was dropped).
+#: How many sites each stratum's first draw takes (architect r5; the verb-prefix stratum was
+#: dropped).
 COUNTS = {MID_WORD: 100, FINAL_WASL: 10}
-#: The per-surah cap each stratum applies independently, in salted-rank order.
+#: The per-surah cap each stratum's first draw applies independently, in salted-rank order.
 CAPS = {MID_WORD: 5, FINAL_WASL: 2}
+#: The A4 extension (owner amendment 2026-12-23): ``stratum -> (total count, raised cap)``.
+#: The first draw continues at its own cap until no surah can take another, then the rest
+#: are drawn at the raised cap. Only ``mid_word`` grows.
+EXTENSIONS = {MID_WORD: (200, 6)}
 
 #: The mushaf ranges the owner draws from (owner, 2026-12-06): juz 1-3 (1:1..3:92, juz 4
 #: starts at 3:93) and juz 29-30 (67:1..114:6).
@@ -125,12 +133,15 @@ class WorkItem:
 
 @dataclass(frozen=True)
 class SiteList:
-    """The whole draw: the selected sites, each stratum's every readable site, and the ayat
-    :func:`load_ayah` could not read or :func:`ayah_sites` refused."""
+    """The whole draw: the selected sites, each stratum's every readable site, the ayat
+    :func:`load_ayah` could not read or :func:`ayah_sites` refused, and the draw policy
+    (first-draw caps and any extensions) that produced the selection."""
 
     selected: list[Site]
     population: dict[str, int]
     skipped: list[str]
+    caps: dict[str, int]
+    extensions: dict[str, tuple[int, int]]
 
 
 def _window(index: int, count: int) -> tuple[int, int]:
@@ -221,6 +232,34 @@ def select_sites(sites: Iterable[Site], stratum: str, count: int, cap: int) -> l
     return chosen
 
 
+def extend_sites(chosen: Sequence[Site], sites: Iterable[Site], stratum: str, count: int,
+                 cap: int) -> list[Site]:
+    """Continue a frozen ``chosen`` draw of ``stratum`` to ``count`` sites at ``cap`` per surah.
+
+    ``chosen`` keeps its order and is never unseated: a ``count`` below its length is
+    refused. The remaining sites are admitted in salted-rank order, each only while its
+    surah, counting the chosen sites, holds fewer than ``cap``, so the result extends the
+    frozen draw and nested counts are prefixes.
+    """
+    if len(chosen) > count:
+        raise ValueError(f"a draw of {count} {stratum} sites cannot hold the frozen "
+                         f"{len(chosen)}")
+    per_surah: Counter[int] = Counter(site.surah for site in chosen)
+    taken = {site.site_id for site in chosen}
+    result = list(chosen)
+    ranked = sorted((site for site in sites
+                     if site.stratum == stratum and site.site_id not in taken),
+                    key=lambda site: rank(site.site_id, SALT))
+    for site in ranked:
+        if len(result) == count:
+            break
+        if per_surah[site.surah] >= cap:
+            continue
+        per_surah[site.surah] += 1
+        result.append(site)
+    return result
+
+
 def worklist(sites: Sequence[Site]) -> list[WorkItem]:
     """Each site's two takes, back to back, in ``sites`` order (ADR-0006).
 
@@ -261,13 +300,20 @@ def build_site_list(
     load: Callable[[int, int], tuple[str, list[int], list[str]]],
     counts: dict[str, int] = COUNTS,
     caps: dict[str, int] = CAPS,
+    extensions: dict[str, tuple[int, int]] | None = None,
 ) -> SiteList:
     """The whole draw over the in-scope ``ayat``, each stratum to its count and its cap.
 
     An ayah ``load`` cannot read, or whose word count disagrees with its offsets, is skipped
     and listed in ``skipped`` (``"s:a"``, in the order given) rather than narrowed or
     guessed. ``population`` is every site of every readable in-scope ayah, per stratum.
+
+    A stratum in ``extensions`` (``stratum -> (total count, raised cap)``) keeps its first
+    draw, continues it at the original cap until every surah is full or the pool is exhausted,
+    then appends the rest at the raised cap. The extension rows follow the first draw of
+    every stratum.
     """
+    extensions = extensions or {}
     found: dict[str, list[Site]] = {stratum: [] for stratum in STRATA}
     skipped = []
     for surah, ayah in ayat:
@@ -281,12 +327,26 @@ def build_site_list(
             continue
         for site in sites:
             found[site.stratum].append(site)
+    selected = []
+    extended = []
+    for stratum in STRATA:
+        first = select_sites(found[stratum], stratum, counts[stratum], caps[stratum])
+        selected.extend(first)
+        if stratum not in extensions:
+            continue
+        total, raised_cap = extensions[stratum]
+        if total < counts[stratum]:
+            raise ValueError(f"an extension of {stratum} to {total} is under its first draw "
+                             f"of {counts[stratum]}")
+        grown = select_sites(found[stratum], stratum, total, caps[stratum])
+        continued = extend_sites(grown, found[stratum], stratum, total, raised_cap)
+        extended.extend(continued[len(first):])
     return SiteList(
-        selected=[site for stratum in STRATA
-                  for site in select_sites(found[stratum], stratum,
-                                           counts[stratum], caps[stratum])],
+        selected=selected + extended,
         population={stratum: len(found[stratum]) for stratum in STRATA},
         skipped=skipped,
+        caps=dict(caps),
+        extensions=dict(extensions),
     )
 
 
@@ -336,8 +396,11 @@ def write_site_list(out_dir: Path, result: SiteList) -> None:
     write_jsonl(_rows(result), sites_path)
     write_json({
         "salt": SALT,
-        "caps": CAPS,
-        "counts": COUNTS,
+        "caps": result.caps,
+        "extensions": {stratum: {"count": total, "cap": cap}
+                       for stratum, (total, cap) in result.extensions.items()},
+        "counts": {stratum: sum(site.stratum == stratum for site in result.selected)
+                   for stratum in STRATA},
         "population": result.population,
         "skipped_ayat": result.skipped,
     }, out_dir / "summary.json")
@@ -348,6 +411,9 @@ def write_site_list(out_dir: Path, result: SiteList) -> None:
         data_slices=(
             {"input": "quran-transcript Uthmani words and Hafs phonetizer"},
             {"scope": "juz 1-3 (1:1-3:92) and juz 29-30 (67:1-114:6)"},
+            *({"extension": f"{stratum}: cap {result.caps[stratum]} to exhaustion then "
+                            f"cap {cap}, to {total} sites"}
+              for stratum, (total, cap) in result.extensions.items()),
         ),
         label_files=(sites_path,),
         repo=Path(__file__).resolve().parents[2],
@@ -360,7 +426,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, default=SITE_DIR,
                         help="Where to write the site list (default: the committed directory).")
     args = parser.parse_args(argv)
-    result = build_site_list(_mushaf_ayat(), load_ayah)
+    result = build_site_list(_mushaf_ayat(), load_ayah, extensions=EXTENSIONS)
     write_site_list(args.out_dir, result)
     print(json.dumps({"selected": {stratum: sum(site.stratum == stratum
                                                 for site in result.selected)

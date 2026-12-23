@@ -20,7 +20,9 @@ files ``training/arms/control.json`` and ``training/arms/labels_sukun.json``:
   recipe version, ``aug94-mixture-v2``), ``seed``, ``teacher_revision`` (the 01a1ef9 pin),
   ``init_sha256`` (h448's checkpoint), ``exposure_use`` ``clean_tlog.training``,
   ``tlog_schedule_sha256`` (the committed schedule's) and ``walk_rows`` 149,543. ``steps`` and
-  ``label_ce_weight`` are ``null``: #345 pre-registers them.
+  ``label_ce_weight`` hold the final registered values: 15,060 from the non-provisional
+  600-step launch readout (min over both arms of floor(0.9 x 149,543 / tlog rows per step);
+  #345's pre-registration planned 15,040) and 0.25.
 * ``build_config(arm, *, out_dir, audio_root, noise_pool, init_from, label_set=None,
   label_run_id="", tlog_rows_per_step=None, timing=False, provisional_steps=None,
   provisional_label_ce_weight=None, arms_dir=None) -> training.distill_train.TrainConfig``
@@ -53,6 +55,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import shutil
 from argparse import Namespace
 from dataclasses import replace
 from itertools import islice
@@ -129,10 +132,10 @@ def test_the_files_hold_the_shared_mechanics(arm):
 
 
 @pytest.mark.parametrize("arm", ARMS)
-def test_steps_and_the_label_weight_are_null_until_345_pre_registers_them(arm):
+def test_the_files_hold_the_registered_steps_and_label_weight(arm):
     record = arm_run.load_arm(arm)
 
-    assert record["steps"] is None and record["label_ce_weight"] is None
+    assert record["steps"] == 15_060 and record["label_ce_weight"] == 0.25
 
 
 def test_the_labels_arm_is_refused_by_name_and_so_is_an_unknown_one():
@@ -158,17 +161,17 @@ def noise_pool(tmp_path, monkeypatch) -> Path:
 
 
 def _arm_files(tmp_path, *, steps=None, label_ce_weight=None, **overrides) -> tuple[Path, Path]:
-    """A copy of the committed arm files with this test's steps and weight, and a stand-in h448
-    checkpoint whose digest they name. Returns ``(arms_dir, h448)``."""
+    """A copy of the committed arm files with this test's steps and weight in both files (so a
+    populated control proves its weight does not reach ``TrainConfig`` and ``label_ce_weight=None``
+    keeps the control's null case), and a stand-in h448 checkpoint whose digest they name."""
     h448 = tmp_path / "h448.pt"
     h448.write_bytes(b"h448 stands in for the warm start")
     arms = tmp_path / "arms"
     arms.mkdir(exist_ok=True)
     for arm in ARMS:
         record = dict(arm_run.load_arm(arm))
-        record.update(steps=steps, init_sha256=sha256_file(h448), **overrides)
-        if arm == "labels_sukun":
-            record["label_ce_weight"] = label_ce_weight
+        record.update(steps=steps, label_ce_weight=label_ce_weight,
+                      init_sha256=sha256_file(h448), **overrides)
         (arms / f"{arm}.json").write_text(json.dumps(record), encoding="utf-8")
     return arms, h448
 
@@ -686,3 +689,38 @@ def test_the_config_refuses_a_label_set_cut_on_another_schedule(tmp_path):
     with pytest.raises(SystemExit, match="records schedule"):
         _build(tmp_path, "labels_sukun",
                label_set=_label_set(other, schedule_sha256="0" * 64))
+
+
+# --- a timing run refuses a reused output directory (haraka-metric) -----------------------------------
+#
+# `metrics.jsonl` and the consumed-keys log are opened for append and the readout reads each whole
+# file, so a timing written into a directory an earlier run used would mix two runs' records.
+
+_REUSED_RECORDS = (dt.METRICS_FILENAME, dt.TIMING_FILENAME, dm.TLOG_RUN_LOG_NAME)
+
+
+@pytest.mark.parametrize("arm", ARMS)
+@pytest.mark.parametrize("record", _REUSED_RECORDS)
+def test_a_timing_run_refuses_an_output_directory_an_earlier_run_wrote_to(
+        tmp_path, monkeypatch, launch, noise_pool, arm, record):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / record).write_bytes(b"an earlier run's record")
+    extra = ["--time-steps", "200", "--provisional-steps", "1000"]
+    if arm == "labels_sukun":
+        extra += ["--provisional-label-ce-weight", "0.25"]
+
+    with pytest.raises(SystemExit):
+        _main(tmp_path, monkeypatch, arm, *extra, steps=None, ce=None, timing_rate=None)
+
+    assert launch.calls == []  # refused before the trainer started
+    assert not (run / arm_run.FRAME_MANIFEST_NAME).exists()  # and before `build_config` wrote
+    assert (run / record).read_bytes() == b"an earlier run's record"
+
+    # The same launch into a clean directory is not refused. It gets its own tmp directory: the
+    # refused launch already wrote its label set, and a label set is never overwritten.
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    shutil.copy(noise_pool, clean / "pool.npz")
+    _main(clean, monkeypatch, arm, *extra, steps=None, ce=None, timing_rate=None)
+    assert len(launch.calls) == 1

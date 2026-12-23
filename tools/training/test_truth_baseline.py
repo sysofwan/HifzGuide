@@ -153,17 +153,23 @@ def test_a_cache_refuses_any_other_fingerprint_field(tmp_path: Path, protocol, f
 
 
 def test_the_frozen_fingerprint_names_every_field_but_a_gateless_gate():
-    """Every field is stored, except ``tau_s`` when there is no gate (#346 decision).
+    """Every field is stored, except empty sukun-gate metadata (#346 decision).
 
-    Artifacts stored before the arms have no ``tau_s`` key, and the frozen-protocol checks
-    compare a stored record with a fresh one; a gateless record that emitted ``tau_s: null``
-    would refuse every one of them. A gated 44-class record still stores the gate.
+    Artifacts stored before the arms have neither a ``tau_s`` nor a ``reported_tau_s`` key,
+    and the frozen-protocol checks compare a stored record with a fresh one; a gateless
+    43-class record that emitted ``tau_s: null`` or ``reported_tau_s: []`` would refuse
+    every one of them. A gated 44-class record still stores the gate, and stores its
+    reported thresholds only when there are some.
     """
     fingerprint = expected_fingerprint("m", SPANS)
     every_field = {f.name for f in fields(DecodeFingerprint)}
-    assert set(fingerprint) == every_field - {"tau_s"}
+    assert set(fingerprint) == every_field - {"tau_s", "reported_tau_s"}
     gated = DecodeFingerprint(**{**fingerprint, "tau_s": 0.5})
-    assert set(gated.as_dict()) == every_field
+    assert set(gated.as_dict()) == every_field - {"reported_tau_s"}
+    reported = DecodeFingerprint(
+        **{**fingerprint, "tau_s": 0.5, "reported_tau_s": (0.1, 0.9)}
+    )
+    assert set(reported.as_dict()) == every_field
 
 
 def test_an_explicit_null_gate_is_the_same_record_and_a_real_one_is_not(tmp_path: Path):

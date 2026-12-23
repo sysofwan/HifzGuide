@@ -432,8 +432,9 @@ number this work is accountable for. See ADR-0010.
   0.25, and renders validity, R-b, the control haraka rail, reported-only lines, launch steps
   and the 4–12 GPU-h budget. Before `full`, require a passing readout and set the final shared
   steps (min over both arms of floor(0.9 × 149,543 / tlog rows per step) from the
-  non-provisional 600-step timings) in the arm files. A full launch passes that report with
-  `--timing` and refuses one measured for another arm, other mechanics, or under provisional
+  non-provisional 600-step timings) in the arm files. The paired readout is the
+  pre-launch decision; each full arm launch then takes its own arm's 600-step `timing.json` as
+  `--timing`, and refuses one measured for another arm, other mechanics, or under provisional
   values, and a projected walk past the labelled rows. Give the gate
   its own scratch `--out-dir` — the timed prefix also writes the run's provenance,
   `run_config.json` and `metrics.jsonl`, which a real run must not share; a timing run

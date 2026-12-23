@@ -22,13 +22,12 @@ from pathlib import Path
 from tadabur.followalong_audit.s5_score import read_verdicts
 from tadabur.look_mistake_draw import HEADLINE_STRATA
 from tadabur.look_mistake_frame import DIR, NONE
+from tadabur.look_mistake_power import STOP_N, STOP_P15
 from tadabur.look_mistake_ui import MISTAKE_KINDS, VOCABULARY
 from tadabur.nonpro_sources import TLOG
 from tadabur.tlog_index import read_jsonl
 from training.counterfactual_eval import wilson_interval
 
-BAR = 0.85
-MINIMUM_N = 30
 HARAKA_LABEL = "wrong or dropped vowel, not separable from the verdicts"
 DEFAULT_MISTAKES = Path(__file__).resolve().parent / "truth_sites" / "tlog_mistakes.jsonl"
 LICENSE = "CC-BY-4.0"
@@ -64,24 +63,25 @@ def _ratio(numerator: int, denominator: int) -> float | None:
 
 def scale_up_decision(power: Mapping) -> dict:
     """A3's scale-up decision from the power report's numbers. Never freezes anything."""
+    n = power["n"]
     p10 = power.get("p10")
     p15 = power.get("p15")
-    check_10 = p10 is not None and p10 >= BAR
-    check_15 = p15 is not None and p15 >= BAR
+    stop = bool(power["stop"]) and n >= STOP_N and p15 is not None and p15 >= STOP_P15
+    check_10 = stop and p10 is not None and p10 >= STOP_P15
+    check_15 = stop and p15 is not None and p15 >= STOP_P15
     margin = 10 if check_10 else 15 if check_15 else None
-    stop = bool(power["stop"])
     return {
-        "n": power["n"],
+        "n": n,
         "stop": stop,
         "p10": p10,
         "p15": p15,
-        "bar": BAR,
-        "minimum_n": MINIMUM_N,
+        "bar": STOP_P15,
+        "minimum_n": STOP_N,
         "check_10_passes": check_10,
         "check_15_passes": check_15,
         "g1_margin_pts": margin,
         "rule": "clean-tlog-preregistration amendment 1 A3: stop at the first block boundary "
-                "with P(15 pts) >= 0.85 and n >= 30",
+                f"with P(15 pts) >= {STOP_P15} and n >= {STOP_N}",
         "replaces": 'the issue\'s "~60 confirmed mistakes" target',
         "extension_1_served": False,
         "extension_1_needed": not stop,

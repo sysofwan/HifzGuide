@@ -282,7 +282,8 @@ def _launch_pair(tmp_path: Path) -> Path:
 
     root = tmp_path / "launch"
     for arm in ("control", "labels_sukun"):
-        shutil.copytree(SNAPSHOTS / "2026-12-18-600" / arm, root / arm)
+        source = "labels_sukun_w025" if arm == "labels_sukun" else arm
+        shutil.copytree(SNAPSHOTS / "2026-12-18-600" / source, root / arm)
         timing_path = root / arm / "timing.json"
         timing = json.loads(timing_path.read_text(encoding="utf-8"))
         timing.pop("provisional", None)
@@ -485,11 +486,16 @@ def test_a_missing_or_nonfinite_paired_nonblank_value_makes_the_review_incomplet
         ("inf", lambda record: record.update(nonblank_agreement=float("inf"))),
     ):
         root = _launch_pair(tmp_path / name)
+        _set_haraka_rows(
+            root / "control",
+            lambda step: (0.4, 0.2, 50) if step <= 100 else (0.6, 0.2, 50),
+        )
         _set_nonblank_by_step(root / "control", lambda step: 0.72)
         _set_nonblank_by_step(
             root / "labels_sukun", lambda step: 0.90 if step == 600 else 0.74)
         baseline = readout.render_launch_readout(root)
         assert "Flag (|non-blank agreement gap| > 3 points): YES" in baseline
+        assert "Overall: PASS — every stop rail passed." in baseline
 
         path = root / "labels_sukun" / "metrics.jsonl"
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
@@ -502,7 +508,10 @@ def test_a_missing_or_nonfinite_paired_nonblank_value_makes_the_review_incomplet
         assert "Flag (|non-blank agreement gap| > 3 points): NO DATA" in reported
         assert "launch review incomplete" in reported
         assert "Overall: PASS" not in text
-        assert "Overall: FAIL" in text
+        assert (
+            "Overall: FAIL — non-blank agreement review incomplete; launch not cleared."
+            in text
+        )
 
 
 def test_the_architect_review_flag_at_equality_with_recurring_means(tmp_path):

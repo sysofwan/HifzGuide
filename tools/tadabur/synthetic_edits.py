@@ -365,14 +365,6 @@ def timed_clips(path: Path = BASE_FRAMES_PATH) -> list[TimedClip]:
 # --- exposure ----------------------------------------------------------------------------
 
 
-def truth_site_files() -> list[Path]:
-    """Every committed truth-site file (a fixture's re-location log is not one)."""
-    from .truth_sites import TRUTH_SITES_DIR
-
-    return sorted(p for p in TRUTH_SITES_DIR.glob("*.jsonl")
-                  if not p.name.endswith(".relocation.jsonl"))
-
-
 def evaluation_reciters() -> set[int]:
     """Every reciter an evaluation item has or may have, from the committed artifacts.
 
@@ -383,7 +375,7 @@ def evaluation_reciters() -> set[int]:
     reciter would be unknown.
     """
     from .staged_audio import load_staged_clips
-    from .truth_sites import load_truth_sites
+    from .truth_sites import load_truth_sites, truth_site_files
 
     frame = read_frame()
     registry = load_staged_clips()

@@ -80,7 +80,7 @@ from .staged_audio import (
     load_staged_clips,
     read_shard_index,
 )
-from .truth_sites import NUM_SHARDS, TADABUR_SOURCES, TRUTH_SITES_DIR, load_truth_sites
+from .truth_sites import NUM_SHARDS, TADABUR_SOURCES, load_truth_sites, truth_site_files
 
 EXPOSURE_DIR = Path(__file__).parent / "exposure"
 #: The frozen inputs the indexed uses are derived from, committed beside them.
@@ -1259,9 +1259,7 @@ def staged_exposures(staged: Mapping[str, StagedClip]) -> dict[str, list[Exposur
     lists every recording its scan decoded, staged or not, so ``tadabur.ship_a_mining
     register`` writes it from the scan."""
     uses: dict[str, list[Exposure]] = {}
-    for path in sorted(TRUTH_SITES_DIR.glob("*.jsonl")):
-        if path.name.endswith(".relocation.jsonl"):
-            continue
+    for path in truth_site_files():
         for site in load_truth_sites(path):
             clip = staged[site.audio_filename]
             uses.setdefault(TRUTH_SITE_USES[site.source], []).append(Exposure(

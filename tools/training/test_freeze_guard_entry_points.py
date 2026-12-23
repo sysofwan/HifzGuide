@@ -39,6 +39,7 @@ MUST_GUARD = (
     "tadabur/truth_panel_xcheck.py",    # the #340 truth panel, h448 or any --checkpoint
     "training/confidence_dial_fresh.py",  # fresh.look
     "training/nonpro_decode.py",        # qdat (and the other non-professional corpora)
+    "training/aug_readout_decode.py",   # qdat among #95's readout sets
     "training/external_decode.py",      # load_decoders: the funnel the corpora's decodes share
 )
 
@@ -61,7 +62,6 @@ NOT_EVALUATION = {
     "training/mini_flags.py": "an earlier round's confirm population, hub model only (reporting)",
     "training/truth_baseline.py": "the committed ship-A truth sites (#84/#90), not the #340 panel",
     "training/qud_decode.py": "the QUD pilot mushafs, base and h448 only",
-    "training/aug_readout_decode.py": "#95's readout sets, models pinned by that round's spec",
     "training/consonant_baseline.py": "an earlier round's qother half, one pinned baseline",
     "tadabur/tlog_eval_decode.py": "old look/confirm tranches; every checkpoint is pinned by "
                                    "SHA-256 in a round spec, so an unpinned arm cannot be named",
@@ -106,7 +106,19 @@ def decode_calls() -> dict[str, list[ast.Call]]:
 
 
 def _passes_evaluation_set(call: ast.Call) -> bool:
-    return any(keyword.arg == "evaluation_set" for keyword in call.keywords)
+    for keyword in call.keywords:
+        if keyword.arg != "evaluation_set":
+            continue
+        value = keyword.value
+        if isinstance(value, ast.Constant) and value.value is None:
+            continue
+        return True
+    return False
+
+
+def test_a_literal_evaluation_set_none_is_not_a_guarded_call():
+    call = ast.parse("Decoder.load(ref, evaluation_set=None)").body[0].value
+    assert not _passes_evaluation_set(call)
 
 
 def test_every_decode_call_is_guarded_or_reviewed_as_not_reaching_an_evaluation_set():

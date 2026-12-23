@@ -29,6 +29,23 @@ A8_DIGESTS = {
     "mushaf_letter": "05bc1986fae6fc54b20d30ef29085e51cd203e35222818854ae3b75498bc486d",
     "shaddah_as_prescribed": "da48d572eac3fa090e936b5fd0d822f13c18b4d60f59f4f970c82b1f197f2eb5",
 }
+#: A8 fixes the site counts for all four lists and the clip counts only for the first two.
+A8_SITES = {"letter_swap": 45, "shaddah_not_prescribed": 22, "mushaf_letter": 364,
+            "shaddah_as_prescribed": 42}
+A8_CLIPS = {"letter_swap": 44, "shaddah_not_prescribed": 18, "mushaf_letter": 9,
+            "shaddah_as_prescribed": 9}  # the last two clip counts are placeholders
+#: Digests the signed documents fix for committed inputs (prereg §1, A4, A8).
+SIGNED_INPUT_DIGESTS = {
+    "label_set_manifest": "55e1d9fce4726a311b17d12c2f885e58d05af70a14308b4be58b7a9777f967ad",
+    "look_mistake_draw": "4f75681819433d6c5c345dc7971d195568c04b96ada74c835057cdc9778ffde9",
+    "look_mistake_key": "6821e054ab46051cdcb18180c6cb6e02dda986dce6757adbb5abc43cd422ef62",
+    "truth_panel_verdicts":
+        "6b682d06ce927f896230c658e64c0f0cbadbebcc020e392239db500ba468b009",
+    "deliberate_sites": "a60d315c428d1f29f1a83ab10b0a32a802f618f42371d871966a427df5ac69e5",
+    "ship_a_worklist": "097181fd5d56316c057c5f615812e262ab73bcf4a788d6f5e75ef67cd3576bb0",
+    "listening_verdicts": "447ffc05633231f7f9d1ffcd404144445254344146fec5c856f92124d80c060d",
+}
+BASE_MODEL_REVISION = "01a1ef9fbe40d144ef845101e89ff924aed3fef5"
 #: ``training/arms/*.json``'s ``steps``: what both keepers registered.
 ARM_STEPS = 15060
 
@@ -115,13 +132,16 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
             "muraja_regression_commit": "028bc51",
             "harness_binary_sha256": _hex("3"),
             "quran_db_sha256": _hex("4"),
-            "base_model": {"hub_id": "obadx/muaalem-model-v3_2", "revision": _hex("5", 40)},
+            "base_model": {"hub_id": "obadx/muaalem-model-v3_2",
+                           "revision": BASE_MODEL_REVISION},
             "h448_sha256": H448_SHA256,
         },
         "keepers": {"control": _keeper(control_sha256, "control"),
                     "labels_sukun": _keeper(labels_sukun_sha256, "labels_sukun")},
         "inputs": {
             **{name: {"path": f"data/{name}.json", "sha256": _hex("a")} for name in INPUT_NAMES},
+            **{name: {"path": f"data/{name}.json", "sha256": digest}
+               for name, digest in SIGNED_INPUT_DIGESTS.items()},
             **{f"arm_file_{arm}": {"path": ARM_FILE_PATHS[arm], "sha256": digest}
                for arm, digest in committed_arm_file_digests().items()},
             # A directory is hashed by listing the files used.
@@ -169,7 +189,8 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
                "excluded_words_from": ["truth_panel_verdicts", "look_mistake_verdicts"]},
         "flag_cause_split": {"other_consonant_only_share": 0.1, "tashkeel_only_share": 0.2,
                              "h448_only_words": 10, "h448_only_other_consonant_only": 2},
-        "a8": {"lists": {name: {"sha256": digest, "sites": 10, "clips": 9}
+        "a8": {"lists": {name: {"sha256": digest, "sites": A8_SITES[name],
+                                "clips": A8_CLIPS[name]}
                          for name, digest in A8_DIGESTS.items()},
                "h448_check_sites": 443},
         "power": {"per_bar": {name: 0.9 for name in BAR_NAMES}, "product": 0.5,

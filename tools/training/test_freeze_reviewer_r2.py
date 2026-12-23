@@ -180,3 +180,126 @@ def test_a_legacy_encoding_arm_is_refused_with_no_evaluation_set(
 
     with pytest.raises(REFUSED, match="refusing"):
         dc.Decoder.load(legacy_arm_checkpoint, CPU, weights_dtype="fp32")
+
+
+# --- R3.2: G1's power follows the selected margin, amendments only explicit --------------------
+
+
+def test_g1_power_must_follow_the_selected_minus_15_margin_when_both_clear_085():
+    record = fixtures.valid_record()
+    record["g1"].update(p_10=0.70, p_15=0.86, margin_pts=-15)
+    record["power"]["per_bar"]["G1"] = 0.99
+
+    with pytest.raises(ValueError, match=r"power\.per_bar\.G1"):
+        freeze_record.validate(record)
+
+    record["power"]["per_bar"]["G1"] = 0.86
+    assert freeze_record.validate(record) is None
+
+
+def test_g1_power_must_follow_the_selected_minus_10_margin():
+    record = fixtures.valid_record()
+    record["g1"].update(p_10=0.86, p_15=0.96, margin_pts=-10)
+    record["power"]["per_bar"]["G1"] = 0.99
+
+    with pytest.raises(ValueError, match=r"power\.per_bar\.G1"):
+        freeze_record.validate(record)
+
+    record["power"]["per_bar"]["G1"] = 0.86
+    assert freeze_record.validate(record) is None
+
+
+# --- R3.1: fixed values written literally, so an omitted table row is caught -------------------
+
+
+SIGNED_FIELD_MUTATIONS = (
+    ("documents.preregistration_sha256",
+     "b76f0b1b10128c2f87c4762a0b50ed76eaa00edba21a7e3b1203a5bc553f6615", "0" * 64),
+    ("documents.amendment_1_sha256",
+     "52eea09a6308927cd80da2c5386791067ff3c097b72244005591eaae0faf01b6", "0" * 64),
+    ("documents.signed_parent_sha256",
+     "66517f716f1ef55690c5ed966a19a56e3b56d4ab029591506ee4ff710cfda63e", "0" * 64),
+    ("pins.base_model.hub_id", "obadx/muaalem-model-v3_2", "obadx/other-model"),
+    ("pins.base_model.revision", "01a1ef9fbe40d144ef845101e89ff924aed3fef5", "deadbeef"),
+    ("pins.h448_sha256",
+     "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a", "0" * 64),
+    ("pins.muraja_regression_commit", "028bc51", "deadbee"),
+    ("keepers.control.weights", "ema", "raw"),
+    ("keepers.labels_sukun.weights", "ema", "raw"),
+    ("keepers.control.ema_decay", 0.999, 0.99),
+    ("keepers.labels_sukun.ema_decay", 0.999, 0.99),
+    ("inputs.label_set_manifest.sha256",
+     "55e1d9fce4726a311b17d12c2f885e58d05af70a14308b4be58b7a9777f967ad", "0" * 64),
+    ("inputs.look_mistake_draw.sha256",
+     "4f75681819433d6c5c345dc7971d195568c04b96ada74c835057cdc9778ffde9", "0" * 64),
+    ("inputs.look_mistake_key.sha256",
+     "6821e054ab46051cdcb18180c6cb6e02dda986dce6757adbb5abc43cd422ef62", "0" * 64),
+    ("inputs.truth_panel_verdicts.sha256",
+     "6b682d06ce927f896230c658e64c0f0cbadbebcc020e392239db500ba468b009", "0" * 64),
+    ("inputs.deliberate_sites.sha256",
+     "a60d315c428d1f29f1a83ab10b0a32a802f618f42371d871966a427df5ac69e5", "0" * 64),
+    ("inputs.ship_a_worklist.sha256",
+     "097181fd5d56316c057c5f615812e262ab73bcf4a788d6f5e75ef67cd3576bb0", "0" * 64),
+    ("inputs.listening_verdicts.sha256",
+     "447ffc05633231f7f9d1ffcd404144445254344146fec5c856f92124d80c060d", "0" * 64),
+    ("decode.fresh_look.mode", "checks", "app_checks"),
+    ("decode.deliberate_takes.mode", "checks", "app_checks"),
+    ("decode.qdat.mode", "checks", "app_checks"),
+    ("statistics.replicates", 10000, 10001),
+    ("statistics.seed", "clean-tlog-verdict-2026-12", "clean-tlog-verdict-2026-13"),
+    ("statistics.bound", "type7 2.5/97.5", "type7 2.5/98"),
+    ("statistics.undefined_replicate", "adverse_endpoint", "drop"),
+    ("statistics.clusters.tlog", "surah", "ayah"),
+    ("statistics.clusters.deliberate_takes", "site", "surah"),
+    ("statistics.clusters.truth_panel", "within_ht_cell", "site"),
+    ("statistics.clusters.look_mistakes", "within_ht_cell", "site"),
+    ("ungradable.rule", ["no_ayah", "55:17", "90:8-10", "106:1-4"],
+     ["no_ayah", "55:17", "90:8-10", "106:1-5"]),
+    ("tau.no_dial_row", True, False),
+    ("tau_s.value", 0.5, 0.4),
+    ("tau_s.reported", [0.1, 0.9], [0.1, 0.8]),
+    ("h1.bar_point", 0.80, 0.81),
+    ("h1.bar_upper", 1.00, 0.99),
+    ("g1.cells", ["consonant", "shaddah", "skipped", "unrecorded"],
+     ["consonant", "shaddah", "skipped", "other"]),
+    ("g2.planning_discordant_per_100", 40, 41),
+    ("g7.seed", "clean-tlog-catch-loss-2026-12", "clean-tlog-catch-loss-2026-13"),
+    ("g7.sample_size", 100, 101),
+    ("g7.excluded_words_from", ["truth_panel_verdicts", "look_mistake_verdicts"],
+     ["truth_panel_verdicts"]),
+    ("a8.h448_check_sites", 443, 442),
+    ("a8.lists.letter_swap.sites", 45, 46),
+    ("a8.lists.letter_swap.clips", 44, 45),
+    ("a8.lists.shaddah_not_prescribed.sites", 22, 23),
+    ("a8.lists.shaddah_not_prescribed.clips", 18, 19),
+    ("a8.lists.mushaf_letter.sites", 364, 365),
+    ("a8.lists.shaddah_as_prescribed.sites", 42, 43),
+    ("a8.lists.letter_swap.sha256",
+     "0da76bdcdbb7da5fdb32252145f4b20b39f368c7c294f485c7714f19d22fc23f", "0" * 64),
+    ("a8.lists.shaddah_not_prescribed.sha256",
+     "691dc4ef3cf9ea596e20e0ff714c61a55b236474aee6cbe976e376de406b3328", "0" * 64),
+    ("a8.lists.mushaf_letter.sha256",
+     "05bc1986fae6fc54b20d30ef29085e51cd203e35222818854ae3b75498bc486d", "0" * 64),
+    ("a8.lists.shaddah_as_prescribed.sha256",
+     "da48d572eac3fa090e936b5fd0d822f13c18b4d60f59f4f970c82b1f197f2eb5", "0" * 64),
+)
+
+
+def _holder(record: dict, dotted: str):
+    *parents, leaf = dotted.split(".")
+    for key in parents:
+        record = record[key]
+    return record, leaf
+
+
+@pytest.mark.parametrize("dotted, signed, mutant", SIGNED_FIELD_MUTATIONS,
+                         ids=[case[0] for case in SIGNED_FIELD_MUTATIONS])
+def test_a_signed_field_changed_alone_is_refused_as_a_signed_constant(
+        dotted, signed, mutant):
+    record = copy.deepcopy(fixtures.valid_record())
+    holder, leaf = _holder(record, dotted)
+    assert holder[leaf] == signed
+
+    holder[leaf] = mutant
+    with pytest.raises(ValueError, match=re.escape(dotted) + r".*signed constant"):
+        freeze_record.validate(record)

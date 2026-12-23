@@ -38,6 +38,33 @@ A8_DIGESTS = {
 }
 A8_H448_CHECK_SITES = 443
 
+#: Audit of both signed documents for the fixed values this record repeats:
+#: prereg §1: pins.base_model (Muaalem hub id and revision 01a1ef9), pins.h448_sha256,
+#:   inputs.label_set_manifest, look_mistake_draw, look_mistake_key, truth_panel_verdicts.
+#:   (deliberate_sites is superseded by amendment A4's 210-row list; its old digest is not
+#:   pinned.) Candidate/harness/quran.db digests are not fixed here: they are recorded inputs.
+#: prereg §2: keepers.*.weights ("ema"), keepers.*.ema_decay (0.999). Steps are the committed
+#:   arm files', not a literal.
+#: prereg §3: decode.*.mode ("checks"); tau_s (value 0.5, reported [0.1, 0.9]);
+#:   ungradable.rule. pins.muraja_commit = 18d300b4 is conditional (#3 allows a later commit
+#:   only if #361 needs one), so it is shape-checked. Base/h448 decode dtype, batch size,
+#:   device and autocast are the committed decodes' fingerprint, not literals in the text.
+#: prereg §4: tau.no_dial_row; tau.values [2, 4, 8] is conditional on the one owner replacement.
+#: prereg §5.1: h1.bar_point, h1.bar_upper. H2-H5 are reported, nothing the record repeats.
+#: prereg §5.2: g1.cells, g7.seed, g7.sample_size, g7.excluded_words_from. Margins, ceilings and
+#:   demotion thresholds are rule identities below, not literals.
+#: prereg §6: pins.muraja_regression_commit (028bc51), g2.planning_discordant_per_100 (40),
+#:   statistics.bound (2.5/97.5 percentiles, type 7), the power floor 0.85 (rule identity).
+#: prereg §7: statistics.replicates (10000), statistics.seed, statistics.clusters.
+#: prereg §8-§9: nothing the record repeats (reported lines and disclosures).
+#: amendment A3: g1 cells, se_used = max, n >= 30 unless cap, margin choice (rule identities).
+#: amendment A4: g2 margin by n, s4 ceiling, inputs.deliberate_sites digest (rule identity).
+#: amendment A5: preconditions true (rule identity); final-step EMA keepers.
+#: amendment A6: G3 sign and margin (rule identity).
+#: amendment A7: nothing the record repeats.
+#: amendment A8: a8 list digests/counts (clips are fixed for the first two lists only),
+#:   a8.h448_check_sites, inputs.ship_a_worklist and inputs.listening_verdicts digests.
+#:   A8's Ship A decode protocol (b = 0, fp32) has no field in this record.
 #: Every constant the signed documents fix that the record repeats: (dotted path, value,
 #: citation). One table so a new signed constant is added once and checked by both the guard
 #: and the parametrised schema test.
@@ -45,6 +72,33 @@ SIGNED_CONSTANTS = (
     ("documents.preregistration_sha256", PREREGISTRATION_SHA256, "preregistration text"),
     ("documents.amendment_1_sha256", AMENDMENT_1_SHA256, "amendment 1 text"),
     ("documents.signed_parent_sha256", SIGNED_PARENT_SHA256, "owner-signed parent text"),
+    ("pins.base_model.hub_id", "obadx/muaalem-model-v3_2", "prereg §1 teacher (Muaalem)"),
+    ("pins.base_model.revision", "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+     "prereg §1 teacher"),
+    ("pins.h448_sha256",
+     "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a", "prereg §1"),
+    ("pins.muraja_regression_commit", "028bc51", "prereg §6"),
+    ("keepers.control.weights", "ema", "prereg §2"),
+    ("keepers.labels_sukun.weights", "ema", "prereg §2"),
+    ("keepers.control.ema_decay", 0.999, "prereg §2"),
+    ("keepers.labels_sukun.ema_decay", 0.999, "prereg §2"),
+    ("inputs.label_set_manifest.sha256",
+     "55e1d9fce4726a311b17d12c2f885e58d05af70a14308b4be58b7a9777f967ad", "prereg §1"),
+    ("inputs.look_mistake_draw.sha256",
+     "4f75681819433d6c5c345dc7971d195568c04b96ada74c835057cdc9778ffde9", "prereg §1"),
+    ("inputs.look_mistake_key.sha256",
+     "6821e054ab46051cdcb18180c6cb6e02dda986dce6757adbb5abc43cd422ef62", "prereg §1"),
+    ("inputs.truth_panel_verdicts.sha256",
+     "6b682d06ce927f896230c658e64c0f0cbadbebcc020e392239db500ba468b009", "prereg §1"),
+    ("inputs.deliberate_sites.sha256",
+     "a60d315c428d1f29f1a83ab10b0a32a802f618f42371d871966a427df5ac69e5", "amendment A4"),
+    ("inputs.ship_a_worklist.sha256",
+     "097181fd5d56316c057c5f615812e262ab73bcf4a788d6f5e75ef67cd3576bb0", "amendment A8"),
+    ("inputs.listening_verdicts.sha256",
+     "447ffc05633231f7f9d1ffcd404144445254344146fec5c856f92124d80c060d", "amendment A8"),
+    ("decode.fresh_look.mode", "checks", "prereg §3"),
+    ("decode.deliberate_takes.mode", "checks", "prereg §3"),
+    ("decode.qdat.mode", "checks", "prereg §3"),
     ("statistics.replicates", 10000, "prereg §7"),
     ("statistics.seed", "clean-tlog-verdict-2026-12", "prereg §7"),
     ("statistics.bound", "type7 2.5/97.5", "prereg §6"),
@@ -57,15 +111,21 @@ SIGNED_CONSTANTS = (
     ("tau.no_dial_row", True, "prereg §4"),
     ("tau_s.value", 0.5, "prereg §3"),
     ("tau_s.reported", [0.1, 0.9], "prereg §3"),
-    ("h1.bar_point", 0.80, "prereg §4 H1"),
-    ("h1.bar_upper", 1.00, "prereg §4 H1"),
+    ("h1.bar_point", 0.80, "prereg §5.1 H1"),
+    ("h1.bar_upper", 1.00, "prereg §5.1 H1"),
     ("g1.cells", ["consonant", "shaddah", "skipped", "unrecorded"], "prereg §5.2 / A3"),
     ("g2.planning_discordant_per_100", 40, "prereg §6"),
-    ("g7.seed", "clean-tlog-catch-loss-2026-12", "prereg §4 G7"),
-    ("g7.sample_size", 100, "prereg §4 G7"),
+    ("g7.seed", "clean-tlog-catch-loss-2026-12", "prereg §5.2 G7"),
+    ("g7.sample_size", 100, "prereg §5.2 G7"),
     ("g7.excluded_words_from", ["truth_panel_verdicts", "look_mistake_verdicts"],
-     "architect r24 §1 G7"),
+     "prereg §5.2 G7"),
     ("a8.h448_check_sites", A8_H448_CHECK_SITES, "amendment A8"),
+    ("a8.lists.letter_swap.sites", 45, "amendment A8"),
+    ("a8.lists.letter_swap.clips", 44, "amendment A8"),
+    ("a8.lists.shaddah_not_prescribed.sites", 22, "amendment A8"),
+    ("a8.lists.shaddah_not_prescribed.clips", 18, "amendment A8"),
+    ("a8.lists.mushaf_letter.sites", 364, "amendment A8"),
+    ("a8.lists.shaddah_as_prescribed.sites", 42, "amendment A8"),
     *(
         (f"a8.lists.{name}.sha256", digest, "amendment A8")
         for name, digest in A8_DIGESTS.items()
@@ -708,6 +768,17 @@ def _check_power_and_a8_rules(record: dict) -> None:
         if not _close(record["power"]["per_bar"][bar], record[section_name]["p_pass"]):
             _fail(f"power.per_bar.{bar}",
                   f"must equal {section_name}.p_pass (one probability per bar)")
+    g1 = record["g1"]
+    if g1["margin_pts"] == -10 and g1["p_10"] >= 0.85:
+        canonical = g1["p_10"]
+    elif g1["margin_pts"] == -15 and g1["p_10"] < 0.85 <= g1["p_15"]:
+        canonical = g1["p_15"]
+    else:
+        canonical = None
+    if canonical is not None and not _close(record["power"]["per_bar"]["G1"], canonical):
+        _fail("power.per_bar.G1",
+              f"must equal the selected margin's power ({canonical}); an explicit value is "
+              "allowed only for an owner-amended margin")
     excused = {
         remedy["bar"] for remedy in record["remedies"]
         if remedy["kind"] == "owner_amendment" and "bar" in remedy

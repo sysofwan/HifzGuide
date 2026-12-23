@@ -364,7 +364,10 @@ def test_g1_takes_the_larger_of_its_two_standard_errors():
     {"p_10": 0.5, "p_15": 0.9, "margin_pts": -15},
 ])
 def test_g1_margin_follows_its_power(fields):
-    _accepted(_with_g1(fixtures.valid_record(), **fields))
+    record = _with_g1(fixtures.valid_record(), **fields)
+    record["power"]["per_bar"]["G1"] = record["g1"][
+        "p_10" if record["g1"]["margin_pts"] == -10 else "p_15"]
+    _accepted(record)
 
 
 @pytest.mark.parametrize("fields", [
@@ -787,7 +790,13 @@ def test_a_commit_that_is_not_7_to_40_lowercase_hex_is_refused(dotted, commit):
     _refused(_set(fixtures.valid_record(), dotted, commit), dotted)
 
 
+SHAPE_ONLY_COMMIT_PATHS = tuple(
+    dotted for dotted in COMMIT_PATHS
+    if dotted not in ("pins.muraja_regression_commit", "pins.base_model.revision")
+)
+
+
 @pytest.mark.parametrize("commit", ["028bc51", "a" * 40])
-@pytest.mark.parametrize("dotted", COMMIT_PATHS)
+@pytest.mark.parametrize("dotted", SHAPE_ONLY_COMMIT_PATHS)
 def test_a_short_or_full_commit_id_is_accepted(dotted, commit):
     _accepted(_set(fixtures.valid_record(), dotted, commit))

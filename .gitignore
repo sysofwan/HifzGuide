@@ -283,6 +283,10 @@ tools/tadabur/aug_readout/restricted/
 !tools/tadabur/followalong_audit/app_arm/*.jsonl
 !tools/tadabur/followalong_audit/app_arm/*.jsonl.gz
 !tools/tadabur/followalong_audit/app_arm/traces/*.jsonl.gz
+# The substitution sizing (#345): the per-word rows at the pin are source-of-truth for the G8/G9
+# sizing; gzipped JSONL is not matched by the ``*.jsonl`` rule above, named here so a later rule
+# cannot swallow it.
+!tools/tadabur/substitution_sizing/**/*.jsonl.gz
 # Deliberate takes (#341): the owner's dropped-vowel recordings. The audio is the owner's
 # voice and this is a public repo, so it never enters git — it lives on the NAS with a second
 # copy on the Mac, verified by the committed SHA256SUMS. The site list drawn before recording

@@ -1,0 +1,2055 @@
+{
+ "confirm_scale": 0.7218048287168958,
+ "margin_factor": 3.6,
+ "min_discordant": 10,
+ "pin_commit": "18d300b4f9fe15da9cf50108695849fc7c7c44fd",
+ "populations": {
+  "frame": {
+   "guards": {
+    "G8": {
+     "demoted": false,
+     "difference": {
+      "discordant": 23,
+      "lower": 9.809413104934228,
+      "point": 24.231968428396996,
+      "se": 7.646408541233007,
+      "upper": 40.326928875586056
+     },
+     "discordant": 23,
+     "h448_rate": 39.93055555555555,
+     "m": 19.86917258665476,
+     "se_confirm": 5.519214607404099,
+     "se_look": 7.646408541233007
+    },
+    "G9": {
+     "demoted": false,
+     "difference": {
+      "discordant": 938,
+      "lower": 5.048145110434135,
+      "point": 6.019331022174111,
+      "se": 0.4421412341643098,
+      "upper": 6.8072298222991785
+     },
+     "discordant": 938,
+     "h448_rate": 9.826152683295541,
+     "m": 1.1489028400607275,
+     "se_confirm": 0.3191396777946465,
+     "se_look": 0.4421412341643098
+    }
+   },
+   "models": {
+    "base": {
+     "shipped_default": {
+      "drops": {
+       "damma": {
+        "denominator": 17764,
+        "events": 397,
+        "per_1000": 22.34857014185994
+       },
+       "fatha": {
+        "denominator": 58199,
+        "events": 776,
+        "per_1000": 13.333562432344198
+       },
+       "kasra": {
+        "denominator": 22174,
+        "events": 211,
+        "per_1000": 9.51564895823938
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 5849,
+        "events": 5,
+        "per_1000": 0.8548469823901521
+       },
+       "ح→ه": {
+        "denominator": 2192,
+        "events": 67,
+        "per_1000": 30.565693430656935
+       },
+       "ذ→ز": {
+        "denominator": 2399,
+        "events": 10,
+        "per_1000": 4.168403501458942
+       },
+       "ذ→ظ": {
+        "denominator": 2399,
+        "events": 4,
+        "per_1000": 1.6673614005835766
+       },
+       "ز→ذ": {
+        "denominator": 719,
+        "events": 15,
+        "per_1000": 20.862308762169683
+       },
+       "س→ش": {
+        "denominator": 3062,
+        "events": 12,
+        "per_1000": 3.919007184846506
+       },
+       "س→ص": {
+        "denominator": 3062,
+        "events": 30,
+        "per_1000": 9.797517962116263
+       },
+       "ش→س": {
+        "denominator": 1024,
+        "events": 1,
+        "per_1000": 0.9765625
+       },
+       "ص→س": {
+        "denominator": 1112,
+        "events": 149,
+        "per_1000": 133.9928057553957
+       },
+       "ض→ظ": {
+        "denominator": 731,
+        "events": 5,
+        "per_1000": 6.839945280437757
+       },
+       "ط→ت": {
+        "denominator": 645,
+        "events": 118,
+        "per_1000": 182.9457364341085
+       },
+       "ط→ق": {
+        "denominator": 645,
+        "events": 9,
+        "per_1000": 13.953488372093023
+       },
+       "ظ→ذ": {
+        "denominator": 372,
+        "events": 19,
+        "per_1000": 51.075268817204304
+       },
+       "ظ→ض": {
+        "denominator": 372,
+        "events": 18,
+        "per_1000": 48.387096774193544
+       },
+       "ق→ط": {
+        "denominator": 3333,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 3333,
+        "events": 52,
+        "per_1000": 15.601560156015601
+       },
+       "ك→ق": {
+        "denominator": 4804,
+        "events": 25,
+        "per_1000": 5.203996669442132
+       },
+       "ه→ح": {
+        "denominator": 6900,
+        "events": 64,
+        "per_1000": 9.27536231884058
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 5849,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ح→ه": {
+        "denominator": 2192,
+        "events": 17,
+        "per_1000": 7.755474452554744
+       },
+       "ذ→ز": {
+        "denominator": 2399,
+        "events": 3,
+        "per_1000": 1.2505210504376822
+       },
+       "ذ→ظ": {
+        "denominator": 2399,
+        "events": 4,
+        "per_1000": 1.6673614005835766
+       },
+       "ز→ذ": {
+        "denominator": 719,
+        "events": 4,
+        "per_1000": 5.563282336578581
+       },
+       "س→ش": {
+        "denominator": 3062,
+        "events": 12,
+        "per_1000": 3.919007184846506
+       },
+       "س→ص": {
+        "denominator": 3062,
+        "events": 9,
+        "per_1000": 2.939255388634879
+       },
+       "ش→س": {
+        "denominator": 1024,
+        "events": 1,
+        "per_1000": 0.9765625
+       },
+       "ص→س": {
+        "denominator": 1112,
+        "events": 38,
+        "per_1000": 34.1726618705036
+       },
+       "ض→ظ": {
+        "denominator": 731,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ط→ت": {
+        "denominator": 645,
+        "events": 36,
+        "per_1000": 55.81395348837209
+       },
+       "ط→ق": {
+        "denominator": 645,
+        "events": 9,
+        "per_1000": 13.953488372093023
+       },
+       "ظ→ذ": {
+        "denominator": 372,
+        "events": 19,
+        "per_1000": 51.075268817204304
+       },
+       "ظ→ض": {
+        "denominator": 372,
+        "events": 3,
+        "per_1000": 8.064516129032258
+       },
+       "ق→ط": {
+        "denominator": 3333,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 3333,
+        "events": 14,
+        "per_1000": 4.2004200420042
+       },
+       "ك→ق": {
+        "denominator": 4804,
+        "events": 7,
+        "per_1000": 1.4571190674437968
+       },
+       "ه→ح": {
+        "denominator": 6900,
+        "events": 17,
+        "per_1000": 2.463768115942029
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 98137,
+       "events": 352,
+       "per_1000": 3.586822503235273
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 17764,
+        "events": 70,
+        "per_1000": 3.9405539292952034
+       },
+       "damma→kasra": {
+        "denominator": 17764,
+        "events": 31,
+        "per_1000": 1.7451024544021616
+       },
+       "fatha→damma": {
+        "denominator": 58199,
+        "events": 67,
+        "per_1000": 1.1512225295967284
+       },
+       "fatha→kasra": {
+        "denominator": 58199,
+        "events": 102,
+        "per_1000": 1.7526074331174075
+       },
+       "kasra→damma": {
+        "denominator": 22174,
+        "events": 22,
+        "per_1000": 0.9921529719491295
+       },
+       "kasra→fatha": {
+        "denominator": 22174,
+        "events": 60,
+        "per_1000": 2.705871741679444
+       }
+      },
+      "word_level": {
+       "graded": 37244,
+       "shown_not_correct": 3468,
+       "words": 40139
+      }
+     },
+     "strict": {
+      "drops": {
+       "damma": {
+        "denominator": 17737,
+        "events": 433,
+        "per_1000": 24.412245588318207
+       },
+       "fatha": {
+        "denominator": 58112,
+        "events": 833,
+        "per_1000": 14.334388766519822
+       },
+       "kasra": {
+        "denominator": 22133,
+        "events": 222,
+        "per_1000": 10.03027154023404
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 5837,
+        "events": 4,
+        "per_1000": 0.6852835360630462
+       },
+       "ح→ه": {
+        "denominator": 2189,
+        "events": 61,
+        "per_1000": 27.866605756052994
+       },
+       "ذ→ز": {
+        "denominator": 2399,
+        "events": 9,
+        "per_1000": 3.751563151313047
+       },
+       "ذ→ظ": {
+        "denominator": 2399,
+        "events": 4,
+        "per_1000": 1.6673614005835766
+       },
+       "ز→ذ": {
+        "denominator": 719,
+        "events": 16,
+        "per_1000": 22.253129346314324
+       },
+       "س→ش": {
+        "denominator": 3054,
+        "events": 12,
+        "per_1000": 3.929273084479371
+       },
+       "س→ص": {
+        "denominator": 3054,
+        "events": 25,
+        "per_1000": 8.185985592665357
+       },
+       "ش→س": {
+        "denominator": 1022,
+        "events": 1,
+        "per_1000": 0.9784735812133072
+       },
+       "ص→س": {
+        "denominator": 1103,
+        "events": 126,
+        "per_1000": 114.23390752493201
+       },
+       "ض→ظ": {
+        "denominator": 731,
+        "events": 5,
+        "per_1000": 6.839945280437757
+       },
+       "ط→ت": {
+        "denominator": 637,
+        "events": 112,
+        "per_1000": 175.82417582417582
+       },
+       "ط→ق": {
+        "denominator": 637,
+        "events": 10,
+        "per_1000": 15.698587127158554
+       },
+       "ظ→ذ": {
+        "denominator": 370,
+        "events": 21,
+        "per_1000": 56.75675675675676
+       },
+       "ظ→ض": {
+        "denominator": 370,
+        "events": 13,
+        "per_1000": 35.13513513513514
+       },
+       "ق→ط": {
+        "denominator": 3322,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 3322,
+        "events": 48,
+        "per_1000": 14.449127031908489
+       },
+       "ك→ق": {
+        "denominator": 4799,
+        "events": 26,
+        "per_1000": 5.417795374036257
+       },
+       "ه→ح": {
+        "denominator": 6888,
+        "events": 60,
+        "per_1000": 8.710801393728223
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 5837,
+        "events": 4,
+        "per_1000": 0.6852835360630462
+       },
+       "ح→ه": {
+        "denominator": 2189,
+        "events": 61,
+        "per_1000": 27.866605756052994
+       },
+       "ذ→ز": {
+        "denominator": 2399,
+        "events": 9,
+        "per_1000": 3.751563151313047
+       },
+       "ذ→ظ": {
+        "denominator": 2399,
+        "events": 4,
+        "per_1000": 1.6673614005835766
+       },
+       "ز→ذ": {
+        "denominator": 719,
+        "events": 16,
+        "per_1000": 22.253129346314324
+       },
+       "س→ش": {
+        "denominator": 3054,
+        "events": 12,
+        "per_1000": 3.929273084479371
+       },
+       "س→ص": {
+        "denominator": 3054,
+        "events": 25,
+        "per_1000": 8.185985592665357
+       },
+       "ش→س": {
+        "denominator": 1022,
+        "events": 1,
+        "per_1000": 0.9784735812133072
+       },
+       "ص→س": {
+        "denominator": 1103,
+        "events": 126,
+        "per_1000": 114.23390752493201
+       },
+       "ض→ظ": {
+        "denominator": 731,
+        "events": 5,
+        "per_1000": 6.839945280437757
+       },
+       "ط→ت": {
+        "denominator": 637,
+        "events": 112,
+        "per_1000": 175.82417582417582
+       },
+       "ط→ق": {
+        "denominator": 637,
+        "events": 10,
+        "per_1000": 15.698587127158554
+       },
+       "ظ→ذ": {
+        "denominator": 370,
+        "events": 21,
+        "per_1000": 56.75675675675676
+       },
+       "ظ→ض": {
+        "denominator": 370,
+        "events": 13,
+        "per_1000": 35.13513513513514
+       },
+       "ق→ط": {
+        "denominator": 3322,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 3322,
+        "events": 48,
+        "per_1000": 14.449127031908489
+       },
+       "ك→ق": {
+        "denominator": 4799,
+        "events": 26,
+        "per_1000": 5.417795374036257
+       },
+       "ه→ح": {
+        "denominator": 6888,
+        "events": 60,
+        "per_1000": 8.710801393728223
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 97982,
+       "events": 373,
+       "per_1000": 3.8068216611214303
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 17737,
+        "events": 79,
+        "per_1000": 4.453966285166601
+       },
+       "damma→kasra": {
+        "denominator": 17737,
+        "events": 33,
+        "per_1000": 1.8605175621582004
+       },
+       "fatha→damma": {
+        "denominator": 58112,
+        "events": 71,
+        "per_1000": 1.2217786343612334
+       },
+       "fatha→kasra": {
+        "denominator": 58112,
+        "events": 105,
+        "per_1000": 1.8068557268722467
+       },
+       "kasra→damma": {
+        "denominator": 22133,
+        "events": 22,
+        "per_1000": 0.9939908733565264
+       },
+       "kasra→fatha": {
+        "denominator": 22133,
+        "events": 63,
+        "per_1000": 2.846428410066417
+       }
+      },
+      "word_level": {
+       "graded": 37196,
+       "shown_not_correct": 4192,
+       "words": 40139
+      }
+     }
+    },
+    "h448": {
+     "shipped_default": {
+      "drops": {
+       "damma": {
+        "denominator": 16520,
+        "events": 284,
+        "per_1000": 17.19128329297821
+       },
+       "fatha": {
+        "denominator": 54412,
+        "events": 581,
+        "per_1000": 10.677791663603617
+       },
+       "kasra": {
+        "denominator": 20546,
+        "events": 198,
+        "per_1000": 9.636912294363865
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 5445,
+        "events": 15,
+        "per_1000": 2.7548209366391188
+       },
+       "ح→ه": {
+        "denominator": 2033,
+        "events": 58,
+        "per_1000": 28.52926709296606
+       },
+       "ذ→ز": {
+        "denominator": 2265,
+        "events": 53,
+        "per_1000": 23.399558498896248
+       },
+       "ذ→ظ": {
+        "denominator": 2265,
+        "events": 4,
+        "per_1000": 1.7660044150110374
+       },
+       "ز→ذ": {
+        "denominator": 662,
+        "events": 16,
+        "per_1000": 24.169184290030213
+       },
+       "س→ش": {
+        "denominator": 2825,
+        "events": 17,
+        "per_1000": 6.017699115044248
+       },
+       "س→ص": {
+        "denominator": 2825,
+        "events": 55,
+        "per_1000": 19.469026548672566
+       },
+       "ش→س": {
+        "denominator": 965,
+        "events": 7,
+        "per_1000": 7.253886010362694
+       },
+       "ص→س": {
+        "denominator": 997,
+        "events": 152,
+        "per_1000": 152.45737211634906
+       },
+       "ض→ظ": {
+        "denominator": 669,
+        "events": 5,
+        "per_1000": 7.473841554559043
+       },
+       "ط→ت": {
+        "denominator": 582,
+        "events": 110,
+        "per_1000": 189.00343642611682
+       },
+       "ط→ق": {
+        "denominator": 582,
+        "events": 22,
+        "per_1000": 37.80068728522337
+       },
+       "ظ→ذ": {
+        "denominator": 336,
+        "events": 17,
+        "per_1000": 50.595238095238095
+       },
+       "ظ→ض": {
+        "denominator": 336,
+        "events": 37,
+        "per_1000": 110.11904761904762
+       },
+       "ق→ط": {
+        "denominator": 3150,
+        "events": 3,
+        "per_1000": 0.9523809523809523
+       },
+       "ق→ك": {
+        "denominator": 3150,
+        "events": 86,
+        "per_1000": 27.301587301587304
+       },
+       "ك→ق": {
+        "denominator": 4488,
+        "events": 43,
+        "per_1000": 9.581105169340463
+       },
+       "ه→ح": {
+        "denominator": 6432,
+        "events": 104,
+        "per_1000": 16.16915422885572
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 5445,
+        "events": 5,
+        "per_1000": 0.9182736455463728
+       },
+       "ح→ه": {
+        "denominator": 2033,
+        "events": 15,
+        "per_1000": 7.378258730939499
+       },
+       "ذ→ز": {
+        "denominator": 2265,
+        "events": 14,
+        "per_1000": 6.181015452538631
+       },
+       "ذ→ظ": {
+        "denominator": 2265,
+        "events": 4,
+        "per_1000": 1.7660044150110374
+       },
+       "ز→ذ": {
+        "denominator": 662,
+        "events": 5,
+        "per_1000": 7.552870090634442
+       },
+       "س→ش": {
+        "denominator": 2825,
+        "events": 17,
+        "per_1000": 6.017699115044248
+       },
+       "س→ص": {
+        "denominator": 2825,
+        "events": 20,
+        "per_1000": 7.079646017699115
+       },
+       "ش→س": {
+        "denominator": 965,
+        "events": 7,
+        "per_1000": 7.253886010362694
+       },
+       "ص→س": {
+        "denominator": 997,
+        "events": 55,
+        "per_1000": 55.1654964894684
+       },
+       "ض→ظ": {
+        "denominator": 669,
+        "events": 3,
+        "per_1000": 4.484304932735426
+       },
+       "ط→ت": {
+        "denominator": 582,
+        "events": 48,
+        "per_1000": 82.47422680412372
+       },
+       "ط→ق": {
+        "denominator": 582,
+        "events": 22,
+        "per_1000": 37.80068728522337
+       },
+       "ظ→ذ": {
+        "denominator": 336,
+        "events": 17,
+        "per_1000": 50.595238095238095
+       },
+       "ظ→ض": {
+        "denominator": 336,
+        "events": 10,
+        "per_1000": 29.76190476190476
+       },
+       "ق→ط": {
+        "denominator": 3150,
+        "events": 3,
+        "per_1000": 0.9523809523809523
+       },
+       "ق→ك": {
+        "denominator": 3150,
+        "events": 39,
+        "per_1000": 12.380952380952381
+       },
+       "ك→ق": {
+        "denominator": 4488,
+        "events": 16,
+        "per_1000": 3.5650623885918002
+       },
+       "ه→ح": {
+        "denominator": 6432,
+        "events": 25,
+        "per_1000": 3.88681592039801
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 91478,
+       "events": 864,
+       "per_1000": 9.444893854260041
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 16520,
+        "events": 137,
+        "per_1000": 8.292978208232446
+       },
+       "damma→kasra": {
+        "denominator": 16520,
+        "events": 67,
+        "per_1000": 4.0556900726392255
+       },
+       "fatha→damma": {
+        "denominator": 54412,
+        "events": 199,
+        "per_1000": 3.6572814820260238
+       },
+       "fatha→kasra": {
+        "denominator": 54412,
+        "events": 274,
+        "per_1000": 5.035653899875028
+       },
+       "kasra→damma": {
+        "denominator": 20546,
+        "events": 50,
+        "per_1000": 2.4335637106979457
+       },
+       "kasra→fatha": {
+        "denominator": 20546,
+        "events": 137,
+        "per_1000": 6.667964567312373
+       }
+      },
+      "word_level": {
+       "graded": 34787,
+       "shown_not_correct": 6372,
+       "words": 40139
+      }
+     },
+     "strict": {
+      "drops": {
+       "damma": {
+        "denominator": 16488,
+        "events": 309,
+        "per_1000": 18.74090247452693
+       },
+       "fatha": {
+        "denominator": 54301,
+        "events": 603,
+        "per_1000": 11.104767867995065
+       },
+       "kasra": {
+        "denominator": 20498,
+        "events": 209,
+        "per_1000": 10.196116694311641
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 5430,
+        "events": 15,
+        "per_1000": 2.7624309392265194
+       },
+       "ح→ه": {
+        "denominator": 2032,
+        "events": 47,
+        "per_1000": 23.12992125984252
+       },
+       "ذ→ز": {
+        "denominator": 2261,
+        "events": 48,
+        "per_1000": 21.22954444935869
+       },
+       "ذ→ظ": {
+        "denominator": 2261,
+        "events": 4,
+        "per_1000": 1.7691287041132244
+       },
+       "ز→ذ": {
+        "denominator": 661,
+        "events": 14,
+        "per_1000": 21.18003025718608
+       },
+       "س→ش": {
+        "denominator": 2816,
+        "events": 16,
+        "per_1000": 5.681818181818182
+       },
+       "س→ص": {
+        "denominator": 2816,
+        "events": 46,
+        "per_1000": 16.335227272727273
+       },
+       "ش→س": {
+        "denominator": 962,
+        "events": 7,
+        "per_1000": 7.276507276507277
+       },
+       "ص→س": {
+        "denominator": 986,
+        "events": 138,
+        "per_1000": 139.95943204868155
+       },
+       "ض→ظ": {
+        "denominator": 668,
+        "events": 5,
+        "per_1000": 7.485029940119761
+       },
+       "ط→ت": {
+        "denominator": 576,
+        "events": 106,
+        "per_1000": 184.0277777777778
+       },
+       "ط→ق": {
+        "denominator": 576,
+        "events": 23,
+        "per_1000": 39.93055555555555
+       },
+       "ظ→ذ": {
+        "denominator": 334,
+        "events": 18,
+        "per_1000": 53.89221556886228
+       },
+       "ظ→ض": {
+        "denominator": 334,
+        "events": 33,
+        "per_1000": 98.80239520958084
+       },
+       "ق→ط": {
+        "denominator": 3137,
+        "events": 3,
+        "per_1000": 0.9563277016257571
+       },
+       "ق→ك": {
+        "denominator": 3137,
+        "events": 82,
+        "per_1000": 26.13962384443736
+       },
+       "ك→ق": {
+        "denominator": 4485,
+        "events": 42,
+        "per_1000": 9.364548494983277
+       },
+       "ه→ح": {
+        "denominator": 6421,
+        "events": 103,
+        "per_1000": 16.041115091107304
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 5430,
+        "events": 15,
+        "per_1000": 2.7624309392265194
+       },
+       "ح→ه": {
+        "denominator": 2032,
+        "events": 47,
+        "per_1000": 23.12992125984252
+       },
+       "ذ→ز": {
+        "denominator": 2261,
+        "events": 48,
+        "per_1000": 21.22954444935869
+       },
+       "ذ→ظ": {
+        "denominator": 2261,
+        "events": 4,
+        "per_1000": 1.7691287041132244
+       },
+       "ز→ذ": {
+        "denominator": 661,
+        "events": 14,
+        "per_1000": 21.18003025718608
+       },
+       "س→ش": {
+        "denominator": 2816,
+        "events": 16,
+        "per_1000": 5.681818181818182
+       },
+       "س→ص": {
+        "denominator": 2816,
+        "events": 46,
+        "per_1000": 16.335227272727273
+       },
+       "ش→س": {
+        "denominator": 962,
+        "events": 7,
+        "per_1000": 7.276507276507277
+       },
+       "ص→س": {
+        "denominator": 986,
+        "events": 138,
+        "per_1000": 139.95943204868155
+       },
+       "ض→ظ": {
+        "denominator": 668,
+        "events": 5,
+        "per_1000": 7.485029940119761
+       },
+       "ط→ت": {
+        "denominator": 576,
+        "events": 106,
+        "per_1000": 184.0277777777778
+       },
+       "ط→ق": {
+        "denominator": 576,
+        "events": 23,
+        "per_1000": 39.93055555555555
+       },
+       "ظ→ذ": {
+        "denominator": 334,
+        "events": 18,
+        "per_1000": 53.89221556886228
+       },
+       "ظ→ض": {
+        "denominator": 334,
+        "events": 33,
+        "per_1000": 98.80239520958084
+       },
+       "ق→ط": {
+        "denominator": 3137,
+        "events": 3,
+        "per_1000": 0.9563277016257571
+       },
+       "ق→ك": {
+        "denominator": 3137,
+        "events": 82,
+        "per_1000": 26.13962384443736
+       },
+       "ك→ق": {
+        "denominator": 4485,
+        "events": 42,
+        "per_1000": 9.364548494983277
+       },
+       "ه→ح": {
+        "denominator": 6421,
+        "events": 103,
+        "per_1000": 16.041115091107304
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 91287,
+       "events": 897,
+       "per_1000": 9.826152683295541
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 16488,
+        "events": 148,
+        "per_1000": 8.976225133430374
+       },
+       "damma→kasra": {
+        "denominator": 16488,
+        "events": 70,
+        "per_1000": 4.245511887433285
+       },
+       "fatha→damma": {
+        "denominator": 54301,
+        "events": 212,
+        "per_1000": 3.90416382755382
+       },
+       "fatha→kasra": {
+        "denominator": 54301,
+        "events": 279,
+        "per_1000": 5.1380269239977165
+       },
+       "kasra→damma": {
+        "denominator": 20498,
+        "events": 52,
+        "per_1000": 2.536832861742609
+       },
+       "kasra→fatha": {
+        "denominator": 20498,
+        "events": 136,
+        "per_1000": 6.634793638403746
+       }
+      },
+      "word_level": {
+       "graded": 34726,
+       "shown_not_correct": 7202,
+       "words": 40139
+      }
+     }
+    }
+   }
+  },
+  "gating": {
+   "guards": {
+    "G8": {
+     "demoted": false,
+     "difference": {
+      "discordant": 19,
+      "lower": 5.022146175405859,
+      "point": 24.379185075006497,
+      "se": 9.822576894850584,
+      "upper": 44.27597232333181
+     },
+     "discordant": 19,
+     "h448_rate": 39.900249376558605,
+     "m": 25.523940359326193,
+     "se_confirm": 7.089983433146164,
+     "se_look": 9.822576894850584
+    },
+    "G9": {
+     "demoted": false,
+     "difference": {
+      "discordant": 527,
+      "lower": 4.15269459534593,
+      "point": 5.306294185155981,
+      "se": 0.5610768611388403,
+      "upper": 6.351156501775517
+     },
+     "discordant": 527,
+     "h448_rate": 8.003048780487806,
+     "m": 1.4579567555448028,
+     "se_confirm": 0.4049879876513341,
+     "se_look": 0.5610768611388403
+    }
+   },
+   "models": {
+    "base": {
+     "shipped_default": {
+      "drops": {
+       "damma": {
+        "denominator": 11706,
+        "events": 243,
+        "per_1000": 20.758585340850846
+       },
+       "fatha": {
+        "denominator": 38134,
+        "events": 476,
+        "per_1000": 12.48229926050244
+       },
+       "kasra": {
+        "denominator": 14772,
+        "events": 138,
+        "per_1000": 9.34199837530463
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 3753,
+        "events": 3,
+        "per_1000": 0.7993605115907274
+       },
+       "ح→ه": {
+        "denominator": 1386,
+        "events": 38,
+        "per_1000": 27.417027417027416
+       },
+       "ذ→ز": {
+        "denominator": 1591,
+        "events": 6,
+        "per_1000": 3.771213073538655
+       },
+       "ذ→ظ": {
+        "denominator": 1591,
+        "events": 1,
+        "per_1000": 0.6285355122564426
+       },
+       "ز→ذ": {
+        "denominator": 466,
+        "events": 10,
+        "per_1000": 21.459227467811157
+       },
+       "س→ش": {
+        "denominator": 1949,
+        "events": 8,
+        "per_1000": 4.104669061056952
+       },
+       "س→ص": {
+        "denominator": 1949,
+        "events": 15,
+        "per_1000": 7.6962544894817855
+       },
+       "ش→س": {
+        "denominator": 691,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ص→س": {
+        "denominator": 708,
+        "events": 75,
+        "per_1000": 105.9322033898305
+       },
+       "ض→ظ": {
+        "denominator": 497,
+        "events": 4,
+        "per_1000": 8.048289738430585
+       },
+       "ط→ت": {
+        "denominator": 456,
+        "events": 67,
+        "per_1000": 146.92982456140354
+       },
+       "ط→ق": {
+        "denominator": 456,
+        "events": 5,
+        "per_1000": 10.964912280701753
+       },
+       "ظ→ذ": {
+        "denominator": 255,
+        "events": 8,
+        "per_1000": 31.372549019607842
+       },
+       "ظ→ض": {
+        "denominator": 255,
+        "events": 13,
+        "per_1000": 50.98039215686274
+       },
+       "ق→ط": {
+        "denominator": 2198,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2198,
+        "events": 30,
+        "per_1000": 13.64877161055505
+       },
+       "ك→ق": {
+        "denominator": 3192,
+        "events": 15,
+        "per_1000": 4.6992481203007515
+       },
+       "ه→ح": {
+        "denominator": 4539,
+        "events": 30,
+        "per_1000": 6.609385327164574
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 3753,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ح→ه": {
+        "denominator": 1386,
+        "events": 8,
+        "per_1000": 5.772005772005772
+       },
+       "ذ→ز": {
+        "denominator": 1591,
+        "events": 3,
+        "per_1000": 1.8856065367693275
+       },
+       "ذ→ظ": {
+        "denominator": 1591,
+        "events": 1,
+        "per_1000": 0.6285355122564426
+       },
+       "ز→ذ": {
+        "denominator": 466,
+        "events": 2,
+        "per_1000": 4.291845493562231
+       },
+       "س→ش": {
+        "denominator": 1949,
+        "events": 8,
+        "per_1000": 4.104669061056952
+       },
+       "س→ص": {
+        "denominator": 1949,
+        "events": 4,
+        "per_1000": 2.052334530528476
+       },
+       "ش→س": {
+        "denominator": 691,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ص→س": {
+        "denominator": 708,
+        "events": 22,
+        "per_1000": 31.073446327683616
+       },
+       "ض→ظ": {
+        "denominator": 497,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ط→ت": {
+        "denominator": 456,
+        "events": 17,
+        "per_1000": 37.280701754385966
+       },
+       "ط→ق": {
+        "denominator": 456,
+        "events": 5,
+        "per_1000": 10.964912280701753
+       },
+       "ظ→ذ": {
+        "denominator": 255,
+        "events": 8,
+        "per_1000": 31.372549019607842
+       },
+       "ظ→ض": {
+        "denominator": 255,
+        "events": 2,
+        "per_1000": 7.8431372549019605
+       },
+       "ق→ط": {
+        "denominator": 2198,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2198,
+        "events": 8,
+        "per_1000": 3.639672429481347
+       },
+       "ك→ق": {
+        "denominator": 3192,
+        "events": 5,
+        "per_1000": 1.5664160401002505
+       },
+       "ه→ح": {
+        "denominator": 4539,
+        "events": 6,
+        "per_1000": 1.3218770654329146
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 64612,
+       "events": 165,
+       "per_1000": 2.5537051940815947
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 11706,
+        "events": 29,
+        "per_1000": 2.4773620365624467
+       },
+       "damma→kasra": {
+        "denominator": 11706,
+        "events": 15,
+        "per_1000": 1.2813941568426448
+       },
+       "fatha→damma": {
+        "denominator": 38134,
+        "events": 28,
+        "per_1000": 0.7342528976766141
+       },
+       "fatha→kasra": {
+        "denominator": 38134,
+        "events": 49,
+        "per_1000": 1.2849425709340747
+       },
+       "kasra→damma": {
+        "denominator": 14772,
+        "events": 9,
+        "per_1000": 0.6092607636068238
+       },
+       "kasra→fatha": {
+        "denominator": 14772,
+        "events": 35,
+        "per_1000": 2.3693474140265365
+       }
+      },
+      "word_level": {
+       "graded": 24504,
+       "shown_not_correct": 1997,
+       "words": 26510
+      }
+     },
+     "strict": {
+      "drops": {
+       "damma": {
+        "denominator": 11690,
+        "events": 267,
+        "per_1000": 22.840034217279726
+       },
+       "fatha": {
+        "denominator": 38086,
+        "events": 504,
+        "per_1000": 13.2332090531954
+       },
+       "kasra": {
+        "denominator": 14746,
+        "events": 147,
+        "per_1000": 9.96880509968805
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 3745,
+        "events": 2,
+        "per_1000": 0.5340453938584779
+       },
+       "ح→ه": {
+        "denominator": 1384,
+        "events": 32,
+        "per_1000": 23.12138728323699
+       },
+       "ذ→ز": {
+        "denominator": 1591,
+        "events": 6,
+        "per_1000": 3.771213073538655
+       },
+       "ذ→ظ": {
+        "denominator": 1591,
+        "events": 1,
+        "per_1000": 0.6285355122564426
+       },
+       "ز→ذ": {
+        "denominator": 466,
+        "events": 12,
+        "per_1000": 25.751072961373392
+       },
+       "س→ش": {
+        "denominator": 1946,
+        "events": 8,
+        "per_1000": 4.110996916752312
+       },
+       "س→ص": {
+        "denominator": 1946,
+        "events": 13,
+        "per_1000": 6.680369989722507
+       },
+       "ش→س": {
+        "denominator": 689,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ص→س": {
+        "denominator": 703,
+        "events": 62,
+        "per_1000": 88.19345661450926
+       },
+       "ض→ظ": {
+        "denominator": 497,
+        "events": 4,
+        "per_1000": 8.048289738430585
+       },
+       "ط→ت": {
+        "denominator": 451,
+        "events": 62,
+        "per_1000": 137.47228381374723
+       },
+       "ط→ق": {
+        "denominator": 451,
+        "events": 7,
+        "per_1000": 15.521064301552107
+       },
+       "ظ→ذ": {
+        "denominator": 254,
+        "events": 9,
+        "per_1000": 35.43307086614173
+       },
+       "ظ→ض": {
+        "denominator": 254,
+        "events": 10,
+        "per_1000": 39.37007874015748
+       },
+       "ق→ط": {
+        "denominator": 2189,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2189,
+        "events": 27,
+        "per_1000": 12.334399269072636
+       },
+       "ك→ق": {
+        "denominator": 3188,
+        "events": 16,
+        "per_1000": 5.018820577164366
+       },
+       "ه→ح": {
+        "denominator": 4537,
+        "events": 28,
+        "per_1000": 6.171478950848578
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 3745,
+        "events": 2,
+        "per_1000": 0.5340453938584779
+       },
+       "ح→ه": {
+        "denominator": 1384,
+        "events": 32,
+        "per_1000": 23.12138728323699
+       },
+       "ذ→ز": {
+        "denominator": 1591,
+        "events": 6,
+        "per_1000": 3.771213073538655
+       },
+       "ذ→ظ": {
+        "denominator": 1591,
+        "events": 1,
+        "per_1000": 0.6285355122564426
+       },
+       "ز→ذ": {
+        "denominator": 466,
+        "events": 12,
+        "per_1000": 25.751072961373392
+       },
+       "س→ش": {
+        "denominator": 1946,
+        "events": 8,
+        "per_1000": 4.110996916752312
+       },
+       "س→ص": {
+        "denominator": 1946,
+        "events": 13,
+        "per_1000": 6.680369989722507
+       },
+       "ش→س": {
+        "denominator": 689,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ص→س": {
+        "denominator": 703,
+        "events": 62,
+        "per_1000": 88.19345661450926
+       },
+       "ض→ظ": {
+        "denominator": 497,
+        "events": 4,
+        "per_1000": 8.048289738430585
+       },
+       "ط→ت": {
+        "denominator": 451,
+        "events": 62,
+        "per_1000": 137.47228381374723
+       },
+       "ط→ق": {
+        "denominator": 451,
+        "events": 7,
+        "per_1000": 15.521064301552107
+       },
+       "ظ→ذ": {
+        "denominator": 254,
+        "events": 9,
+        "per_1000": 35.43307086614173
+       },
+       "ظ→ض": {
+        "denominator": 254,
+        "events": 10,
+        "per_1000": 39.37007874015748
+       },
+       "ق→ط": {
+        "denominator": 2189,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2189,
+        "events": 27,
+        "per_1000": 12.334399269072636
+       },
+       "ك→ق": {
+        "denominator": 3188,
+        "events": 16,
+        "per_1000": 5.018820577164366
+       },
+       "ه→ح": {
+        "denominator": 4537,
+        "events": 28,
+        "per_1000": 6.171478950848578
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 64522,
+       "events": 174,
+       "per_1000": 2.6967545953318246
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 11690,
+        "events": 33,
+        "per_1000": 2.8229255774165956
+       },
+       "damma→kasra": {
+        "denominator": 11690,
+        "events": 17,
+        "per_1000": 1.4542343883661248
+       },
+       "fatha→damma": {
+        "denominator": 38086,
+        "events": 28,
+        "per_1000": 0.7351782807330778
+       },
+       "fatha→kasra": {
+        "denominator": 38086,
+        "events": 52,
+        "per_1000": 1.3653310927900015
+       },
+       "kasra→damma": {
+        "denominator": 14746,
+        "events": 9,
+        "per_1000": 0.6103350061033501
+       },
+       "kasra→fatha": {
+        "denominator": 14746,
+        "events": 35,
+        "per_1000": 2.3735250237352505
+       }
+      },
+      "word_level": {
+       "graded": 24476,
+       "shown_not_correct": 2424,
+       "words": 26510
+      }
+     }
+    },
+    "h448": {
+     "shipped_default": {
+      "drops": {
+       "damma": {
+        "denominator": 10954,
+        "events": 180,
+        "per_1000": 16.432353478181486
+       },
+       "fatha": {
+        "denominator": 35801,
+        "events": 356,
+        "per_1000": 9.943856316862657
+       },
+       "kasra": {
+        "denominator": 13692,
+        "events": 115,
+        "per_1000": 8.399065147531404
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 3510,
+        "events": 12,
+        "per_1000": 3.4188034188034186
+       },
+       "ح→ه": {
+        "denominator": 1299,
+        "events": 35,
+        "per_1000": 26.943802925327176
+       },
+       "ذ→ز": {
+        "denominator": 1505,
+        "events": 35,
+        "per_1000": 23.25581395348837
+       },
+       "ذ→ظ": {
+        "denominator": 1505,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ز→ذ": {
+        "denominator": 430,
+        "events": 12,
+        "per_1000": 27.906976744186046
+       },
+       "س→ش": {
+        "denominator": 1794,
+        "events": 12,
+        "per_1000": 6.688963210702341
+       },
+       "س→ص": {
+        "denominator": 1794,
+        "events": 29,
+        "per_1000": 16.16499442586399
+       },
+       "ش→س": {
+        "denominator": 657,
+        "events": 4,
+        "per_1000": 6.0882800608828
+       },
+       "ص→س": {
+        "denominator": 626,
+        "events": 69,
+        "per_1000": 110.22364217252397
+       },
+       "ض→ظ": {
+        "denominator": 455,
+        "events": 3,
+        "per_1000": 6.593406593406593
+       },
+       "ط→ت": {
+        "denominator": 406,
+        "events": 63,
+        "per_1000": 155.17241379310346
+       },
+       "ط→ق": {
+        "denominator": 406,
+        "events": 16,
+        "per_1000": 39.40886699507389
+       },
+       "ظ→ذ": {
+        "denominator": 237,
+        "events": 7,
+        "per_1000": 29.535864978902953
+       },
+       "ظ→ض": {
+        "denominator": 237,
+        "events": 28,
+        "per_1000": 118.14345991561181
+       },
+       "ق→ط": {
+        "denominator": 2083,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2083,
+        "events": 51,
+        "per_1000": 24.483917426788285
+       },
+       "ك→ق": {
+        "denominator": 3005,
+        "events": 23,
+        "per_1000": 7.653910149750416
+       },
+       "ه→ح": {
+        "denominator": 4250,
+        "events": 57,
+        "per_1000": 13.411764705882351
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 3510,
+        "events": 3,
+        "per_1000": 0.8547008547008547
+       },
+       "ح→ه": {
+        "denominator": 1299,
+        "events": 6,
+        "per_1000": 4.618937644341801
+       },
+       "ذ→ز": {
+        "denominator": 1505,
+        "events": 8,
+        "per_1000": 5.3156146179401995
+       },
+       "ذ→ظ": {
+        "denominator": 1505,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ز→ذ": {
+        "denominator": 430,
+        "events": 3,
+        "per_1000": 6.976744186046512
+       },
+       "س→ش": {
+        "denominator": 1794,
+        "events": 12,
+        "per_1000": 6.688963210702341
+       },
+       "س→ص": {
+        "denominator": 1794,
+        "events": 9,
+        "per_1000": 5.016722408026756
+       },
+       "ش→س": {
+        "denominator": 657,
+        "events": 4,
+        "per_1000": 6.0882800608828
+       },
+       "ص→س": {
+        "denominator": 626,
+        "events": 26,
+        "per_1000": 41.53354632587859
+       },
+       "ض→ظ": {
+        "denominator": 455,
+        "events": 2,
+        "per_1000": 4.395604395604396
+       },
+       "ط→ت": {
+        "denominator": 406,
+        "events": 24,
+        "per_1000": 59.11330049261083
+       },
+       "ط→ق": {
+        "denominator": 406,
+        "events": 16,
+        "per_1000": 39.40886699507389
+       },
+       "ظ→ذ": {
+        "denominator": 237,
+        "events": 7,
+        "per_1000": 29.535864978902953
+       },
+       "ظ→ض": {
+        "denominator": 237,
+        "events": 8,
+        "per_1000": 33.755274261603375
+       },
+       "ق→ط": {
+        "denominator": 2083,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2083,
+        "events": 24,
+        "per_1000": 11.521843494959194
+       },
+       "ك→ق": {
+        "denominator": 3005,
+        "events": 9,
+        "per_1000": 2.995008319467554
+       },
+       "ه→ح": {
+        "denominator": 4250,
+        "events": 13,
+        "per_1000": 3.058823529411765
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 60447,
+       "events": 464,
+       "per_1000": 7.676146045295879
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 10954,
+        "events": 67,
+        "per_1000": 6.1164871279897755
+       },
+       "damma→kasra": {
+        "denominator": 10954,
+        "events": 40,
+        "per_1000": 3.6516341062625526
+       },
+       "fatha→damma": {
+        "denominator": 35801,
+        "events": 96,
+        "per_1000": 2.6814893438730762
+       },
+       "fatha→kasra": {
+        "denominator": 35801,
+        "events": 151,
+        "per_1000": 4.2177592804670265
+       },
+       "kasra→damma": {
+        "denominator": 13692,
+        "events": 29,
+        "per_1000": 2.1180251241600936
+       },
+       "kasra→fatha": {
+        "denominator": 13692,
+        "events": 81,
+        "per_1000": 5.915863277826468
+       }
+      },
+      "word_level": {
+       "graded": 22968,
+       "shown_not_correct": 3891,
+       "words": 26510
+      }
+     },
+     "strict": {
+      "drops": {
+       "damma": {
+        "denominator": 10939,
+        "events": 194,
+        "per_1000": 17.73471066825121
+       },
+       "fatha": {
+        "denominator": 35749,
+        "events": 372,
+        "per_1000": 10.405885479314106
+       },
+       "kasra": {
+        "denominator": 13664,
+        "events": 120,
+        "per_1000": 8.782201405152223
+       }
+      },
+      "pairs": {
+       "ت→ط": {
+        "denominator": 3502,
+        "events": 12,
+        "per_1000": 3.426613363792119
+       },
+       "ح→ه": {
+        "denominator": 1298,
+        "events": 27,
+        "per_1000": 20.801232665639446
+       },
+       "ذ→ز": {
+        "denominator": 1502,
+        "events": 30,
+        "per_1000": 19.973368841544605
+       },
+       "ذ→ظ": {
+        "denominator": 1502,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ز→ذ": {
+        "denominator": 430,
+        "events": 11,
+        "per_1000": 25.58139534883721
+       },
+       "س→ش": {
+        "denominator": 1789,
+        "events": 11,
+        "per_1000": 6.148686416992733
+       },
+       "س→ص": {
+        "denominator": 1789,
+        "events": 23,
+        "per_1000": 12.856344326439352
+       },
+       "ش→س": {
+        "denominator": 654,
+        "events": 4,
+        "per_1000": 6.116207951070336
+       },
+       "ص→س": {
+        "denominator": 618,
+        "events": 58,
+        "per_1000": 93.85113268608414
+       },
+       "ض→ظ": {
+        "denominator": 455,
+        "events": 3,
+        "per_1000": 6.593406593406593
+       },
+       "ط→ت": {
+        "denominator": 401,
+        "events": 62,
+        "per_1000": 154.6134663341646
+       },
+       "ط→ق": {
+        "denominator": 401,
+        "events": 16,
+        "per_1000": 39.900249376558605
+       },
+       "ظ→ذ": {
+        "denominator": 236,
+        "events": 8,
+        "per_1000": 33.898305084745765
+       },
+       "ظ→ض": {
+        "denominator": 236,
+        "events": 24,
+        "per_1000": 101.6949152542373
+       },
+       "ق→ط": {
+        "denominator": 2076,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2076,
+        "events": 47,
+        "per_1000": 22.639691714836225
+       },
+       "ك→ق": {
+        "denominator": 3002,
+        "events": 23,
+        "per_1000": 7.661558960692871
+       },
+       "ه→ح": {
+        "denominator": 4248,
+        "events": 54,
+        "per_1000": 12.711864406779663
+       }
+      },
+      "pairs_shown": {
+       "ت→ط": {
+        "denominator": 3502,
+        "events": 12,
+        "per_1000": 3.426613363792119
+       },
+       "ح→ه": {
+        "denominator": 1298,
+        "events": 27,
+        "per_1000": 20.801232665639446
+       },
+       "ذ→ز": {
+        "denominator": 1502,
+        "events": 30,
+        "per_1000": 19.973368841544605
+       },
+       "ذ→ظ": {
+        "denominator": 1502,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ز→ذ": {
+        "denominator": 430,
+        "events": 11,
+        "per_1000": 25.58139534883721
+       },
+       "س→ش": {
+        "denominator": 1789,
+        "events": 11,
+        "per_1000": 6.148686416992733
+       },
+       "س→ص": {
+        "denominator": 1789,
+        "events": 23,
+        "per_1000": 12.856344326439352
+       },
+       "ش→س": {
+        "denominator": 654,
+        "events": 4,
+        "per_1000": 6.116207951070336
+       },
+       "ص→س": {
+        "denominator": 618,
+        "events": 58,
+        "per_1000": 93.85113268608414
+       },
+       "ض→ظ": {
+        "denominator": 455,
+        "events": 3,
+        "per_1000": 6.593406593406593
+       },
+       "ط→ت": {
+        "denominator": 401,
+        "events": 62,
+        "per_1000": 154.6134663341646
+       },
+       "ط→ق": {
+        "denominator": 401,
+        "events": 16,
+        "per_1000": 39.900249376558605
+       },
+       "ظ→ذ": {
+        "denominator": 236,
+        "events": 8,
+        "per_1000": 33.898305084745765
+       },
+       "ظ→ض": {
+        "denominator": 236,
+        "events": 24,
+        "per_1000": 101.6949152542373
+       },
+       "ق→ط": {
+        "denominator": 2076,
+        "events": 0,
+        "per_1000": 0.0
+       },
+       "ق→ك": {
+        "denominator": 2076,
+        "events": 47,
+        "per_1000": 22.639691714836225
+       },
+       "ك→ق": {
+        "denominator": 3002,
+        "events": 23,
+        "per_1000": 7.661558960692871
+       },
+       "ه→ح": {
+        "denominator": 4248,
+        "events": 54,
+        "per_1000": 12.711864406779663
+       }
+      },
+      "pooled_swaps": {
+       "denominator": 60352,
+       "events": 483,
+       "per_1000": 8.003048780487806
+      },
+      "swaps": {
+       "damma→fatha": {
+        "denominator": 10939,
+        "events": 72,
+        "per_1000": 6.581954474814883
+       },
+       "damma→kasra": {
+        "denominator": 10939,
+        "events": 42,
+        "per_1000": 3.839473443642015
+       },
+       "fatha→damma": {
+        "denominator": 35749,
+        "events": 106,
+        "per_1000": 2.965117905395955
+       },
+       "fatha→kasra": {
+        "denominator": 35749,
+        "events": 152,
+        "per_1000": 4.251867185096087
+       },
+       "kasra→damma": {
+        "denominator": 13664,
+        "events": 31,
+        "per_1000": 2.268735362997658
+       },
+       "kasra→fatha": {
+        "denominator": 13664,
+        "events": 80,
+        "per_1000": 5.85480093676815
+       }
+      },
+      "word_level": {
+       "graded": 22936,
+       "shown_not_correct": 4395,
+       "words": 26510
+      }
+     }
+    }
+   }
+  }
+ },
+ "regression_commit": "028bc513eeb233caa7240a5c37c423da59f3d9d7",
+ "replicates": 10000,
+ "seed": "clean-tlog-substitution-sizing-2026-12",
+ "tashkeel_listed_on_consonant_flagged": {
+  "028bc513eeb233caa7240a5c37c423da59f3d9d7": true,
+  "18d300b4f9fe15da9cf50108695849fc7c7c44fd": true
+ }
+}

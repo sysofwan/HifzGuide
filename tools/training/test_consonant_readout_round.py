@@ -266,7 +266,7 @@ def test_the_decode_run_binds_the_round_s_checkpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(ard, "shards", lambda set_name: ["one"])
     monkeypatch.setattr(ard, "recordings", lambda *a: iter(()))
     monkeypatch.setattr(ard, "load_decoders",
-                        lambda identity_path, models: captured.update(models)
+                        lambda identity_path, models, **k: captured.update(models)
                         or {m: object() for m in models})
     monkeypatch.setattr(ard, "decode_recordings", lambda *a, **k: {
         "items": 0, "audio_seconds": 0.0, "wall_seconds": 0.0, "decode_seconds": {}})

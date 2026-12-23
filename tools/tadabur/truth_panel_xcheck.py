@@ -225,7 +225,7 @@ def _decode_clips(clips: Iterable[dict], clip_cache: Path, checkpoint: Path) -> 
     from training.truth_baseline import BATCH_SIZE, WEIGHTS_DTYPE
 
     decoder = Decoder.load(checkpoint, "cuda", weights_dtype=WEIGHTS_DTYPE,
-                           batch_size=BATCH_SIZE)
+                           batch_size=BATCH_SIZE, evaluation_set="truth_panel")
     out = {}
     for position, clip in enumerate(clips, start=1):
         sha = clip["audio_sha256"]

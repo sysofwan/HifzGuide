@@ -196,7 +196,8 @@ def run(set_name: str, shard_index: int, models: Sequence[str], out_dir: Path, c
     out_dir.mkdir(parents=True, exist_ok=True)
     shard = shards(set_name)[shard_index]
     decoders = load_decoders(lambda model: out_dir / f"{set_name}.{model}.identity.json",
-                             {m: model_spec(m, spec=spec) for m in models})
+                             {m: model_spec(m, spec=spec) for m in models},
+                             evaluation_set=QDAT_SET if set_name == QDAT_SET else None)
     paths = {m: out_dir / f"{set_name}.{shard_index}.{m}.jsonl" for m in models}
     stores = {p: STORES[p] for p in SETS[set_name].protocols}
     timing = decode_recordings(recordings(set_name, shard, cache_dir, clips_dir), decoders, paths,

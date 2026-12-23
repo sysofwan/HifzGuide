@@ -164,15 +164,25 @@ def record_identity(path: Path, record: Mapping, *, label: str) -> None:
 
 
 def load_decoders(identity_path: Callable[[str], Path],
-                  models: Mapping[str, ModelSpec] = DEFAULT_SPECS) -> dict:
+                  models: Mapping[str, ModelSpec] = DEFAULT_SPECS,
+                  evaluation_set: str | None = None) -> dict:
     """Each model of ``models`` (both truth-baseline models by default), checked against the
     truth baseline's frozen protocol, against the step and recipe its spec names (before its
     weights are loaded) and against the identity a previous run recorded at
-    ``identity_path(model)``."""
+    ``identity_path(model)``.
+
+    ``evaluation_set`` is passed to :meth:`training.decoding.Decoder.load`'s freeze guard
+    (#348); every decoder loads and is checked before any identity record is written, so a
+    refusal leaves no identity behind."""
     from training.decoding import Decoder
+
+    if evaluation_set is not None:
+        from training.freeze_guard import require_frozen
 
     decoders = {}
     for name, spec in models.items():
+        if evaluation_set is not None and (spec.step is not None or spec.recipe is not None):
+            require_frozen(spec.ref, evaluation_set)
         if spec.step is not None or spec.recipe is not None:
             step, recipe = checkpoint_facts(Path(spec.ref))
             if spec.step is not None and step != spec.step:
@@ -180,8 +190,11 @@ def load_decoders(identity_path: Callable[[str], Path],
             if spec.recipe is not None and recipe != spec.recipe:
                 raise ValueError(f"{name}: {spec.ref} was trained under {recipe!r}, "
                                  f"not {spec.recipe!r}")
-        decoder = Decoder.load(spec.ref, DEVICE_TYPE, weights_dtype=WEIGHTS_DTYPE,
-                               batch_size=BATCH_SIZE, use_ema=spec.use_ema)
+        decoders[name] = Decoder.load(
+            spec.ref, DEVICE_TYPE, weights_dtype=WEIGHTS_DTYPE, batch_size=BATCH_SIZE,
+            use_ema=spec.use_ema, evaluation_set=evaluation_set)
+    for name, decoder in decoders.items():
+        spec = models[name]
         record = {
             "model": name,
             "identity": {**model_identity(spec.ref, decoder, spec.use_ema),
@@ -192,9 +205,7 @@ def load_decoders(identity_path: Callable[[str], Path],
         for arm, mode in MODES.items():
             if record["fingerprints"][arm] != expected_fingerprint(spec.ref, mode):
                 raise ValueError(f"{name} decodes {arm} as {record['fingerprints'][arm]}")
-        path = identity_path(name)
-        record_identity(path, record, label=name)
-        decoders[name] = decoder
+        record_identity(identity_path(name), record, label=name)
     return decoders
 
 

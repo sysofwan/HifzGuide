@@ -545,7 +545,8 @@ def _load_decoders(models: Sequence[str]) -> dict[str, object]:
         ref = truth_baseline.DEFAULT_MODELS[require_baseline_model(model)]
         pinned = {"revision": tlog_ident.BASE_REVISION} if model == "base" else {}
         decoders[model] = Decoder.load(ref, "cuda", weights_dtype="bf16",
-                                       batch_size=truth_baseline.BATCH_SIZE, **pinned)
+                                       batch_size=truth_baseline.BATCH_SIZE,
+                                       evaluation_set="fresh.look", **pinned)
     return decoders
 
 

@@ -941,6 +941,7 @@ class Decoder:
         use_ema: bool = False,
         revision: str | None = None,
         tau_s: float | None = None,
+        evaluation_set: str | None = None,
     ) -> "Decoder":
         """Load a hub id, a saved model directory, or a distillation checkpoint file.
 
@@ -954,6 +955,10 @@ class Decoder:
         ``tau_s`` is the sukun gate for a 44-class checkpoint (:class:`Decoder`). It is not
         checked here -- the head's width is a property of the weights, and the decode raises
         for a 44-class model without it -- so a 43-class load needs no argument.
+
+        ``evaluation_set`` names the #345 evaluation set this decode is for; ``None`` (training
+        and validation data) behaves exactly as before. With a name, :mod:`training.freeze_guard`
+        refuses a non-baseline model before any weight is loaded (#348).
         """
         import torch
         from transformers import SeamlessM4TFeatureExtractor
@@ -966,6 +971,10 @@ class Decoder:
                 f"{weights_dtype} weights on {device} would run without the CUDA autocast "
                 "that reconciles them with fp32 features; decode on CUDA or with fp32."
             )
+        if evaluation_set is not None:
+            from training.freeze_guard import require_frozen
+
+            require_frozen(model_ref, evaluation_set)
         path = Path(model_ref)
         if path.is_file():
             model, _, _ = load_student_from_checkpoint(path, torch.device("cpu"), use_ema)

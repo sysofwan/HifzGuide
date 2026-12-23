@@ -109,21 +109,25 @@ def _require_committed_freeze() -> None:
             raise RuntimeError(f"{relative} is a symlink, not a committed regular file")
     if not current.is_file():
         raise RuntimeError(f"{relative} is not a committed regular file")
-    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--",
-                              relative], capture_output=True)
-    if tracked.returncode != 0:
-        raise RuntimeError(f"{relative} is not committed")
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify",
+                           f"HEAD:{relative}"], capture_output=True, text=True)
+    if head.returncode != 0:
+        raise RuntimeError(f"{relative} is not committed at HEAD")
+    head_oid = head.stdout.strip()
     staged = subprocess.run(["git", "-C", str(root), "ls-files", "--stage", "--", relative],
                             capture_output=True, text=True)
     entries = [line for line in staged.stdout.splitlines() if line]
-    if len(entries) != 1 or not entries[0].split()[0].startswith("100"):
-        raise RuntimeError(f"{relative} is not tracked as a regular file")
-    for cached in (False, True):
-        command = ["git", "-C", str(root), "diff", "--quiet"]
-        if cached:
-            command.append("--cached")
-        if subprocess.run([*command, "--", relative], capture_output=True).returncode != 0:
-            raise RuntimeError(f"{relative} has uncommitted changes")
+    if len(entries) != 1:
+        raise RuntimeError(f"{relative} is not committed in the index")
+    fields = entries[0].split()
+    if not fields[0].startswith("100") or fields[1] != head_oid or fields[2] != "0":
+        raise RuntimeError(f"{relative} has uncommitted changes in the index")
+    blob = subprocess.run(["git", "-C", str(root), "cat-file", "blob", head_oid],
+                          capture_output=True)
+    if blob.returncode != 0:
+        raise RuntimeError(f"{relative} cannot be read from HEAD")
+    if current.read_bytes() != blob.stdout:
+        raise RuntimeError(f"{relative} has uncommitted changes")
 
 
 def require_frozen(model_ref, evaluation_set: str) -> None:

@@ -438,3 +438,14 @@ def test_load_decoders_guards_an_unknown_export_before_checking_pins(
                          {"arm": ed.ModelSpec(str(export), **pin)},
                          evaluation_set="qdat")
     assert not identity.exists()
+
+
+def test_an_assume_unchanged_freeze_file_edited_locally_is_refused(
+        tmp_path, repo, weights_must_not_load):
+    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
+    _freeze(repo, "committed")
+    _git(repo, "update-index", "--assume-unchanged", f"docs/{FREEZE_NAME}")
+    (repo / "docs" / FREEZE_NAME).write_text("moved the bars\n", encoding="utf-8")
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(checkpoint, "fresh.look")

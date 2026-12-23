@@ -181,7 +181,7 @@ def load_decoders(identity_path: Callable[[str], Path],
 
     decoders = {}
     for name, spec in models.items():
-        if evaluation_set is not None:
+        if evaluation_set is not None and (spec.step is not None or spec.recipe is not None):
             require_frozen(spec.ref, evaluation_set)
         if spec.step is not None or spec.recipe is not None:
             step, recipe = checkpoint_facts(Path(spec.ref))

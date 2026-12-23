@@ -114,6 +114,54 @@ def _call_name(call: ast.Call, aliases: dict[str, str] | None = None) -> str | N
     return None
 
 
+def _reference_name(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        canonical = aliases.get(node.id, node.id)
+        return canonical if canonical in DECODE_CALLS else None
+    if isinstance(node, ast.Attribute):
+        owner = node.value
+        if isinstance(owner, ast.Name):
+            owner_name = aliases.get(owner.id, owner.id)
+        else:
+            owner_name = getattr(owner, "attr", None)
+        if node.attr == "load" and owner_name == "Decoder":
+            return "Decoder.load"
+        if node.attr in DECODE_CALLS:
+            return aliases.get(node.attr, node.attr)
+        if node.attr == "Decoder":
+            return "Decoder"
+    return None
+
+
+def _func_ids(node: ast.AST) -> set[int]:
+    ids = {id(node)}
+    if isinstance(node, ast.Attribute) and isinstance(node.value, (ast.Name, ast.Attribute)):
+        ids |= _func_ids(node.value)
+    return ids
+
+
+def _annotation_ids(tree: ast.AST) -> set[int]:
+    annotations = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            annotations.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotations.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            annotations.append(node.annotation)
+    return {id(child) for annotation in annotations if annotation is not None
+            for child in ast.walk(annotation)}
+
+
+def _references_in_tree(tree: ast.AST) -> list[ast.AST]:
+    aliases = _import_aliases(tree)
+    calls = _calls_in_tree(tree)
+    exempt = set().union(*(_func_ids(call.func) for call in calls)) if calls else set()
+    exempt |= _annotation_ids(tree)
+    return [node for node in ast.walk(tree)
+            if _reference_name(node, aliases) in DECODE_CALLS and id(node) not in exempt]
+
+
 def _calls_in_tree(tree: ast.AST) -> list[ast.Call]:
     aliases = _import_aliases(tree)
     return [node for node in ast.walk(tree)
@@ -122,6 +170,10 @@ def _calls_in_tree(tree: ast.AST) -> list[ast.Call]:
 
 def decode_calls_in_source(source: str) -> list[ast.Call]:
     return _calls_in_tree(ast.parse(source))
+
+
+def decode_references_in_source(source: str) -> list[ast.AST]:
+    return _references_in_tree(ast.parse(source))
 
 
 def decode_calls() -> dict[str, list[ast.Call]]:
@@ -135,6 +187,20 @@ def decode_calls() -> dict[str, list[ast.Call]]:
         calls = _calls_in_tree(tree)
         if calls:
             found[relative] = calls
+    return found
+
+
+def loader_references() -> dict[str, list[ast.AST]]:
+    """Loader references outside a direct decode call, keyed by module path."""
+    found: dict[str, list[ast.AST]] = {}
+    for path in sorted(TOOLS.rglob("*.py")):
+        relative = path.relative_to(TOOLS).as_posix()
+        if path.name.startswith("test_") or path.name == "conftest.py" or ".venv" in relative:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+        references = _references_in_tree(tree)
+        if references:
+            found[relative] = references
     return found
 
 
@@ -168,12 +234,28 @@ def test_an_aliased_loader_without_evaluation_set_is_detected(source, canonical)
     assert not _passes_evaluation_set(calls[0])
 
 
+def test_an_assigned_loader_reference_is_unclassified():
+    source = ("from training.decoding import Decoder\n"
+              "load_model = Decoder.load\n"
+              "load_model('checkpoint.pt')\n")
+    references = decode_references_in_source(source)
+    assert references
+    assert "Decoder.load" in {_reference_name(node, _import_aliases(ast.parse(source)))
+                              for node in references}
+
+
 def test_every_decode_call_is_guarded_or_reviewed_as_not_reaching_an_evaluation_set():
     unclassified = [
         f"{module}:{call.lineno}: {_call_name(call)} passes no evaluation_set= and the module "
         "is not in NOT_EVALUATION"
         for module, calls in decode_calls().items() if module not in NOT_EVALUATION
         for call in calls if not _passes_evaluation_set(call)
+    ]
+    unclassified += [
+        f"{module}:{reference.lineno}: loader reference is not a direct call and the module "
+        "is not in NOT_EVALUATION"
+        for module, references in loader_references().items() if module not in NOT_EVALUATION
+        for reference in references
     ]
     assert not unclassified, (
         "decode entry points the freeze guard has not classified; pass evaluation_set= or add "

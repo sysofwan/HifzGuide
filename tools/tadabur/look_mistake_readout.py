@@ -19,6 +19,7 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from tadabur.followalong_audit.atomic import write_text_atomically
 from tadabur.followalong_audit.s5_score import read_verdicts
 from tadabur.look_mistake_draw import HEADLINE_STRATA
 from tadabur.look_mistake_frame import DIR, NONE
@@ -289,6 +290,25 @@ def tlog_mistake_rows(key: Sequence[Mapping], verdicts: Mapping[str, Mapping],
     return rows
 
 
+def merge_mistake_rows(existing: Sequence[Mapping], rows: Sequence[Mapping]) -> list[dict]:
+    """Merge confirmed-mistake rows by id, preserving unrelated rows and refusing conflicts."""
+    merged: dict[str, dict] = {}
+    for row in [*existing, *rows]:
+        identity = row["id"]
+        current = merged.get(identity)
+        if current is not None and current != row:
+            raise ValueError(f"{identity}: conflicting tlog_mistakes rows")
+        merged[identity] = dict(row)
+    return [merged[identity] for identity in sorted(merged)]
+
+
+def _read_mistake_rows(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m tadabur.look_mistake_readout",
                                      description=__doc__,
@@ -308,17 +328,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     verdicts = read_verdicts(DIR / "verdicts.jsonl", key, vocabulary=VOCABULARY)
     power = json.loads((DIR / "power.json").read_text(encoding="utf-8"))
     built = build_readout(key, verdicts, power, sitting_minutes=args.sitting_minutes)
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir / "readout.json").write_text(
-        json.dumps(built, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8")
-    (args.out_dir / "readout.md").write_text(render_markdown(built), encoding="utf-8")
+    write_text_atomically(
+        args.out_dir / "readout.json",
+        json.dumps(built, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n")
+    write_text_atomically(args.out_dir / "readout.md", render_markdown(built))
     rows = tlog_mistake_rows(key, verdicts, read_jsonl(DIR / "worklist.jsonl"),
                              read_jsonl(DIR / "snips.jsonl"))
-    args.mistakes.parent.mkdir(parents=True, exist_ok=True)
-    args.mistakes.write_text(
-        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
-        encoding="utf-8")
+    merged = merge_mistake_rows(_read_mistake_rows(args.mistakes), rows)
+    write_text_atomically(
+        args.mistakes,
+        "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in merged))
 
 
 if __name__ == "__main__":

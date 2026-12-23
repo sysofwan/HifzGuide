@@ -56,6 +56,10 @@ from .phoneme_sifat import soft_pair_contrasts
 from .phoneme_vocab import PHONEME_ID_TO_CHAR
 
 TRUTH_SITES_DIR = Path(__file__).parent / "truth_sites"
+#: Files in ``truth_sites/`` that are not truth-site rows: the look-mistake listening verdicts
+#: carry their own §9 schema (``truth_sites/README.md``) and are never read by
+#: :func:`load_truth_sites`.
+NON_TRUTH_SITE_FILES = frozenset({"tlog_mistakes.jsonl"})
 
 # --- where the label came from ---------------------------------------------------------
 P35_FIXTURE = "p35_fixture"
@@ -358,6 +362,14 @@ def verify_audio(sites: list[TruthSite], audio_dir: Path) -> None:
                 f"{audio_dir / filename}: sha256 {actual} does not match the recorded "
                 f"{checksum}"
             )
+
+
+def truth_site_files(directory: Path = TRUTH_SITES_DIR) -> list[Path]:
+    """Every truth-site file in ``directory``: ``<name>.jsonl`` with no dot in its stem, less
+    the named non-site artifacts. A returned file is always loaded and validated by
+    :func:`load_truth_sites`; schema errors on it are never suppressed."""
+    return sorted(p for p in Path(directory).glob("*.jsonl")
+                  if "." not in p.stem and p.name not in NON_TRUTH_SITE_FILES)
 
 
 def load_truth_sites(path: Path, audio_dir: Path | None = None) -> list[TruthSite]:

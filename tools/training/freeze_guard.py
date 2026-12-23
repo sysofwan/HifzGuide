@@ -17,6 +17,8 @@ There is no bypass flag, argument or environment switch.
 from __future__ import annotations
 
 import hashlib
+import os
+import subprocess
 from pathlib import Path
 
 #: The checkout whose HEAD and index the freeze is checked against.
@@ -81,15 +83,47 @@ def _identity(model_ref) -> str:
         except OSError:
             return "unknown"
         return "baseline:h448" if digest == H448_SHA256 else "unknown"
-    if str(model_ref) == BASE_MODEL:
+    base = Path(BASE_MODEL)
+    if str(model_ref) == BASE_MODEL and not (base.exists() or base.is_symlink()):
         return "baseline:base"
     return "unknown"
 
 
 def _require_committed_freeze() -> None:
-    from tadabur.tlog_index import require_committed
+    """Refuse unless the literal freeze path is a committed, unmodified regular file.
 
-    require_committed([FREEZE_DOC], repo=REPO_ROOT)
+    ``tadabur.tlog_index.require_committed`` resolves its path before checking Git, so an
+    untracked or substituted symlink to an unchanged file would validate that target instead.
+    Check the literal path here without following symlinks.
+    """
+    root = Path(os.path.abspath(REPO_ROOT))
+    document = Path(os.path.abspath(FREEZE_DOC))
+    try:
+        relative = document.relative_to(root).as_posix()
+    except ValueError as error:
+        raise RuntimeError(f"{FREEZE_DOC} is outside {root}") from error
+    current = root
+    for part in Path(relative).parts:
+        current = current / part
+        if current.is_symlink():
+            raise RuntimeError(f"{relative} is a symlink, not a committed regular file")
+    if not current.is_file():
+        raise RuntimeError(f"{relative} is not a committed regular file")
+    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--",
+                              relative], capture_output=True)
+    if tracked.returncode != 0:
+        raise RuntimeError(f"{relative} is not committed")
+    staged = subprocess.run(["git", "-C", str(root), "ls-files", "--stage", "--", relative],
+                            capture_output=True, text=True)
+    entries = [line for line in staged.stdout.splitlines() if line]
+    if len(entries) != 1 or not entries[0].split()[0].startswith("100"):
+        raise RuntimeError(f"{relative} is not tracked as a regular file")
+    for cached in (False, True):
+        command = ["git", "-C", str(root), "diff", "--quiet"]
+        if cached:
+            command.append("--cached")
+        if subprocess.run([*command, "--", relative], capture_output=True).returncode != 0:
+            raise RuntimeError(f"{relative} has uncommitted changes")
 
 
 def require_frozen(model_ref, evaluation_set: str) -> None:

@@ -385,3 +385,56 @@ def test_load_decoders_refuses_an_arm_before_the_freeze_and_before_any_identity_
                          evaluation_set=evaluation_set)
 
     assert not identity.exists()
+
+
+# --- reviewer r1 regressions ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("head", ["missing", "committed"])
+def test_a_symlinked_freeze_doc_is_not_a_freeze(tmp_path, repo, weights_must_not_load, head):
+    checkpoint = _checkpoint(tmp_path / "checkpoint.pt", arm="control")
+    if head == "committed":
+        _freeze(repo, "committed")
+        (repo / "docs" / FREEZE_NAME).unlink()
+    (repo / "docs" / FREEZE_NAME).symlink_to(repo / "README.md")
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        _load(checkpoint, "fresh.look")
+
+
+@pytest.mark.parametrize("kind", ["directory", "symlink"])
+def test_a_local_path_named_like_the_base_hub_model_is_not_a_baseline(
+        tmp_path, repo, monkeypatch, kind):
+    from training import freeze_guard
+
+    export = tmp_path / "export"
+    torch.manual_seed(0)
+    ds.build_student(SPEC).eval().save_pretrained(export)
+    local = tmp_path / BASE_MODEL
+    local.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "directory":
+        export.rename(local)
+    else:
+        local.symlink_to(export)
+    monkeypatch.chdir(tmp_path)
+    _freeze(repo, "committed")
+
+    with pytest.raises(REFUSED, match="identity") as refusal:
+        freeze_guard.require_frozen(BASE_MODEL, "fresh.look")
+    assert FREEZE_NAME in str(refusal.value)
+
+
+@pytest.mark.parametrize("pin", [{"step": 5}, {"recipe": "aug94-mixture-v2"}])
+def test_load_decoders_guards_an_unknown_export_before_checking_pins(
+        tmp_path, repo, weights_must_not_load, pin):
+    export = tmp_path / "export"
+    torch.manual_seed(0)
+    ds.build_student(SPEC).eval().save_pretrained(export)
+    _freeze(repo, "missing")
+    identity = tmp_path / "arm.identity.json"
+
+    with pytest.raises(REFUSED, match=FREEZE_NAME):
+        ed.load_decoders(lambda name: identity,
+                         {"arm": ed.ModelSpec(str(export), **pin)},
+                         evaluation_set="qdat")
+    assert not identity.exists()

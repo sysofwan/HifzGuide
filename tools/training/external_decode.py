@@ -176,8 +176,13 @@ def load_decoders(identity_path: Callable[[str], Path],
     refusal leaves no identity behind."""
     from training.decoding import Decoder
 
+    if evaluation_set is not None:
+        from training.freeze_guard import require_frozen
+
     decoders = {}
     for name, spec in models.items():
+        if evaluation_set is not None:
+            require_frozen(spec.ref, evaluation_set)
         if spec.step is not None or spec.recipe is not None:
             step, recipe = checkpoint_facts(Path(spec.ref))
             if spec.step is not None and step != spec.step:

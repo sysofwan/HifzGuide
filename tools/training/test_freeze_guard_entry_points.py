@@ -77,17 +77,51 @@ NOT_EVALUATION = {
 }
 
 
-def _call_name(call: ast.Call) -> str | None:
+#: The loader names importable from each module leaf; an alias is resolved to the canonical name.
+LOADER_IMPORTS = {
+    "decoding": {"Decoder": "Decoder",
+                 "load_student_from_checkpoint": "load_student_from_checkpoint"},
+    "external_decode": {"load_decoders": "load_decoders"},
+}
+
+
+def _import_aliases(tree: ast.AST) -> dict[str, str]:
+    aliases = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            module = node.module.rsplit(".", 1)[-1]
+            for alias in node.names:
+                canonical = LOADER_IMPORTS.get(module, {}).get(alias.name)
+                if canonical:
+                    aliases[alias.asname or alias.name] = canonical
+    return aliases
+
+
+def _call_name(call: ast.Call, aliases: dict[str, str] | None = None) -> str | None:
+    aliases = aliases or {}
     func = call.func
     if isinstance(func, ast.Name):
-        return func.id
+        return aliases.get(func.id, func.id)
     if isinstance(func, ast.Attribute):
         owner = func.value
-        owner_name = owner.id if isinstance(owner, ast.Name) else getattr(owner, "attr", None)
+        if isinstance(owner, ast.Name):
+            owner_name = aliases.get(owner.id, owner.id)
+        else:
+            owner_name = getattr(owner, "attr", None)
         if func.attr == "load" and owner_name == "Decoder":
             return "Decoder.load"
-        return func.attr
+        return aliases.get(func.attr, func.attr)
     return None
+
+
+def _calls_in_tree(tree: ast.AST) -> list[ast.Call]:
+    aliases = _import_aliases(tree)
+    return [node for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and _call_name(node, aliases) in DECODE_CALLS]
+
+
+def decode_calls_in_source(source: str) -> list[ast.Call]:
+    return _calls_in_tree(ast.parse(source))
 
 
 def decode_calls() -> dict[str, list[ast.Call]]:
@@ -98,8 +132,7 @@ def decode_calls() -> dict[str, list[ast.Call]]:
         if path.name.startswith("test_") or path.name == "conftest.py" or ".venv" in relative:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
-        calls = [node for node in ast.walk(tree)
-                 if isinstance(node, ast.Call) and _call_name(node) in DECODE_CALLS]
+        calls = _calls_in_tree(tree)
         if calls:
             found[relative] = calls
     return found
@@ -119,6 +152,20 @@ def _passes_evaluation_set(call: ast.Call) -> bool:
 def test_a_literal_evaluation_set_none_is_not_a_guarded_call():
     call = ast.parse("Decoder.load(ref, evaluation_set=None)").body[0].value
     assert not _passes_evaluation_set(call)
+
+
+@pytest.mark.parametrize("source, canonical", [
+    ("from training.decoding import Decoder as StudentDecoder\n"
+     "StudentDecoder.load('checkpoint.pt')\n", "Decoder.load"),
+    ("from training.external_decode import load_decoders as ld\n"
+     "ld('identity', {})\n", "load_decoders"),
+])
+def test_an_aliased_loader_without_evaluation_set_is_detected(source, canonical):
+    tree = ast.parse(source)
+    calls = decode_calls_in_source(source)
+    assert len(calls) == 1
+    assert _call_name(calls[0], _import_aliases(tree)) == canonical
+    assert not _passes_evaluation_set(calls[0])
 
 
 def test_every_decode_call_is_guarded_or_reviewed_as_not_reaching_an_evaluation_set():

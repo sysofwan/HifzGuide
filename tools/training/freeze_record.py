@@ -56,8 +56,12 @@ A8_H448_CHECK_SITES = 443
 #:   demotion thresholds are rule identities below, not literals.
 #: prereg §6: pins.muraja_regression_commit (028bc51, recorded in full as
 #:   028bc513eeb233caa7240a5c37c423da59f3d9d7), g2.planning_discordant_per_100 (40),
-#:   statistics.bound (2.5/97.5 percentiles, type 7), the power floor 0.85 (rule identity).
+#:   statistics.bound (2.5/97.5 percentiles, type 7), the power floor 0.85 (rule identity),
+#:   g3.se3 = g3.se3_look x sqrt(2828 / 5428) (rule identity).
 #: prereg §7: statistics.replicates (10000), statistics.seed, statistics.clusters.
+#: principal r12 §4: statistics.clusters.qdat is "reciter" (the signed text is silent; 1,505
+#:   qdat items are all one surah, 161 reciters, so the independent unit is the reciter).
+#: prereg line 248: s1.engine is "harness" (a slot is sukun when the harness reports it).
 #: prereg §8-§9: nothing the record repeats (reported lines and disclosures).
 #: amendment A3: g1 cells, se_used = max, n >= 30 unless cap, margin choice (rule identities).
 #: amendment A4: g2 margin by n, s4 ceiling, inputs.deliberate_sites digest (rule identity).
@@ -110,6 +114,8 @@ SIGNED_CONSTANTS = (
     ("statistics.clusters.deliberate_takes", "site", "prereg §7"),
     ("statistics.clusters.truth_panel", "within_ht_cell", "prereg §7"),
     ("statistics.clusters.look_mistakes", "within_ht_cell", "prereg §7"),
+    ("statistics.clusters.qdat", "reciter", "principal r12 §4 (signed text silent)"),
+    ("s1.engine", "harness", "prereg line 248"),
     ("ungradable.rule", ["no_ayah", "55:17", "90:8-10", "106:1-4"], "prereg §3"),
     ("tau.no_dial_row", True, "prereg §4"),
     ("tau_s.value", 0.5, "prereg §3"),
@@ -158,8 +164,13 @@ INPUT_NAMES = (
 )
 DECODE_FIELDS = ("mode", "weights_dtype", "batch_size", "device_type", "autocast")
 DECODE_SETS = ("fresh_look", "deliberate_takes", "qdat")
-#: Every bar with a margin: its recorded power must be at least 0.85 unless excused.
-BAR_NAMES = ("H1", "G1", "G2", "G3", "G6", "G8", "G9", "X1")
+#: Every bar with a margin (prereg §6): its recorded power must be at least 0.85 unless excused.
+#: H1 has a point and an upper bound but no margin, so it is neither floored nor in the product.
+BAR_NAMES = ("G1", "G2", "G3", "G6", "G8", "G9", "X1")
+#: Bars an owner-signed demotion rule can take out of the power product.
+DEMOTABLE_BARS = ("G8", "G9")
+#: G3's SE is read on fresh.look (2,828 items) and projected to confirm.1 (5,428 items).
+CONFIRM_1_SCALE = math.sqrt(2828 / 5428)
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -402,7 +413,7 @@ def _check_statistics(record: dict) -> None:
     _int(stats["seed_int"], "statistics.seed_int")
     _string(stats["bound"], "statistics.bound")
     _string(stats["undefined_replicate"], "statistics.undefined_replicate")
-    cluster_keys = ("tlog", "deliberate_takes", "truth_panel", "look_mistakes")
+    cluster_keys = ("tlog", "deliberate_takes", "truth_panel", "look_mistakes", "qdat")
     clusters = _object(stats["clusters"], "statistics.clusters", cluster_keys)
     for name in cluster_keys:
         _string(clusters[name], f"statistics.clusters.{name}")
@@ -470,7 +481,7 @@ def _check_g2(record: dict) -> None:
 
 
 def _check_g3(record: dict) -> None:
-    keys = ("gap_pts", "se3", "m3_pts", "p_pass")
+    keys = ("gap_pts", "se3_look", "se3", "m3_pts", "p_pass")
     section = _object(record["g3"], "g3", keys)
     for name in keys:
         _number(section[name], f"g3.{name}")
@@ -504,11 +515,12 @@ def _check_x1(record: dict) -> None:
 
 
 def _check_s1(record: dict) -> None:
-    keys = ("population_n", "ceiling_items", "demoted")
+    keys = ("population_n", "ceiling_items", "demoted", "engine")
     section = _object(record["s1"], "s1", keys)
     _int(section["population_n"], "s1.population_n")
     _int(section["ceiling_items"], "s1.ceiling_items")
     _bool(section["demoted"], "s1.demoted")
+    _string(section["engine"], "s1.engine")
 
 
 def _check_s3(record: dict) -> None:
@@ -558,6 +570,9 @@ def _check_power(record: dict) -> None:
     keys = ("per_bar", "product", "h4", "h5")
     section = _object(record["power"], "power", keys)
     per_bar = _object(section["per_bar"], "power.per_bar", BAR_NAMES)
+    for name in per_bar:
+        if name not in BAR_NAMES:
+            _fail(f"power.per_bar.{name}", "must be a bar with a margin")
     for name, value in per_bar.items():
         _number(value, f"power.per_bar.{name}")
     for name in ("product", "h4", "h5"):
@@ -724,6 +739,8 @@ def _check_g2_s4_rules(record: dict) -> None:
 
 def _check_margin_rules(record: dict) -> None:
     g3 = record["g3"]
+    if not _close(g3["se3"], g3["se3_look"] * CONFIRM_1_SCALE):
+        _fail("g3.se3", "must equal se3_look x sqrt(2828 / 5428)")
     if not _close(g3["m3_pts"], g3["gap_pts"] + 3.6 * g3["se3"]):
         _fail("g3.m3_pts", "must equal gap_pts + 3.6 x se3")
     g6 = record["g6"]
@@ -790,11 +807,17 @@ def _check_power_and_a8_rules(record: dict) -> None:
         _fail("power.per_bar.G1",
               f"must equal the selected margin's power ({canonical}); an explicit value is "
               "allowed only for an owner-amended margin")
+    per_bar = record["power"]["per_bar"]
+    demoted = {bar for bar in DEMOTABLE_BARS if record[bar.lower()]["demoted"]}
+    expected_product = math.prod(p for bar, p in per_bar.items() if bar not in demoted)
+    if not _close(record["power"]["product"], expected_product):
+        _fail("power.product",
+              "must equal the product of per_bar over the bars not demoted")
     excused = {
         remedy["bar"] for remedy in record["remedies"]
         if remedy["kind"] == "owner_amendment" and "bar" in remedy
     }
-    for name, p in record["power"]["per_bar"].items():
+    for name, p in per_bar.items():
         if p < 0.85 and name not in excused:
             _fail(f"power.per_bar.{name}", "must be at least 0.85 unless an owner amendment "
                                            "remedy names the bar")

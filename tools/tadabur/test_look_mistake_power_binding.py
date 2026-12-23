@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tadabur import look_mistake_power as power
+from tadabur.look_mistake_build import build_draw
 from tadabur.tlog_index import read_jsonl
 
 DIR = Path(__file__).resolve().parent / "look_mistake"
@@ -78,3 +79,18 @@ def test_a_key_with_a_changed_stratum_and_unchanged_metadata_is_refused(tmp_path
     _assert_metadata_unchanged(draw)
     with pytest.raises(ValueError):
         power.main(["--draw-dir", str(draw), "--verdicts", str(verdicts)])
+
+
+def test_a_self_consistent_regenerated_draw_with_one_seat_fewer_is_refused(tmp_path):
+    draw = tmp_path / "regenerated"
+    draw.mkdir()
+    allocation = json.loads((DIR / "allocation.json").read_text(encoding="utf-8"))
+    allocation["total"] -= 1
+    allocation["cells"]["base_flagged:consonant"] -= 1
+    (draw / "allocation.json").write_text(
+        json.dumps(allocation, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+        encoding="utf-8")
+    build_draw(out_dir=draw, frame_path=DIR / "frame.jsonl.gz")
+    assert len(read_jsonl(draw / "key.jsonl")) == 149
+    with pytest.raises(ValueError, match="approved"):
+        power.main(["--draw-dir", str(draw), "--verdicts", str(tmp_path / "none.jsonl")])

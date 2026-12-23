@@ -56,3 +56,12 @@ def test_extension_ui_serves_the_extended_draw_and_keeps_the_verdicts_path():
 
 def test_readme_shell_examples_use_single_line_continuations():
     assert "\\\\" not in README.read_text(encoding="utf-8")
+
+
+def test_readme_waits_for_prepare_check_before_launching_ui():
+    text = README.read_text(encoding="utf-8")
+    section = text.split("To prepare an extension block", 1)[1]
+    assert "prepare check" in section and "exit 0" in section
+    assert section.index("prepare launch") < section.index("prepare check") < section.index(
+        "ui launch")
+    assert "```bash\n" in section and section.count("```bash") >= 3

@@ -42,6 +42,23 @@ KEY_FIELDS = {"id", "stratum", "rank", "key", "word", "window_index", "weight", 
 #: The parent §7 bootstrap: B = 10,000, seed ``clean-tlog-verdict-2026-12``.
 REPLICATES = 10_000
 SEED = "clean-tlog-verdict-2026-12"
+#: The approved committed draws, matched by file content. A later extension block adds its
+#: entry here in the PR that commits it.
+APPROVED_DRAWS = (
+    {
+        "draw.json": "4f75681819433d6c5c345dc7971d195568c04b96ada74c835057cdc9778ffde9",
+        "key.jsonl": "6821e054ab46051cdcb18180c6cb6e02dda986dce6757adbb5abc43cd422ef62",
+        "allocation.json": "1437f7f1031f29441ecf6177b3c3da9280572e115aac02bb5b9be8463fbfc16f",
+        "provenance.json": "fb48059230cb066a86fdc92b194c1932ffbedf9bfeb3d40811f5f3651df2be6c",
+    },
+    {
+        "draw.json": "32f6560f422a0340dfd05a03a61d22a82192553cd8848c6ae76b3cfbef3733b2",
+        "key.jsonl": "292a4cfc81ee1c512ebdcf66f5a9d0d8f50052a5b0f1106c5f801948397ee01d",
+        "allocation.json": "c7d8424716d503b432a79daeadae50ae79cab1349e2cc9cecd4fed6a209d326a",
+        "provenance.json": "fb48059230cb066a86fdc92b194c1932ffbedf9bfeb3d40811f5f3651df2be6c",
+    },
+)
+DRAW_FILES = ("draw.json", "key.jsonl", "allocation.json", "provenance.json")
 #: The margins the stop rule reads (fraction, not points).
 MARGINS = {"p10": 0.10, "p15": 0.15}
 STOP_P15 = 0.85
@@ -194,6 +211,14 @@ def _expected_key(draw: Mapping, allocation: Mapping, frame: Sequence[Mapping],
 def check_draw(draw_dir: Path, verdicts_path: Path) -> dict:
     """``power_check`` over a committed draw's key and verdicts, after checking every digest."""
     draw_dir = Path(draw_dir)
+    digests = {}
+    for name in DRAW_FILES:
+        path = draw_dir / name
+        if not path.is_file():
+            raise ValueError(f"{draw_dir} has no {name}")
+        digests[name] = sha256_file(path)
+    if digests not in APPROVED_DRAWS:
+        raise ValueError("the draw is not one of the approved committed draws")
     draw = json.loads((draw_dir / "draw.json").read_text(encoding="utf-8"))
     allocation = draw_dir / "allocation.json"
     if not allocation.is_file():

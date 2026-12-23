@@ -101,6 +101,8 @@ python -m tadabur.look_mistake_power --draw-dir tadabur/look_mistake/extension_1
 ```
 
 A partial verdict file prints its numbers labelled "not a block boundary" and never a stop.
+The power check refuses a draw whose four files do not match :data:`look_mistake_power.APPROVED_DRAWS`
+by content; a later extension block adds its signed-off entry there in the PR that commits it.
 
 ## Run the sitting (cuda-dev)
 
@@ -117,14 +119,30 @@ new clips, aligns only the new rows, places only the new rows and merges them wi
 committed pilot `snips.jsonl` (old rows unchanged, no pilot word-time file needed), and `ui`
 serves the extended worklist/order:
 
+First stop the running page (the orchestrator does this after backing up the verdicts), then
+launch `prepare` on the same `ISSUE_ROOT`:
+
 ```bash
 AUDIT=tools/tadabur/look_mistake/extension_1 \
 PREVIOUS_WORKLIST=tools/tadabur/look_mistake/worklist.jsonl \
 scripts/issue-380-look-mistake.sh prepare launch
+```
+
+`prepare launch` starts a background job. Wait until `prepare check` reports `exit 0` for that
+same `ISSUE_ROOT` before starting `ui`; the extended UI cannot load while the sidecar is still
+the pilot's 150 rows, and `ui` restages the clone `prepare` is using:
+
+```bash
+AUDIT=tools/tadabur/look_mistake/extension_1 \
+PREVIOUS_WORKLIST=tools/tadabur/look_mistake/worklist.jsonl \
+scripts/issue-380-look-mistake.sh prepare check
+```
+
+Only then launch `ui`:
+
+```bash
 AUDIT=tools/tadabur/look_mistake/extension_1 scripts/issue-380-look-mistake.sh ui launch
 ```
 
-Before serving the extension on the same `ISSUE_ROOT`, stop the running page (the orchestrator
-does this after backing up the verdicts). Then launch `prepare` and `ui` with the same
-`ISSUE_ROOT`; `$VERDICTS` stays in place with the owner's answers and is never overwritten or
-moved by the launcher.
+`$VERDICTS` stays in place with the owner's answers and is never overwritten or moved by the
+launcher.

@@ -7,6 +7,8 @@ The parent is not edited.
 **Status:** approved by the owner on 2026-12-23, including the reported line A8, before either full arm was trained and before any arm was decoded on an evaluation set.
 The owner first approved the stop rules of A3 and A4 in version 1, then this version 2, which folds in the principal's
 cross-check of the old listening sets and the code review of version 1. It changes nothing about training.
+The same day the owner approved three wording edits from the review of version 2: the 443-site scope of A8's h448 check,
+A8's per-selector description of the selection bias, and "about five looks" in A3 as an estimate. No bar changed.
 **Drafted by:** architect r22 (v1), architect r23 (v2), from principal r10 §5–§6 and review round 1 (R1.1–R1.5).
 
 ### What v2 changes from the approved v1

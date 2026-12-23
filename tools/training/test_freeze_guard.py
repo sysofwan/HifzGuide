@@ -192,7 +192,8 @@ def _put(root, name: str, text: str, state: str) -> None:
     _git(root, "add", f"docs/{name}")
     if state == "staged":
         return
-    _git(root, "commit", "-qm", f"add {name}")
+    # Commit this file alone: a record left staged must stay staged when the .md is committed.
+    _git(root, "commit", "-qm", f"add {name}", "--", f"docs/{name}")
     if state == "modified":
         path.write_text("edited after the freeze\n", encoding="utf-8")
     elif state == "staged_edit":
@@ -616,6 +617,47 @@ def test_an_arm_needs_both_files_committed_and_unmodified(
 
     with pytest.raises(REFUSED, match=FREEZE_NAME):
         _load(keepers.control, "fresh.look", use_ema=True)
+
+
+def _publish_in_one_commit(root, record_text: str) -> None:
+    """The freeze as the generator may land it: the ``.json`` and the ``.md`` in one commit."""
+    sha = hashlib.sha256(record_text.encode("utf-8")).hexdigest()
+    (root / "docs" / RECORD_NAME).write_text(record_text, encoding="utf-8")
+    (root / "docs" / FREEZE_NAME).write_text(NOTE.format(name=RECORD_NAME, sha=sha),
+                                             encoding="utf-8")
+    _git(root, "add", f"docs/{RECORD_NAME}", f"docs/{FREEZE_NAME}")
+    _git(root, "commit", "-qm", "freeze: the record and its document together")
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_a_freeze_whose_md_and_json_land_in_one_commit_decodes_its_keeper(repo, keepers, arm):
+    _publish_in_one_commit(repo, _record_text(_record(keepers)))
+
+    decoder = _load(getattr(keepers, arm), "qdat", use_ema=True)
+
+    assert decoder.model_ref == str(getattr(keepers, arm))
+
+
+def test_a_freeze_whose_md_and_json_land_in_one_commit_opens_confirm_1_to_a_baseline(
+        repo, keepers):
+    from training import freeze_guard
+
+    _publish_in_one_commit(repo, _record_text(_record(keepers)))
+
+    assert freeze_guard.require_frozen(BASE_MODEL, "fresh.confirm.1") is None
+
+
+def test_a_record_staged_but_uncommitted_leaves_the_committed_md_without_a_freeze(
+        repo, keepers):
+    """The setup the staged cases rely on: only the ``.md`` is in HEAD, the record is in the index."""
+    _publish(repo, _record_text(_record(keepers)), record="staged")
+
+    tracked = subprocess.run(["git", "-C", str(repo), "ls-tree", "--name-only", "HEAD", "docs/"],
+                             capture_output=True, text=True, check=True).stdout.split()
+    staged = subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"],
+                            capture_output=True, text=True, check=True).stdout.split()
+    assert tracked == [f"docs/{FREEZE_NAME}"]
+    assert staged == [f"docs/{RECORD_NAME}"]
 
 
 def test_an_arm_is_refused_when_only_the_md_is_committed(repo, keepers, weights_must_not_load):

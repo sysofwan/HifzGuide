@@ -85,7 +85,24 @@ INPUT_NAMES = (
 #: The decode fingerprints the freeze fixes, one per committed baseline decode set.
 DECODE_SETS = ("fresh_look", "deliberate_takes", "qdat")
 LIST_NAMES = tuple(A8_DIGESTS)
-BAR_NAMES = ("H1", "G1", "G2", "G3", "G6", "G8", "G9", "X1")
+#: Every bar with a margin (prereg §6, "for every bar with a margin"); H1 has none.
+BAR_NAMES = ("G1", "G2", "G3", "G6", "G8", "G9", "X1")
+#: The bars an owner-signed demotion rule can take out of the power product (G8 and G9).
+DEMOTABLE_BARS = {"G8": "g8", "G9": "g9"}
+#: G3's SE3 is read on fresh.look and projected to confirm.1 by sqrt(2828 / 5428) (prereg §6).
+CONFIRM_1_SCALE = math.sqrt(2828 / 5428)
+G3_SE3_LOOK = 0.9
+
+
+def reprice(record: dict) -> dict:
+    """Set ``power.product`` to the product of ``per_bar`` over the bars not demoted (prereg §6).
+
+    Tests that edit one bar's power call this so only the rule they mean to break is broken.
+    """
+    per_bar = record["power"]["per_bar"]
+    demoted = {bar for bar, section in DEMOTABLE_BARS.items() if record[section]["demoted"]}
+    record["power"]["product"] = math.prod(p for bar, p in per_bar.items() if bar not in demoted)
+    return record
 
 
 def _hex(char: str, length: int = 64) -> str:
@@ -117,7 +134,7 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
     """A fresh, mutable record that passes ``freeze_record.validate`` (the keepers' SHA-256 are
     arguments because the guard compares them with the checkpoint file's)."""
     g2, s4 = g2_and_s4(100, -20)
-    return {
+    record = {
         "schema": "clean-tlog-freeze/1",
         "status": "complete",
         "frozen_on": "2026-12-24",
@@ -165,7 +182,8 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
             "bound": "type7 2.5/97.5",
             "undefined_replicate": "adverse_endpoint",
             "clusters": {"tlog": "surah", "deliberate_takes": "site",
-                         "truth_panel": "within_ht_cell", "look_mistakes": "within_ht_cell"},
+                         "truth_panel": "within_ht_cell", "look_mistakes": "within_ht_cell",
+                         "qdat": "reciter"},
         },
         "ungradable": {"rule": ["no_ayah", "55:17", "90:8-10", "106:1-4"]},
         "tau": {"values": [2, 4, 8], "no_dial_row": True, "replaced": False,
@@ -178,12 +196,14 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
                "p_15": 0.95, "margin_pts": -10, "stop_reason": "power", "blocks": 2,
                "listening_minutes": None, "owner_amendment": None},
         "g2": g2,
-        "g3": {"gap_pts": 1.0, "se3": 0.5, "m3_pts": 1.0 + 3.6 * 0.5, "p_pass": 0.9},
+        "g3": {"gap_pts": 1.0, "se3_look": G3_SE3_LOOK, "se3": G3_SE3_LOOK * CONFIRM_1_SCALE,
+               "m3_pts": 1.0 + 3.6 * G3_SE3_LOOK * CONFIRM_1_SCALE, "p_pass": 0.9},
         "g6": {"se_per_1000": 1.0, "margin_per_1000": 3.0 * 1.0},
         "g8": hurdle(),
         "g9": hurdle(),
         "x1": {"discordant_base_h448": 100, "k": 60, "p_pass": 0.9},
-        "s1": {"population_n": 100, "ceiling_items": math.floor(0.10 * 100), "demoted": False},
+        "s1": {"population_n": 100, "ceiling_items": math.floor(0.10 * 100), "demoted": False,
+               "engine": "harness"},
         "s3": {"unseen_slots": 300, "demoted": False},
         "s4": s4,
         "g7": {"seed": "clean-tlog-catch-loss-2026-12", "sample_size": 100,
@@ -194,7 +214,8 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
                                 "clips": A8_CLIPS[name]}
                          for name, digest in A8_DIGESTS.items()},
                "h448_check_sites": 443},
-        "power": {"per_bar": {name: 0.9 for name in BAR_NAMES}, "product": 0.5,
+        "power": {"per_bar": {name: 0.9 for name in BAR_NAMES}, "product": 0.0,
                   "h4": 0.8, "h5": 0.8},
         "remedies": [],
     }
+    return reprice(record)

@@ -401,8 +401,12 @@ number this work is accountable for. See ADR-0010.
   tlog 24 + Tadabur 8, 2.56 s hop, lr/warmup/cooldown, EMA, `aug94-mixture-v2`, seed, teacher
   pin `01a1ef9`, h448 warm start, `clean_tlog.training`), not in flags. `distill_train.main`
   refuses a non-empty `--arm`: `arm_run` is the only launch path, so the arm file and its
-  guards cannot be bypassed. `steps` and `label_ce_weight` are null there until #345
-  pre-registers them, and a launch refuses while either is null. The owner dropped the
+  guards cannot be bypassed. Both arm files hold #345's pre-registration: `label_ce_weight`
+  0.25 and `steps` 15,040, the pre-registration's expected value. The final `steps` is min
+  over both arms of floor(0.9 × 149,543 / tlog rows per step) from the non-provisional
+  600-step timings, set in the arm files before any full launch; the weight applies to the
+  label arm only (the control records no label CE weight), and a launch refuses while either
+  field is null. The owner dropped the
   43-class labels-only arm: the driver refuses `labels` by name. Each arm warm-starts h448
   with the full-weight folded KL and, on the label arm, the labeller's frame CE over the tlog
   windows' `tlog-labels/1` records (`--label-set`,

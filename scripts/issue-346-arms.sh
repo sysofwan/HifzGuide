@@ -10,10 +10,13 @@
 # `ARM` selects the arm (`control` or `labels_sukun`; `training.arm_run` refuses dropped and
 # unknown arms). `timing` runs the 200-step timing gate (`--time-steps`), writing timing.json
 # and no checkpoint; it passes `--provisional-steps` / `--provisional-label-ce-weight` only
-# for the fields still null in the selected arm file, so once #345 registers them the timing
-# report is non-provisional and licenses `full`. `full` is a launch path for the full arm
-# once #345 registers `steps` and `label_ce_weight` in the arm file: it never passes the
-# timing run's provisional flags, so arm_run refuses it until then. Both stage this branch as
+# for a field that is null in the selected arm file, so with #345's pre-registration held in
+# both arm files (steps 15,040, the expected value; label_ce_weight 0.25) the timing report is
+# non-provisional and licenses `full`. The final steps is min over both arms of
+# floor(0.9 x 149,543 / tlog rows per step) from the non-provisional 600-step timings, set in
+# the arm files before any full launch. `full` is a launch path for the full arm once `steps`
+# and `label_ce_weight` are filled in the arm file: it never passes the timing run's
+# provisional flags, so arm_run refuses a null one. Both stage this branch as
 # a bundle on cuda-dev, hold /root/scratch/gpu.lock and run detached under setsid, so the job
 # survives the ssh session. Each launch gets its own run directory (`runs/<run-id>/` for the
 # checkout, runner script, log and done markers) and publishes `jobs/<job>.record` with the

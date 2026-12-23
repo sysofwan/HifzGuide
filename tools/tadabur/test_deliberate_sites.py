@@ -403,10 +403,33 @@ def test_the_draw_extension_follows_the_first_draw_and_continues_the_original_ca
                             caps={MID_WORD: 3, FINAL_WASL: 1},
                             extensions={MID_WORD: (16, 4)})
     assert grown.selected[:len(base.selected)] == base.selected
-    extension = grown.selected[len(base.selected):]
-    assert len(extension) == 8
-    assert {site.stratum for site in extension} == {MID_WORD}
-    assert max(Counter(s.surah for s in grown.selected if s.stratum == MID_WORD).values()) <= 4
+    pool = []
+    for surah, ayah in ayat:
+        loaded = text[(surah, ayah)]
+        if not in_scope(surah, ayah) or loaded is None:
+            continue
+        try:
+            sites = ayah_sites(surah, ayah, *loaded)
+        except ValueError:
+            continue
+        pool.extend(site for site in sites if site.stratum == MID_WORD)
+    cap3 = select_sites(pool, MID_WORD, len(pool), 3)
+    assert len(cap3) == 12
+    taken = {site.site_id for site in cap3}
+    per_surah = Counter(site.surah for site in cap3)
+    tail = []
+    for site in sorted((site for site in pool if site.site_id not in taken),
+                       key=lambda site: rank(site.site_id, SALT)):
+        if len(tail) == 4:
+            break
+        if per_surah[site.surah] >= 4:
+            continue
+        per_surah[site.surah] += 1
+        tail.append(site)
+    assert len(tail) == 4
+    mid = [site for site in grown.selected if site.stratum == MID_WORD]
+    assert mid == cap3 + tail
+    assert grown.extensions == {MID_WORD: (16, 4)}
     with pytest.raises(ValueError):
         build_site_list(ayat, _load(text), counts={MID_WORD: 8, FINAL_WASL: 3},
                         caps={MID_WORD: 3, FINAL_WASL: 1},

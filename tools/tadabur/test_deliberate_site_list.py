@@ -52,7 +52,6 @@ SITE_DIR = Path(__file__).parent / "deliberate_takes"
 SITES_PATH = SITE_DIR / "sites.jsonl"
 SUMMARY_PATH = SITE_DIR / "summary.json"
 PROVENANCE_PATH = SITE_DIR / "provenance.json"
-README_PATH = SITE_DIR / "README.md"
 RELATIVE_DIR = "tools/tadabur/deliberate_takes"
 
 #: The list the owner was first given: 100 ``mid_word`` then 10 ``final_wasl`` rows. Its
@@ -185,6 +184,8 @@ def test_the_site_list_reads_back_into_the_worklist_the_page_serves():
 def test_the_summary_records_the_seed_the_caps_and_the_population_of_each_stratum():
     summary = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
     assert summary["salt"] == SALT
+    assert summary["caps"] == CAPS
+    assert summary["extensions"] == {MID_WORD: {"count": EXTENDED_MID_WORD, "cap": 6}}
     assert summary["counts"] == {MID_WORD: EXTENDED_MID_WORD, FINAL_WASL: 10}
     assert summary["population"] == {MID_WORD: 1551, FINAL_WASL: 3236}
 
@@ -192,12 +193,6 @@ def test_the_summary_records_the_seed_the_caps_and_the_population_of_each_stratu
 def test_the_summary_counts_match_the_rows():
     summary = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
     assert summary["counts"] == {stratum: len(_stratum(stratum)) for stratum in STRATA}
-
-
-def test_the_readme_records_the_extension_and_both_caps():
-    text = README_PATH.read_text(encoding="utf-8")
-    assert "200" in text and "cap 5" in text and "cap 6" in text
-    assert "`mid_word` (100 sites" not in text  # the first draw's count, now stale
 
 
 def test_the_summary_lists_the_skipped_ayat_in_mushaf_order():

@@ -133,12 +133,15 @@ class WorkItem:
 
 @dataclass(frozen=True)
 class SiteList:
-    """The whole draw: the selected sites, each stratum's every readable site, and the ayat
-    :func:`load_ayah` could not read or :func:`ayah_sites` refused."""
+    """The whole draw: the selected sites, each stratum's every readable site, the ayat
+    :func:`load_ayah` could not read or :func:`ayah_sites` refused, and the draw policy
+    (first-draw caps and any extensions) that produced the selection."""
 
     selected: list[Site]
     population: dict[str, int]
     skipped: list[str]
+    caps: dict[str, int]
+    extensions: dict[str, tuple[int, int]]
 
 
 def _window(index: int, count: int) -> tuple[int, int]:
@@ -342,6 +345,8 @@ def build_site_list(
         selected=selected + extended,
         population={stratum: len(found[stratum]) for stratum in STRATA},
         skipped=skipped,
+        caps=dict(caps),
+        extensions=dict(extensions),
     )
 
 
@@ -391,9 +396,9 @@ def write_site_list(out_dir: Path, result: SiteList) -> None:
     write_jsonl(_rows(result), sites_path)
     write_json({
         "salt": SALT,
-        "caps": CAPS,
+        "caps": result.caps,
         "extensions": {stratum: {"count": total, "cap": cap}
-                       for stratum, (total, cap) in EXTENSIONS.items()},
+                       for stratum, (total, cap) in result.extensions.items()},
         "counts": {stratum: sum(site.stratum == stratum for site in result.selected)
                    for stratum in STRATA},
         "population": result.population,
@@ -406,8 +411,9 @@ def write_site_list(out_dir: Path, result: SiteList) -> None:
         data_slices=(
             {"input": "quran-transcript Uthmani words and Hafs phonetizer"},
             {"scope": "juz 1-3 (1:1-3:92) and juz 29-30 (67:1-114:6)"},
-            {"extension": "A4 (owner amendment 2026-12-23): mid_word 100 -> 200, "
-                          "cap 5 to exhaustion then cap 6"},
+            *({"extension": f"{stratum}: cap {result.caps[stratum]} to exhaustion then "
+                            f"cap {cap}, to {total} sites"}
+              for stratum, (total, cap) in result.extensions.items()),
         ),
         label_files=(sites_path,),
         repo=Path(__file__).resolve().parents[2],

@@ -102,6 +102,24 @@ Revision after review round 1 (corrections to the contract above; where they dif
   every one of them on a line naming the population, the scoring and the label (``pooled six`` for the
   pooled swaps) as ``point [lower, upper]`` to two decimals, ``n/a`` when undefined. Neither file
   holds a NaN or an infinity.
+
+Revision after review round 2 (wins over the above where they differ)
+* Final-group selection mirrors the pin's ``waqfTrimCount`` (``QuranFollowAlong+WordScoring.swift``
+  :93-122, applied at ``:454-460``). The waqf trim applies to a word with a waqf sign in its printed
+  text or the item's last graded word (an ayah-final word that is graded is always the last graded
+  word); an ayah-final word the reader connected on is trimmed only by the connection rule. At such
+  a waqf a trailing group that is a single bare ن or ں is trimmed, and so is a trailing ``نِ`` group
+  when the word's printed text carries tanween (U+064B-U+064D, U+08F0-U+08F2): the pin treats any
+  bare ن there as tanween, root letter or not, and keeps a ``نِ`` of a word without tanween (عَنِ).
+  The trimmed groups are not scored, so they are neither the final consonant nor eligible slots.
+  Remaining approximations (the scorer's real transcription end, the shaddah ``isSameGroup``
+  suppression) are stated in the report.
+* ``slot_outcomes``: ``matched`` and ``unobserved`` are gone. An eligible slot with no tashkeel error
+  on its group is ``no_reported_error`` with ``heard`` None, carrier or not, whatever else the kept
+  grade lists there (a consonant deletion included). ``swapped``, ``dropped`` and ``other`` are as
+  before; ``carrier`` stays. Denominators do not change. No report text claims a match.
+* ``paired_difference`` and ``guard`` raise ``ValueError`` for ``replicates < 2`` (a sample SE needs
+  two replicates).
 """
 
 from __future__ import annotations
@@ -399,16 +417,16 @@ def test_the_raw_tashkeel_tuples_are_kept_in_the_grades_order_duplicates_include
     assert rows[1]["tashkeel_errors"] == [] == rows[2]["tashkeel_errors"]
 
 
-def test_each_eligible_slot_has_an_explicit_outcome_and_a_carrier_without_an_error_is_unobserved():
+def test_each_eligible_slot_has_an_explicit_outcome_and_no_error_is_never_a_match():
     errors = [tashkeel(FATHA, KASRA, 1), tashkeel(KASRA, None, 2), tashkeel(DAMMA, SUKUN, 3)]
     result = {"final": [final(2, mp.TASHKEEL_ERROR, errors), LATER]}
     (row, *_) = rows_of_item(item(("2", "3")), result, rows={2: ["وَ", "بَ", "سِ", "هُ", "مَ", "اا"]})
     assert row["slot_outcomes"] == [
-        {"group": 0, "mark": "fatha", "carrier": True, "outcome": "unobserved", "heard": None},
+        {"group": 0, "mark": "fatha", "carrier": True, "outcome": "no_reported_error", "heard": None},
         {"group": 1, "mark": "fatha", "carrier": False, "outcome": "swapped", "heard": "kasra"},
         {"group": 2, "mark": "kasra", "carrier": False, "outcome": "dropped", "heard": None},
         {"group": 3, "mark": "damma", "carrier": False, "outcome": "other", "heard": "sukun"},
-        {"group": 4, "mark": "fatha", "carrier": False, "outcome": "matched", "heard": "fatha"},
+        {"group": 4, "mark": "fatha", "carrier": False, "outcome": "no_reported_error", "heard": None},
     ]
     assert row["swaps"] == [["fatha", "kasra", 1]] and row["drops"] == [["kasra", 2]]
 
@@ -439,6 +457,92 @@ def test_a_carrier_stays_a_swap_slot_but_is_no_drop_slot_or_drop_event():
     assert row["slots"]["fatha"] == 2 and row["drop_slots"]["fatha"] == 1
     assert row["drops"] == [["fatha", 1]]
     assert [e[:2] for e in row["tashkeel_errors"]] == [["fatha", None]] * 2
+
+
+def item_rows_with_text(texts: dict[int, str], result, rows, *, margins=("2", "3"), phonemes=PHONEMES):
+    return item_rows(item(margins), result, mp.STRICT, phonemes=phonemes, rows_of=rows_by_word(rows),
+                     printed_of=lambda word: texts.get(word, "كلمة"))
+
+
+WAQF_SIGN = "\u06da"
+TANWEEN = "\u064b"
+
+
+@pytest.mark.parametrize("trigger", ["waqf sign", "last graded word", "ayah-final word"])
+def test_a_trailing_bare_noon_is_trimmed_at_a_waqf_so_the_consonant_before_it_is_the_final_one(trigger):
+    """10:21 word 17 (مَكۡرًاۚ): groups ``مَ ك رَ ن``. The pin's waqfTrimCount drops the trailing bare ن
+    at a waqf, so ``رَ`` is the exempt final consonant, and the trimmed ن is no slot either."""
+    rows = {2: ["مَ", "ك", "رَ", "ن"]}
+    errors = [tashkeel(FATHA, KASRA, 2), tashkeel(FATHA, KASRA, 0)]
+    if trigger == "waqf sign":
+        result = {"final": [final(2, mp.TASHKEEL_ERROR, errors), LATER]}
+        (row, *_) = item_rows_with_text({2: "مَكۡرًا" + WAQF_SIGN}, result, rows)
+    elif trigger == "last graded word":
+        result = {"final": [final(2, mp.TASHKEEL_ERROR, errors)]}
+        (row,) = item_rows_with_text({}, result, rows, margins=("2",))
+    else:
+        result = {"final": [final(2, mp.TASHKEEL_ERROR, errors)]}
+        (row,) = item_rows_with_text({}, result, rows, margins=("2",), phonemes=PHONEMES[:2])
+    assert row["slots"] == {"fatha": 1, "damma": 0, "kasra": 0}
+    assert [outcome["group"] for outcome in row["slot_outcomes"]] == [0]
+    assert row["swaps"] == [["fatha", "kasra", 0]]
+    assert [e[2] for e in row["tashkeel_errors"]] == [2, 0]
+
+
+def test_the_same_word_away_from_a_waqf_keeps_every_slot():
+    rows = {2: ["مَ", "ك", "رَ", "ن"]}
+    result = {"final": [final(2, mp.TASHKEEL_ERROR, [tashkeel(FATHA, KASRA, 2)]), LATER]}
+    (row, *_) = item_rows_with_text({2: "مَكۡرًا"}, result, rows)
+    assert row["slots"] == {"fatha": 2, "damma": 0, "kasra": 0}
+    assert row["swaps"] == [["fatha", "kasra", 2]]
+
+
+def test_a_bare_noon_is_tanween_to_the_pin_even_when_it_is_a_root_letter():
+    result = {"final": [final(2, mp.CORRECT), LATER]}
+    (row, *_) = item_rows_with_text({2: "مِن" + WAQF_SIGN}, result, {2: ["مِ", "ن"]})
+    assert row["slots"] == {"fatha": 0, "damma": 0, "kasra": 0}
+
+
+def test_a_tanween_noon_with_kasra_is_trimmed_only_in_a_word_whose_text_has_tanween():
+    result = {"final": [final(2, mp.CORRECT), LATER]}
+    rows = {2: ["خَ", "يَ", "رَ", "نِ"]}
+    (tanween, *_) = item_rows_with_text({2: "خَيۡرًا" + WAQF_SIGN}, result, rows)
+    assert tanween["slots"] == {"fatha": 2, "damma": 0, "kasra": 0}       # رَ exempt, نِ trimmed
+    (plain, *_) = item_rows_with_text({2: "خَيۡرَنِ" + WAQF_SIGN}, result, rows)
+    assert plain["slots"] == {"fatha": 3, "damma": 0, "kasra": 0}         # نِ is the final consonant
+
+
+def test_a_real_kasra_noon_of_a_waqf_word_without_tanween_is_the_exempt_final_consonant():
+    result = {"final": [final(2, mp.CORRECT), LATER]}
+    (row, *_) = item_rows_with_text({2: "عَنِ" + WAQF_SIGN}, result, {2: ["عَ", "نِ"]})
+    assert row["slots"] == {"fatha": 1, "damma": 0, "kasra": 0}
+
+
+def test_a_kept_grade_with_a_consonant_deletion_on_an_eligible_group_reports_no_matched_heard_mark():
+    """36:9 word 5 (ددَ) at the pin: the kept grade deletes a د in group 1; a deletion is no
+    evidence of what was heard on that slot."""
+    errors = [deletion("س", 1)]
+    result = {"final": [final(2, mp.MINOR, errors), LATER]}
+    (row, *_) = rows_of_item(item(("2", "3")), result, rows={2: ["بَ", "سَ", "مُ"]})
+    assert row["slot_outcomes"][1] == {
+        "group": 1, "mark": "fatha", "carrier": False, "outcome": "no_reported_error", "heard": None}
+    assert row["slots"] == {"fatha": 2, "damma": 1, "kasra": 0}
+    assert (row["swaps"], row["drops"]) == ([], [])
+
+
+@pytest.mark.parametrize("replicates", [-1, 0, 1])
+def test_a_bootstrap_of_fewer_than_two_replicates_is_refused(replicates):
+    base, h448 = sparse_rows()
+    with pytest.raises(ValueError):
+        paired_difference(base, h448, pair_unit(TA, QAF), replicates=replicates)
+    with pytest.raises(ValueError):
+        guard(base, h448, pair_unit(TA, QAF), replicates=replicates)
+
+
+def test_two_replicates_are_enough_and_never_publish_a_nonfinite_number():
+    base, h448 = surah_rows({1, 2, 3, 4, 5})
+    entry = guard(base, h448, pair_unit(TA, QAF), replicates=2)
+    json.dumps(entry, allow_nan=False)
 
 
 # --- rates -------------------------------------------------------------------------------------
@@ -1170,3 +1274,37 @@ def test_a_reported_drop_rate_leaves_the_carriers_out_while_the_swap_rates_keep_
 def test_the_markdown_says_carriers_leave_the_drop_denominators_only():
     lines = [line for line in REPORT_MD.read_text(encoding="utf-8").splitlines() if "و ا ء ي" in line]
     assert lines and all("drop" in line for line in lines)
+
+
+# --- review round 2: the committed words and the report --------------------------------------------
+def test_10_21_word_17_keeps_one_slot_because_the_waqf_trims_its_trailing_noon(words):
+    graded = [r for r in words if r["key"] == "clean:clean-00011-of-00411:389" and r["word"] == 17
+              and r["graded"]]
+    assert graded
+    for row in graded:
+        assert row["slots"] == {"fatha": 1, "damma": 0, "kasra": 0}
+        assert [outcome["group"] for outcome in row["slot_outcomes"]] == [0]
+        assert [swap for swap in row["swaps"] if swap[2] != 0] == []
+
+
+def test_a_slot_outcome_is_a_reported_swap_drop_or_other_mark_or_no_reported_error(words):
+    outcomes = {o["outcome"] for row in words for o in row["slot_outcomes"]}
+    assert {"swapped", "dropped", "no_reported_error"} <= outcomes
+    assert outcomes <= {"swapped", "dropped", "other", "no_reported_error"}
+    for row in words:
+        for outcome in row["slot_outcomes"]:
+            if outcome["outcome"] in ("no_reported_error", "dropped"):
+                assert outcome["heard"] is None
+
+
+def test_36_9_word_5_deletion_group_is_no_reported_error_not_a_heard_fatha(words):
+    (row,) = [r for r in words if (r["model"], r["scoring"], r["key"], r["word"]) ==
+              ("base", "shipped_default", "clean:clean-00193-of-00411:10", 5)]
+    outcome = {o["group"]: o for o in row["slot_outcomes"]}[1]
+    assert outcome["outcome"] == "no_reported_error" and outcome["heard"] is None
+
+
+def test_no_report_text_claims_a_match():
+    markdown = REPORT_MD.read_text(encoding="utf-8").lower()
+    assert "matched" not in markdown and "unobserved" not in markdown
+    assert "no_reported_error" in markdown or "no reported error" in markdown

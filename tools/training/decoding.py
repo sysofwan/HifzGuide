@@ -688,6 +688,8 @@ class DecodeFingerprint:
             del record["tau_s"]
         if not self.reported_tau_s:
             del record["reported_tau_s"]
+        else:
+            record["reported_tau_s"] = list(self.reported_tau_s)
         return record
 
     @classmethod
@@ -916,6 +918,7 @@ class Decoder:
         self.batch_size = batch_size
         self.tau_s = tau_s
         self.reported_tau_s = tuple(reported_tau_s)
+        self._width = self._head_classes()
 
     @property
     def autocast(self) -> bool:
@@ -945,7 +948,7 @@ class Decoder:
         """
         short = {torch_name: key for key, torch_name in WEIGHTS_DTYPES.items()}
         dtypes = {str(p.dtype).removeprefix("torch.") for p in self.model.parameters()}
-        gated = self._head_classes() != NUM_PHONEME_CLASSES
+        gated = self._width == NUM_STUDENT_CLASSES
         return DecodeFingerprint(
             model=self.model_ref,
             mode=mode,
@@ -1068,8 +1071,10 @@ class Decoder:
         """
         classes = logits.shape[-1]
         if classes == NUM_PHONEME_CLASSES:
+            self._width = classes
             return logits.argmax(dim=-1).cpu().numpy()
         if classes == NUM_STUDENT_CLASSES:
+            self._width = classes
             tau_s = self._require_tau_s()
             rows = logits.float().cpu().numpy()
             return np.stack([student_frame_ids(row, tau_s=tau_s) for row in rows])
@@ -1087,8 +1092,10 @@ class Decoder:
         """
         classes = logits.shape[-1]
         if classes == NUM_PHONEME_CLASSES:
+            self._width = classes
             return {"primary": self._frame_ids(logits)}
         if classes == NUM_STUDENT_CLASSES:
+            self._width = classes
             tau_s = self._require_tau_s()
             rows = logits.float().cpu().numpy()
             per_row = [

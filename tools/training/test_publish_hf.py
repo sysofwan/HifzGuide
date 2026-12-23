@@ -24,6 +24,7 @@ torch = pytest.importorskip("torch")
 from tadabur.qud_selection import SOURCES_PATH
 from training import publish_hf
 from training.distill_student import PRESETS, build_student
+from tadabur.phoneme_vocab import NUM_STUDENT_CLASSES
 from training.distill_train import TrainConfig, WeightAverage, save_checkpoint
 
 TEACHER_REVISION = "01a1ef9fbe40d144ef845101e89ff924aed3fef5"
@@ -370,3 +371,24 @@ def test_restaging_refuses_a_stage_the_card_did_not_measure(
     with pytest.raises(SystemExit, match="not the release's"):
         publish_hf.render_release_card(stage, out, "sysofwan/hifzguide-muaalem-mini-v2")
     assert not out.exists() and not out.with_name(out.name + ".tmp").exists()
+
+
+def test_a_44_class_stage_card_documents_the_two_step_sukun_decode(tmp_path, extractor_calls):
+    """The published 44-class card must not ship a raw-argmax decode recipe."""
+    from training import distill_student as ds
+    from training.test_arm_checkpoints import SPEC, TINY, _checkpoint, _state
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(ds.PRESETS, TINY, SPEC)
+        path = _checkpoint(tmp_path, _state(NUM_STUDENT_CLASSES, seed=11))
+        out = tmp_path / "arm44-stage"
+        publish_hf.export_and_publish(
+            checkpoint_path=path, out_dir=out, repo_id="owner/arm44", profile="agpl",
+            teacher_revision=TEACHER_REVISION,
+        )
+
+    card = (out / "README.md").read_text(encoding="utf-8")
+    assert "Greedy decoding collapses repeats" not in card
+    assert "id 43 as sukun" in card
+    assert "tau_s = 0.5" in card
+    assert "sigmoid(z_sukun - z_blank) > tau_s" in card

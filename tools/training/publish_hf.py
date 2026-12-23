@@ -61,7 +61,7 @@ from pathlib import Path
 from transformers import SeamlessM4TFeatureExtractor
 
 from tadabur.muaalem import Wav2Vec2BertForMultilevelCTC, Wav2Vec2BertForMultilevelCTCConfig
-from tadabur.phoneme_vocab import STUDENT_ID_TO_CHAR
+from tadabur.phoneme_vocab import NUM_STUDENT_CLASSES, STUDENT_ID_TO_CHAR
 from training.distill_student import (
     DEPLOYED_FEATURE_FRAMES,
     DEPLOYED_LOGIT_FRAMES,
@@ -102,6 +102,103 @@ def note(message: str) -> None:
     """Progress goes to stderr: ``--json`` writes the only thing that belongs on stdout."""
     print(message, file=sys.stderr, flush=True)
 
+_CLASSES_NOTE_43 = "with id 0 as blank/pad"
+_CLASSES_NOTE_44 = (
+    "with id 0 as blank/pad and id 43 as sukun (the 44-class student head; decoded with "
+    "the two-step sukun gate below, not a plain argmax)"
+)
+
+_GREEDY_DECODE_GUIDE = """\
+Greedy decoding collapses repeats and drops blank/pad:
+
+```python
+import json
+import torch
+from huggingface_hub import hf_hub_download
+from transformers import AutoModel, AutoFeatureExtractor
+
+repo_id = "{repo_id}"
+model = AutoModel.from_pretrained(repo_id, trust_remote_code=True).eval()
+feature_extractor = AutoFeatureExtractor.from_pretrained(repo_id)
+
+waveform = ...  # 16 kHz mono float32 numpy array of real audio
+inputs = feature_extractor(waveform, sampling_rate=16000, return_tensors="pt")
+
+with torch.no_grad():
+    logits = model(**inputs).logits["phonemes"]  # (1, num_frames, {num_phoneme_classes})
+
+vocab_path = hf_hub_download(repo_id, "phoneme_vocab.json")
+id_to_char = json.load(open(vocab_path))["id_to_char"]
+
+ids, prev, decoded = logits.argmax(dim=-1)[0].tolist(), None, []
+for i in ids:
+    if i != prev and i != 0:  # collapse repeats, drop the CTC blank
+        decoded.append(id_to_char[i])
+    prev = i
+print("".join(decoded))
+```"""
+
+_SUKUN_DECODE_GUIDE = """\
+The 44-class head has id 0 as blank/pad and id 43 as sukun. Decode it in two steps: fold the
+44-class posteriors into the 43-class space by adding sukun's probability mass to blank and
+take that fold's argmax; then, on frames the fold calls blank, emit sukun when
+`sigmoid(z_sukun - z_blank) > tau_s`. The signed decode uses `tau_s = 0.5`. HifzGuide's
+`training.decoding.Decoder` and `tadabur.inference.MuaalemPhonemeModel` both require `tau_s`
+for a 44-class head:
+
+```python
+import json
+import torch
+from huggingface_hub import hf_hub_download
+from transformers import AutoModel, AutoFeatureExtractor
+
+repo_id = "{repo_id}"
+model = AutoModel.from_pretrained(repo_id, trust_remote_code=True).eval()
+feature_extractor = AutoFeatureExtractor.from_pretrained(repo_id)
+
+waveform = ...  # 16 kHz mono float32 numpy array of real audio
+inputs = feature_extractor(waveform, sampling_rate=16000, return_tensors="pt")
+
+with torch.no_grad():
+    logits = model(**inputs).logits["phonemes"][0].float()  # (frames, 44)
+
+vocab_path = hf_hub_download(repo_id, "phoneme_vocab.json")
+id_to_char = json.load(open(vocab_path))["id_to_char"]
+tau_s = 0.5  # the signed sukun gate
+
+# Fold 44 classes into the 43-class space: sukun's mass joins blank.
+log_probs = torch.log_softmax(logits, dim=-1)
+folded = log_probs[:, :43].clone()
+folded[:, 0] = torch.logaddexp(log_probs[:, 0], log_probs[:, 43])
+ids = folded.argmax(dim=-1)
+# Emit sukun only where the fold calls the frame blank and the gate clears tau_s.
+gate = torch.sigmoid(logits[:, 43] - logits[:, 0])
+ids[(ids == 0) & (gate > tau_s)] = 43
+
+decoded, prev = [], None
+for i in ids.tolist():
+    if i != prev and i != 0:  # collapse repeats, drop the CTC blank
+        decoded.append(id_to_char[i])
+    prev = i
+print("".join(decoded))
+```"""
+
+
+def _decode_fields(classes: int, repo_id: str) -> dict:
+    """The card's class note and decode guide for a head of ``classes`` classes."""
+    if classes == NUM_STUDENT_CLASSES:
+        return {
+            "classes_note": _CLASSES_NOTE_44,
+            "decode_guide": _SUKUN_DECODE_GUIDE.format(repo_id=repo_id),
+        }
+    return {
+        "classes_note": _CLASSES_NOTE_43,
+        "decode_guide": _GREEDY_DECODE_GUIDE.format(
+            repo_id=repo_id, num_phoneme_classes=classes
+        ),
+    }
+
+
 MODEL_CARD_TEMPLATE = """\
 ---
 license: agpl-3.0
@@ -137,7 +234,7 @@ model, built for real-time, on-device Quran recitation-checking applications, as
 
 The student reduces width only: `intermediate_size={intermediate_size}`,
 `num_attention_heads={num_attention_heads}`. It decodes only `phonemes`:
-**{num_phoneme_classes} CTC classes**, with id 0 as blank/pad. The teacher's one-layer,
+**{num_phoneme_classes} CTC classes**, {classes_note}. The teacher's one-layer,
 stride-2 adapter topology preserves the frame-rate contract
 `({deployed_feature_frames}, {feature_input_dim}) -> ({deployed_logit_frames}, {num_phoneme_classes})`;
 adapter weights necessarily differ with hidden size.
@@ -146,35 +243,7 @@ adapter weights necessarily differ with hidden size.
 
 The custom `Wav2Vec2BertForMultilevelCTC` architecture is vendored verbatim from
 MIT-licensed [`obadx/quran-muaalem`](https://github.com/obadx/quran-muaalem).
-Load with `trust_remote_code=True`; `phoneme_vocab.json` maps ids to characters.
-Greedy decoding collapses repeats and drops blank/pad:
-
-```python
-import json
-import torch
-from huggingface_hub import hf_hub_download
-from transformers import AutoModel, AutoFeatureExtractor
-
-repo_id = "{repo_id}"
-model = AutoModel.from_pretrained(repo_id, trust_remote_code=True).eval()
-feature_extractor = AutoFeatureExtractor.from_pretrained(repo_id)
-
-waveform = ...  # 16 kHz mono float32 numpy array of real audio
-inputs = feature_extractor(waveform, sampling_rate=16000, return_tensors="pt")
-
-with torch.no_grad():
-    logits = model(**inputs).logits["phonemes"]  # (1, num_frames, {num_phoneme_classes})
-
-vocab_path = hf_hub_download(repo_id, "phoneme_vocab.json")
-id_to_char = json.load(open(vocab_path))["id_to_char"]
-
-ids, prev, decoded = logits.argmax(dim=-1)[0].tolist(), None, []
-for i in ids:
-    if i != prev and i != 0:  # collapse repeats, drop the CTC blank
-        decoded.append(id_to_char[i])
-    prev = i
-print("".join(decoded))
-```
+{decode_guide}
 
 `{feature_extractor_type}` produces slightly fewer than {deployed_feature_frames} frames
 from 5 s of audio; the fixed `({deployed_feature_frames}, {feature_input_dim})`
@@ -566,6 +635,7 @@ def export_and_publish(
         "weights": weights,
         "checkpoint_sha256": checkpoint_sha256,
         "augmentation": (run_config.get("augment") or {}).get("version"),
+        **_decode_fields(classes, repo_id),
     }
     values = chosen["values"](fields)
     (staging / "README.md").write_text(_render(chosen["card"], values), encoding="utf-8")

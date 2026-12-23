@@ -9,9 +9,11 @@ refuses a record that cannot be what the signed rules allow.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -63,6 +65,8 @@ DECODE_SETS = ("fresh_look", "deliberate_takes", "qdat")
 BAR_NAMES = ("H1", "G1", "G2", "G3", "G6", "G8", "G9", "X1")
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_COMMIT_HEX = re.compile(r"^[0-9a-f]{7,40}$")
 
 
 def _fail(path: str, message: str) -> None:
@@ -121,7 +125,23 @@ def _int(value, path: str) -> int:
 def _number(value, path: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         _fail(path, "must be a number")
+    if not math.isfinite(value):
+        _fail(path, "must be a finite number")
     return float(value)
+
+
+def _digest(value, path: str) -> str:
+    text = _string(value, path)
+    if not _SHA256_HEX.fullmatch(text):
+        _fail(path, "must be 64 lowercase hex digits")
+    return text
+
+
+def _commit(value, path: str) -> str:
+    text = _string(value, path)
+    if not _COMMIT_HEX.fullmatch(text):
+        _fail(path, "must be 7-40 lowercase hex digits")
+    return text
 
 
 def _list(value, path: str) -> list:
@@ -147,11 +167,33 @@ def _close(a: float, b: float) -> bool:
     return math.isclose(float(a), float(b), rel_tol=1e-9, abs_tol=1e-12)
 
 
-def _arm_steps() -> dict[str, int]:
-    return {
-        arm: int(json.loads((ARMS_DIR / f"{arm}.json").read_text(encoding="utf-8"))["steps"])
-        for arm in ARMS
-    }
+def _committed_arm_files() -> dict[str, tuple[str, int]]:
+    """Each arm's committed file at HEAD: its SHA-256 and registered ``steps``.
+
+    Read through git from :data:`ARMS_DIR`'s checkout, never the working tree, so a local edit
+    cannot authorize a different step count or digest.
+    """
+    top = subprocess.run(["git", "-C", str(ARMS_DIR), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True)
+    if top.returncode != 0:
+        raise ValueError(f"inputs.arm_file: cannot locate the git checkout of {ARMS_DIR}")
+    root = Path(top.stdout.strip())
+    try:
+        relative = Path(ARMS_DIR).resolve().relative_to(root.resolve()).as_posix()
+    except ValueError as error:
+        raise ValueError(f"inputs.arm_file: {ARMS_DIR} is outside {root}") from error
+    files: dict[str, tuple[str, int]] = {}
+    for arm in ARMS:
+        blob = subprocess.run(["git", "-C", str(root), "show",
+                               f"HEAD:{relative}/{arm}.json"], capture_output=True)
+        if blob.returncode != 0:
+            raise ValueError(f"inputs.arm_file_{arm}: not committed at HEAD")
+        try:
+            steps = int(json.loads(blob.stdout.decode("utf-8"))["steps"])
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"inputs.arm_file_{arm}: unreadable committed arm file") from error
+        files[arm] = (hashlib.sha256(blob.stdout).hexdigest(), steps)
+    return files
 
 
 # --- section shapes (presence and types) ------------------------------------------------------
@@ -160,25 +202,26 @@ def _arm_steps() -> dict[str, int]:
 def _check_generator(record: dict) -> None:
     generator = _object(record["generator"], "generator", ("module", "git_commit"))
     _string(generator["module"], "generator.module")
-    _string(generator["git_commit"], "generator.git_commit")
+    _commit(generator["git_commit"], "generator.git_commit")
 
 
 def _check_documents(record: dict) -> None:
     documents = _object(record["documents"], "documents", tuple(DOCUMENT_SHA256))
     for name in DOCUMENT_SHA256:
-        _string(documents[name], f"documents.{name}")
+        _digest(documents[name], f"documents.{name}")
 
 
 def _check_pins(record: dict) -> None:
     keys = ("muraja_commit", "muraja_regression_commit", "harness_binary_sha256",
             "quran_db_sha256", "base_model", "h448_sha256")
     pins = _object(record["pins"], "pins", keys)
-    for name in ("muraja_commit", "muraja_regression_commit", "harness_binary_sha256",
-                 "quran_db_sha256", "h448_sha256"):
-        _string(pins[name], f"pins.{name}")
+    _commit(pins["muraja_commit"], "pins.muraja_commit")
+    _commit(pins["muraja_regression_commit"], "pins.muraja_regression_commit")
+    for name in ("harness_binary_sha256", "quran_db_sha256", "h448_sha256"):
+        _digest(pins[name], f"pins.{name}")
     base = _object(pins["base_model"], "pins.base_model", ("hub_id", "revision"))
     _string(base["hub_id"], "pins.base_model.hub_id")
-    _string(base["revision"], "pins.base_model.revision")
+    _commit(base["revision"], "pins.base_model.revision")
 
 
 def _check_keepers(record: dict) -> None:
@@ -187,8 +230,9 @@ def _check_keepers(record: dict) -> None:
             "completion_sha256", "run_config_sha256", "provenance_sha256")
     for arm in ARMS:
         keeper = _object(keepers[arm], f"keepers.{arm}", keys)
-        for name in ("sha256", "weights", "config_arm", "completion_sha256",
-                     "run_config_sha256", "provenance_sha256"):
+        for name in ("sha256", "completion_sha256", "run_config_sha256", "provenance_sha256"):
+            _digest(keeper[name], f"keepers.{arm}.{name}")
+        for name in ("weights", "config_arm"):
             _string(keeper[name], f"keepers.{arm}.{name}")
         _int(keeper["step"], f"keepers.{arm}.step")
         _int(keeper["registered_steps"], f"keepers.{arm}.registered_steps")
@@ -200,7 +244,7 @@ def _check_inputs(record: dict) -> None:
     for name in INPUT_NAMES:
         entry = _object(inputs[name], f"inputs.{name}", ("path", "sha256"))
         _string(entry["path"], f"inputs.{name}.path")
-        _string(entry["sha256"], f"inputs.{name}.sha256")
+        _digest(entry["sha256"], f"inputs.{name}.sha256")
     registry = inputs["exposure_registry"]
     if "files" not in registry:
         _fail("inputs.exposure_registry.files", "missing required key")
@@ -209,7 +253,7 @@ def _check_inputs(record: dict) -> None:
         path = f"inputs.exposure_registry.files.{index}"
         _object(item, path, ("path", "sha256"))
         _string(item["path"], f"{path}.path")
-        _string(item["sha256"], f"{path}.sha256")
+        _digest(item["sha256"], f"{path}.sha256")
 
 
 def _check_decode(record: dict) -> None:
@@ -230,9 +274,9 @@ def _check_preconditions(record: dict) -> None:
     keys = ("look_mistakes_sitting_last_commit", "deliberate_takes_sitting_last_commit",
             "no_arm_decoded_on_evaluation_audio", "fresh_confirm_1_not_opened")
     pre = _object(record["preconditions"], "preconditions", keys)
-    _string(pre["look_mistakes_sitting_last_commit"],
+    _commit(pre["look_mistakes_sitting_last_commit"],
             "preconditions.look_mistakes_sitting_last_commit")
-    _string(pre["deliberate_takes_sitting_last_commit"],
+    _commit(pre["deliberate_takes_sitting_last_commit"],
             "preconditions.deliberate_takes_sitting_last_commit")
     _bool(pre["no_arm_decoded_on_evaluation_audio"],
           "preconditions.no_arm_decoded_on_evaluation_audio")
@@ -391,7 +435,7 @@ def _check_a8(record: dict) -> None:
     lists = _object(section["lists"], "a8.lists", tuple(A8_DIGESTS))
     for name in A8_DIGESTS:
         entry = _object(lists[name], f"a8.lists.{name}", ("sha256", "sites", "clips"))
-        _string(entry["sha256"], f"a8.lists.{name}.sha256")
+        _digest(entry["sha256"], f"a8.lists.{name}.sha256")
         _int(entry["sites"], f"a8.lists.{name}.sites")
         _int(entry["clips"], f"a8.lists.{name}.clips")
     _int(section["h448_check_sites"], "a8.h448_check_sites")
@@ -412,7 +456,7 @@ def _check_remedies(record: dict) -> None:
         path = f"remedies.{index}"
         _object(item, path, ("kind", "commit", "date"))
         _string(item["kind"], f"{path}.kind")
-        _string(item["commit"], f"{path}.commit")
+        _commit(item["commit"], f"{path}.commit")
         _date(item["date"], f"{path}.date")
         if "bar" in item:
             _string(item["bar"], f"{path}.bar")
@@ -468,23 +512,41 @@ def _check_document_pins(record: dict) -> None:
             _fail(f"documents.{name}", f"must equal the pinned digest {pinned}")
 
 
-def _check_keeper_rules(record: dict) -> None:
-    steps = _arm_steps()
+def _check_keeper_rules(record: dict, arm_files: dict[str, tuple[str, int]]) -> None:
     for arm in ARMS:
         keeper = record["keepers"][arm]
+        steps = arm_files[arm][1]
         if keeper["weights"] != "ema":
             _fail(f"keepers.{arm}.weights", "must be 'ema'")
         if keeper["config_arm"] != arm:
             _fail(f"keepers.{arm}.config_arm", f"must name arm {arm!r}")
         if keeper["step"] != keeper["registered_steps"]:
             _fail(f"keepers.{arm}.step", "must equal registered_steps")
-        if keeper["registered_steps"] != steps[arm]:
+        if keeper["registered_steps"] != steps:
             _fail(f"keepers.{arm}.registered_steps",
-                  f"must equal the committed arm file's steps ({steps[arm]})")
+                  f"must equal the committed arm file's steps ({steps})")
         if not _close(keeper["ema_decay"], EMA_DECAY):
             _fail(f"keepers.{arm}.ema_decay", f"must be {EMA_DECAY}")
     if record["keepers"]["control"]["step"] != record["keepers"]["labels_sukun"]["step"]:
         _fail("keepers", "both arms must register the same step")
+
+
+def _check_arm_file_rules(record: dict, arm_files: dict[str, tuple[str, int]]) -> None:
+    for arm in ARMS:
+        digest = arm_files[arm][0]
+        entry = record["inputs"][f"arm_file_{arm}"]
+        if entry["sha256"] != digest:
+            _fail(f"inputs.arm_file_{arm}.sha256",
+                  f"must equal the committed arm file's digest {digest}")
+
+
+def _check_tau_s_rules(record: dict) -> None:
+    section = record["tau_s"]
+    if not _close(section["value"], 0.5):
+        _fail("tau_s.value", "must be the signed 0.5")
+    reported = section["reported"]
+    if len(reported) != 2 or not (_close(reported[0], 0.1) and _close(reported[1], 0.9)):
+        _fail("tau_s.reported", "must be the signed [0.1, 0.9]")
 
 
 def _check_g1_rules(record: dict) -> None:
@@ -580,6 +642,11 @@ def _check_tau_rules(record: dict) -> None:
 
 
 def _check_power_and_a8_rules(record: dict) -> None:
+    for bar, section_name in (("G2", "g2"), ("G3", "g3"), ("G8", "g8"),
+                              ("G9", "g9"), ("X1", "x1")):
+        if not _close(record["power"]["per_bar"][bar], record[section_name]["p_pass"]):
+            _fail(f"power.per_bar.{bar}",
+                  f"must equal {section_name}.p_pass (one probability per bar)")
     excused = {
         remedy["bar"] for remedy in record["remedies"]
         if remedy["kind"] == "owner_amendment" and "bar" in remedy
@@ -603,14 +670,17 @@ def _check_precondition_rules(record: dict) -> None:
 
 
 def _check_identities(record: dict) -> None:
+    arm_files = _committed_arm_files()
     _check_document_pins(record)
-    _check_keeper_rules(record)
+    _check_keeper_rules(record, arm_files)
+    _check_arm_file_rules(record, arm_files)
     _check_g1_rules(record)
     _check_g2_s4_rules(record)
     _check_margin_rules(record)
     _check_hurdle_rules(record, "g8")
     _check_hurdle_rules(record, "g9")
     _check_ceiling_rules(record)
+    _check_tau_s_rules(record)
     _check_tau_rules(record)
     _check_power_and_a8_rules(record)
     _check_precondition_rules(record)

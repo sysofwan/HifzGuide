@@ -206,7 +206,7 @@ def load_decoders(identity_path: Callable[[str], Path],
                              for arm, mode in MODES.items()},
         }
         for arm, mode in MODES.items():
-            if record["fingerprints"][arm] != expected_fingerprint(spec.ref, mode):
+            if record["fingerprints"][arm] != expected_fingerprint(spec.ref, mode, spec.tau_s):
                 raise ValueError(f"{name} decodes {arm} as {record['fingerprints'][arm]}")
         record_identity(identity_path(name), record, label=name)
     return decoders

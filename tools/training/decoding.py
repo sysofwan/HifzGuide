@@ -942,7 +942,6 @@ class Decoder:
         revision: str | None = None,
         tau_s: float | None = None,
         evaluation_set: str | None = None,
-        non_evaluation: str | None = None,
     ) -> "Decoder":
         """Load a hub id, a saved model directory, or a distillation checkpoint file.
 
@@ -958,18 +957,14 @@ class Decoder:
         for a 44-class model without it -- so a 43-class load needs no argument.
 
         ``evaluation_set`` names the #345 evaluation set this decode is for; ``None`` (training
-        and validation data) behaves as before for a non-arm, but a #346 arm is refused by
-        default (principal r11 §1). To load an arm on non-evaluation audio a caller passes an
-        explicit, non-empty ``non_evaluation="<reason>"``; giving both it and
-        ``evaluation_set`` is a ``ValueError``. With an ``evaluation_set``,
+        and validation data) behaves as before for a non-arm, but a #346 arm is refused with
+        no exception (principal r11 §1, reviewer r1 R1.2). With an ``evaluation_set``,
         :mod:`training.freeze_guard` refuses a non-baseline model before any weight is loaded
         (#348).
         """
         import torch
         from transformers import SeamlessM4TFeatureExtractor
 
-        if evaluation_set is not None and non_evaluation is not None:
-            raise ValueError("pass either evaluation_set or non_evaluation, not both")
         device = torch.device(device)
         if weights_dtype not in WEIGHTS_DTYPES:
             raise ValueError(f"weights_dtype must be one of {sorted(WEIGHTS_DTYPES)}")
@@ -986,13 +981,10 @@ class Decoder:
         else:
             from training.freeze_guard import _identity
 
-            if _identity(model_ref).startswith("arm:") and (
-                not isinstance(non_evaluation, str) or not non_evaluation.strip()
-            ):
+            if _identity(model_ref).startswith("arm:"):
                 raise SystemExit(
                     f"refusing to load #346 arm checkpoint {model_ref} with no evaluation_set: "
-                    "pass evaluation_set=<name> to decode an evaluation set, or an explicit "
-                    "non_evaluation=<reason> claiming the audio is no evaluation set"
+                    "pass evaluation_set=<name> to decode an evaluation set"
                 )
         path = Path(model_ref)
         if path.is_file():

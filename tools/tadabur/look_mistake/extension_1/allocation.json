@@ -1,0 +1,20 @@
+{
+ "cells": {
+  "base_flagged:consonant": 138,
+  "base_flagged:shaddah": 11,
+  "base_flagged:skipped": 12,
+  "base_flagged:tashkeel": 3,
+  "base_flagged:unrecorded": 11,
+  "none": 20
+ },
+ "none": 20,
+ "populations": {
+  "base_flagged:consonant": 2742,
+  "base_flagged:shaddah": 273,
+  "base_flagged:skipped": 175,
+  "base_flagged:tashkeel": 589,
+  "base_flagged:unrecorded": 363,
+  "none": 33052
+ },
+ "total": 195
+}

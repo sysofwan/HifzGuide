@@ -5,9 +5,14 @@
 #   scripts/issue-380-look-mistake.sh prepare launch   # align, build snips, stage WAVs (GPU)
 #   scripts/issue-380-look-mistake.sh prepare check    # running? its log and exit file
 #   scripts/issue-380-look-mistake.sh prepare fetch DIR
-#   scripts/issue-380-look-mistake.sh ui launch        # serve the 150 drawn words on :8000
+#   scripts/issue-380-look-mistake.sh ui launch        # serve the drawn words on :8000
 #   scripts/issue-380-look-mistake.sh ui lan           # the same page via the box's LAN IP
 #   scripts/issue-380-look-mistake.sh ui check|fetch DIR
+#   scripts/issue-380-look-mistake.sh prepare|ui print-command  # the runner text, local only
+#
+# To relaunch on an extension block, stop the running page on the box first (the orchestrator
+# does it after backing up the verdicts), then launch prepare and ui on the same ISSUE_ROOT:
+# `$VERDICTS` stays in place and is never overwritten or moved.
 #
 # `prepare` fetches the drawn clips from their shards into the box's clip cache (each verified
 # against its digest), then the base teacher aligns each clip's own window (not its whole ayah)
@@ -51,7 +56,27 @@ LOGS=$ROOT/logs
 REPO=$ROOT/repo
 RUNS=$ROOT/runs
 VERDICTS=$ROOT/verdicts.jsonl
-AUDIT=$REPO/tools/tadabur/look_mistake
+# The draw directory to serve: the frozen pilot by default, or an extension's directory
+# (e.g. tools/tadabur/look_mistake/extension_1). PREVIOUS_WORKLIST marks an extension: align
+# only the ids it lacks, place only the new rows and merge them with PREVIOUS_SNIPS, the
+# committed pilot sidecar. A repo-relative path resolves against the staged clone ($REPO).
+AUDIT=${AUDIT:-$REPO/tools/tadabur/look_mistake}
+PREVIOUS_WORKLIST=${PREVIOUS_WORKLIST:-}
+PREVIOUS_SNIPS=${PREVIOUS_SNIPS:-$REPO/tools/tadabur/look_mistake/snips.jsonl}
+resolve_repo_path() {
+  case "$1" in
+    "") printf '%s' "" ;;
+    /*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$REPO" "$1" ;;
+  esac
+}
+AUDIT=$(resolve_repo_path "$AUDIT")
+if [ -n "$PREVIOUS_WORKLIST" ]; then
+  PREVIOUS_WORKLIST=$(resolve_repo_path "$PREVIOUS_WORKLIST")
+fi
+if [ -n "$PREVIOUS_SNIPS" ]; then
+  PREVIOUS_SNIPS=$(resolve_repo_path "$PREVIOUS_SNIPS")
+fi
 
 job=${1:-}
 action=${2:-}
@@ -67,17 +92,23 @@ command_for() {
     prepare)
       # One `&&` chain: a failed step stops the rest and its status is the runner's, so the
       # shared runner writes this job's exit file (a bare `|| exit` skips that write).
+      local align_extra="" merge_extra="" times_out="$RUNS/word_times.jsonl.gz"
+      if [ -n "$PREVIOUS_WORKLIST" ]; then
+        align_extra="--previous-worklist '$PREVIOUS_WORKLIST'"
+        merge_extra="--previous-snips '$PREVIOUS_SNIPS'"
+        times_out="$RUNS/word_times.new.jsonl.gz"
+      fi
       echo "mkdir -p '$RUNS' '$ROOT/wav' \
         && python -u -m tadabur.look_mistake_snips cache \
           --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
           --shard-cache '$SHARD_CACHE' \
         && flock '$GPU_LOCK' python -u -m tadabur.look_mistake_snips align \
           --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
-          --ident-dir '$IDENT_DIR' --clip-cache '$CLIP_CACHE' \
-          --out '$RUNS/word_times.jsonl.gz' \
+          --ident-dir '$IDENT_DIR' --clip-cache '$CLIP_CACHE' $align_extra \
+          --out '$times_out' \
         && python -u -m tadabur.look_mistake_snips build \
           --worklist '$AUDIT/worklist.jsonl' --key '$AUDIT/key.jsonl' \
-          --word-times '$RUNS/word_times.jsonl.gz' \
+          --word-times '$times_out' $merge_extra \
           --out '$RUNS/snips.jsonl' --report '$RUNS/snips.report.json' \
         && python -u -m tadabur.look_mistake_snips stage \
           --worklist '$AUDIT/worklist.jsonl' --clip-cache '$CLIP_CACHE' \
@@ -96,7 +127,11 @@ fetch_into() {  # destination directory: this job's artifacts
     prepare)
       fetch_file "$RUNS/snips.jsonl" "$1"
       fetch_file "$RUNS/snips.report.json" "$1"
-      fetch_file "$RUNS/word_times.jsonl.gz" "$1" ;;
+      if [ -n "$PREVIOUS_WORKLIST" ]; then
+        fetch_file "$RUNS/word_times.new.jsonl.gz" "$1"
+      else
+        fetch_file "$RUNS/word_times.jsonl.gz" "$1"
+      fi ;;
     ui)
       fetch_file "$VERDICTS" "$1" ;;
   esac
@@ -140,6 +175,11 @@ clip = urllib.request.urlopen(
 print(len(sites), 'items;', sites[0]['key'], 'audio', len(clip), 'bytes via', base)
 PY"
 }
+
+if [ "$action" = print-command ]; then
+  command_for
+  exit 0
+fi
 
 if [ "$job" = ui ] && [ "$action" = lan ]; then
   lan_probe

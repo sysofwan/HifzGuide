@@ -124,8 +124,8 @@ def _worklist_row(row: Mapping, entry: Mapping, look: Mapping, text: mp.MurajaTe
 
 
 def _key_row(row: Mapping, *, rank_in_cell: int, stratum: str, cell, manifests: Mapping,
-             look: Mapping) -> dict:
-    return {"id": item_id(SALT, row["key"], row["word"]), "stratum": stratum,
+             look: Mapping, salt: str = SALT) -> dict:
+    return {"id": item_id(salt, row["key"], row["word"]), "stratum": stratum,
             "rank": rank_in_cell, "key": row["key"], "word": row["word"],
             "window_index": row["word"] - manifests[row["key"]]["start_word"],
             "weight": cell.weight, "pi": cell.pi,
@@ -154,12 +154,46 @@ def _provenance(frame_path: Path) -> dict:
     }
 
 
-def build_draw(*, out_dir: Path = DIR) -> dict:
-    """Draw the committed allocation's prefix and write the manifest, key, worklist and order."""
+def _served_order(worklist_ids: set[str], previous_order: Path | None) -> list[dict]:
+    """The served order: an earlier order kept verbatim as the prefix, then the new ids by salt.
+
+    The owner listens in order, so extending a draw must not reshuffle the words already served.
+    """
+    rows: list[dict] = []
+    if previous_order is not None:
+        previous = read_jsonl(Path(previous_order))
+        expected = list(range(1, len(previous) + 1))
+        if [row.get("position") for row in previous] != expected:
+            raise ValueError(f"{previous_order} positions are not 1..{len(previous)}")
+        seen: set[str] = set()
+        for row in previous:
+            ident = row["id"]
+            if ident not in worklist_ids:
+                raise ValueError(f"{previous_order} names {ident}, which the draw lacks")
+            if ident in seen:
+                raise ValueError(f"{previous_order} repeats {ident}")
+            seen.add(ident)
+            rows.append({"id": ident, "position": row["position"]})
+    taken = {row["id"] for row in rows}
+    tail = sorted(worklist_ids - taken,
+                  key=lambda ident: tlog_pool.rank(SALT, "order", ident))
+    rows.extend({"id": ident, "position": position}
+                for position, ident in enumerate(tail, len(rows) + 1))
+    return rows
+
+
+def build_draw(*, out_dir: Path = DIR, frame_path: Path | None = None,
+               previous_order: Path | None = None) -> dict:
+    """Draw the committed allocation's prefix and write the manifest, key, worklist and order.
+
+    ``frame_path`` defaults to ``out_dir/frame.jsonl.gz``; ``previous_order`` keeps an earlier
+    served order's rows as the prefix.
+    """
     out_dir = Path(out_dir)
+    frame_path = Path(frame_path) if frame_path is not None else out_dir / "frame.jsonl.gz"
     allocation_path = out_dir / "allocation.json"
     allocation = json.loads(allocation_path.read_text(encoding="utf-8"))
-    frame = read_frame(out_dir / "frame.jsonl.gz")
+    frame = read_frame(frame_path)
     heard = panel_heard_words({entry["key"]: entry["start_word"]
                                for entry in read_manifest(BASE_MANIFEST)["items"]})
     populations = populations_of(frame, heard)
@@ -203,11 +237,9 @@ def build_draw(*, out_dir: Path = DIR) -> dict:
     write_jsonl(key_rows, out_dir / "key.jsonl", sort_keys=True)
     write_jsonl([worklist[ident] for ident in sorted(worklist)], out_dir / "worklist.jsonl",
                 sort_keys=True)
-    order = sorted(worklist, key=lambda ident: tlog_pool.rank(SALT, "order", ident))
-    write_jsonl([{"id": ident, "position": position}
-                 for position, ident in enumerate(order, 1)], out_dir / "order.jsonl",
+    write_jsonl(_served_order(set(worklist), previous_order), out_dir / "order.jsonl",
                 sort_keys=True)
-    write_json(_provenance(out_dir / "frame.jsonl.gz"), out_dir / "provenance.json")
+    write_json(_provenance(frame_path), out_dir / "provenance.json")
     return manifest
 
 
@@ -219,12 +251,18 @@ def build_parser() -> argparse.ArgumentParser:
     allocation = commands.add_parser("allocation",
                                      help="count the populations and write allocation.json first")
     allocation.add_argument("--out-dir", type=Path, default=DIR)
+    allocation.add_argument("--frame", type=Path, default=None,
+                            help="the frame (default: OUT_DIR/frame.jsonl.gz)")
     allocation.add_argument("--total", type=int, default=PILOT_TOTAL)
     allocation.add_argument("--none", type=int, default=PILOT_NONE)
     allocation.add_argument("--previous", type=Path, default=None,
                             help="grow this frozen allocation instead of re-sampling it")
     draw = commands.add_parser("draw", help="draw the allocation's prefix and write the manifest")
     draw.add_argument("--out-dir", type=Path, default=DIR)
+    draw.add_argument("--frame", type=Path, default=None,
+                      help="the frame (default: OUT_DIR/frame.jsonl.gz)")
+    draw.add_argument("--previous-order", type=Path, default=None,
+                      help="keep this served order's rows as the prefix (an extension)")
     return parser
 
 
@@ -232,11 +270,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     out_dir = Path(args.out_dir)
     if args.command == "allocation":
-        record = _write_allocation(read_frame(out_dir / "frame.jsonl.gz"), out_dir=out_dir,
+        frame_path = args.frame if args.frame is not None else out_dir / "frame.jsonl.gz"
+        record = _write_allocation(read_frame(frame_path), out_dir=out_dir,
                                    total=args.total, none=args.none, previous=args.previous)
         print(f"populations {record['populations']}; cells {record['cells']}", flush=True)
     else:
-        manifest = build_draw(out_dir=out_dir)
+        manifest = build_draw(out_dir=out_dir, frame_path=args.frame,
+                              previous_order=args.previous_order)
         print(f"{sum(cell['drawn'] for cell in manifest['cells'].values())} drawn -> {out_dir}",
               flush=True)
 

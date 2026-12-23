@@ -1,0 +1,71 @@
+{
+ "allocation_sha256": "c7d8424716d503b432a79daeadae50ae79cab1349e2cc9cecd4fed6a209d326a",
+ "cells": {
+  "base_flagged:consonant": {
+   "drawn": 138,
+   "pi": 0.05032822757111598,
+   "population": 2742,
+   "weight": 19.869565217391305
+  },
+  "base_flagged:shaddah": {
+   "drawn": 11,
+   "pi": 0.040293040293040296,
+   "population": 273,
+   "weight": 24.818181818181817
+  },
+  "base_flagged:skipped": {
+   "drawn": 12,
+   "pi": 0.06857142857142857,
+   "population": 175,
+   "weight": 14.583333333333334
+  },
+  "base_flagged:tashkeel": {
+   "drawn": 3,
+   "pi": 0.0050933786078098476,
+   "population": 589,
+   "weight": 196.33333333333334
+  },
+  "base_flagged:unrecorded": {
+   "drawn": 11,
+   "pi": 0.030303030303030304,
+   "population": 363,
+   "weight": 33.0
+  },
+  "none": {
+   "drawn": 20,
+   "pi": 0.0006051071039574004,
+   "population": 33052,
+   "weight": 1652.6
+  }
+ },
+ "estimand": {
+  "excludes": [
+   "none"
+  ],
+  "name": "catch_retention_within_base_flagged",
+  "strata": [
+   "base_flagged:skipped",
+   "base_flagged:shaddah",
+   "base_flagged:tashkeel",
+   "base_flagged:consonant",
+   "base_flagged:unrecorded"
+  ]
+ },
+ "frame": {
+  "graded": 37370,
+  "heard_excluded": 176,
+  "items": 4779,
+  "ungraded": 2769,
+  "words": 40139
+ },
+ "seed": "look-mistake-draw:2026-12-06",
+ "selector": {
+  "fold": "none",
+  "models": [
+   "base"
+  ],
+  "muraja_commit": "028bc513eeb233caa7240a5c37c423da59f3d9d7",
+  "scoring": "strict",
+  "tau": null
+ }
+}

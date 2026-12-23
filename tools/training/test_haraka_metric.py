@@ -261,3 +261,220 @@ def test_the_provisional_snapshots_render_no_haraka_section_and_stay_byte_identi
         text = readout.render_readout(root)
         assert "haraka" not in text.lower(), snapshot
         assert text == (SNAPSHOTS / snapshot / "readout.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("missing_key", sorted(KEYS))
+def test_a_row_missing_a_haraka_key_in_a_window_is_no_data(missing_key):
+    rows = [_row(step, 0.5, 0.2) for step in range(10, 601, 10)]
+    for row in rows:
+        if row["step"] == 10:
+            row["haraka_agreement_tlog"] = 1.0
+        if row["step"] == 500:
+            row["haraka_agreement_tlog"] = 0.6
+    assert readout.haraka_check(rows).verdict == "FAIL"
+
+    del rows[0][missing_key]
+    assert readout.haraka_check(rows).verdict == "NO DATA"
+
+
+def _launch_pair(tmp_path: Path) -> Path:
+    import shutil
+
+    root = tmp_path / "launch"
+    for arm in ("control", "labels_sukun"):
+        shutil.copytree(SNAPSHOTS / "2026-12-18-600" / arm, root / arm)
+        timing_path = root / arm / "timing.json"
+        timing = json.loads(timing_path.read_text(encoding="utf-8"))
+        timing.pop("provisional", None)
+        timing["code_sha"] = "c" * 40
+        timing_path.write_text(json.dumps(timing, indent=2), encoding="utf-8")
+        config_path = root / arm / "run_config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["label_ce_weight"] = 0.25 if arm == "labels_sukun" else None
+        config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    return root
+
+
+def _set_haraka_rows(arm_dir: Path, value_for_step) -> None:
+    path = arm_dir / "metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    for row in rows:
+        agreement, wrong, frames = value_for_step(row["step"])
+        row.update(haraka_agreement_tlog=agreement, haraka_wrong_tlog=wrong,
+                   haraka_frames_tlog=frames)
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+
+def _haraka_section(text: str) -> str:
+    start = text.index("## 4. Haraka check")
+    return text[start:text.index("## 5.", start)]
+
+
+def test_the_launch_report_runs_on_an_unmarked_pair_and_uses_control_for_haraka(tmp_path):
+    root = _launch_pair(tmp_path)
+    _set_haraka_rows(root / "labels_sukun", lambda step: (0.9, 0.1, 50))
+    text = readout.render_launch_readout(root)
+    section = _haraka_section(text)
+    assert "NO DATA" in section and "PASS" not in section
+    assert readout.render_readout(readout.Snapshot(root, provisional=False)) == text
+
+    _set_haraka_rows(
+        root / "control",
+        lambda step: (0.4, 0.2, 50) if step <= 100 else (0.6, 0.2, 50),
+    )
+    text = readout.render_launch_readout(root)
+    section = _haraka_section(text)
+    assert "PASS" in section and "0.4000" in section and "0.6000" in section
+    assert "0.9000" not in section
+
+    output = tmp_path / "launch.md"
+    readout.main(["--launch", str(root), "--output", str(output)])
+    assert output.read_text(encoding="utf-8") == text
+
+
+def test_the_launch_report_refuses_a_provisional_or_mismatched_pair(tmp_path):
+    def mutate(arm, filename, update):
+        def apply(root: Path) -> None:
+            path = root / arm / filename
+            record = json.loads(path.read_text(encoding="utf-8"))
+            update(record)
+            path.write_text(json.dumps(record), encoding="utf-8")
+        return apply
+
+    cases = {
+        "provisional": mutate("control", "timing.json",
+                              lambda r: r.update(provisional={"steps": None,
+                                                              "label_ce_weight": None})),
+        "seed": mutate("labels_sukun", "run_config.json", lambda r: r.update(seed=1)),
+        "steps": mutate("labels_sukun", "run_config.json", lambda r: r.update(steps=1)),
+        "mechanics": mutate("labels_sukun", "timing.json",
+                            lambda r: r.update(mechanics_sha256="0" * 64)),
+        "commit": mutate("labels_sukun", "timing.json",
+                         lambda r: r.update(code_sha="d" * 40)),
+        "weight": mutate("labels_sukun", "run_config.json",
+                         lambda r: r.update(label_ce_weight=0.5)),
+    }
+    for name, apply in cases.items():
+        root = _launch_pair(tmp_path / name)
+        apply(root)
+        with pytest.raises(ValueError):
+            readout.render_launch_readout(root)
+
+
+def _run_logged_mixed_step(tmp_path: Path, monkeypatch, name: str, *, no_op: bool) -> dict:
+    import random
+
+    from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES
+    from training import distill_loss as dl
+    from training import distill_train as dt
+
+    ids = torch.tensor([FATHA, DAMMA, KASRA, BLANK, FATHA, BA])
+    teacher_logits = torch.full((len(ids), NUM_PHONEME_CLASSES), -20.0)
+    teacher_logits[torch.arange(len(ids)), ids] = 10.0
+    student_logits = torch.zeros(len(ids), NUM_PHONEME_CLASSES)
+    sources = torch.tensor([TLOG, TADABUR, TLOG, TADABUR])
+
+    class _Head(torch.nn.Module):
+        def __init__(self, logits, trainable):
+            super().__init__()
+            if trainable:
+                self.logits = torch.nn.Parameter(logits.clone())
+            else:
+                self.register_buffer("logits", logits.clone())
+
+    class _CpuTorch:
+        def __getattr__(self, item):
+            if item == "device":
+                return lambda *a, **k: torch.device("cpu")
+            return getattr(torch, item)
+
+    class _MixedLoader:
+        dataset = list(range(1))
+
+        def __iter__(self):
+            features = torch.zeros(len(sources), 2, 1)
+            yield features, features.clone(), sources.clone()
+
+    captured = {"grads": [], "logits": [], "student": None}
+
+    def fake_forward(teacher_in, student_in, teacher, student, projector, loss_config,
+                     **kwargs):
+        batch = teacher_in.shape[0]
+        student_logits = student.logits.unsqueeze(0).expand(batch, -1, -1)
+        output = dl.distillation_loss(
+            student_logits=student_logits,
+            teacher_logits=teacher.logits.unsqueeze(0).expand(batch, -1, -1),
+            student_hidden=(), teacher_hidden=(), projector=projector,
+            config=loss_config, labels=kwargs.get("labels"),
+            label_mask=kwargs.get("label_mask"),
+            log_label_terms=kwargs.get("log_label_terms", False),
+        )
+        student.logits.register_hook(lambda grad: captured["grads"].append(grad.detach().clone()))
+        captured["student"] = student
+        return output
+
+    def fake_logits(teacher_in, student_in, teacher, student):
+        batch = teacher_in.shape[0]
+        teacher_out = teacher.logits.unsqueeze(0).expand(batch, -1, -1).detach().clone()
+        student_out = student.logits.unsqueeze(0).expand(batch, -1, -1).detach().clone()
+        captured["logits"].append((teacher_out, student_out))
+        return teacher_out, student_out
+
+    out_dir = tmp_path / name
+    (tmp_path / "val").mkdir(exist_ok=True)
+    config = dt.TrainConfig(
+        preset="h448", audio_root=str(tmp_path / "val"), out_dir=str(out_dir),
+        steps=2, batch_size=4, stream_shards="21-23", mix="tlog=2,tadabur=2",
+        num_workers=1, log_every=1, ema_decay=0.0, learning_rate=1e-3,
+        warmup_steps=1, cooldown_steps=0, seed=1234,
+    )
+    with monkeypatch.context() as m:
+        m.setattr(dt, "torch", _CpuTorch())
+        m.setattr(dt, "load_run_teacher",
+                  lambda *a, **k: _Head(teacher_logits, trainable=False))
+        m.setattr(dt, "build_student",
+                  lambda spec, num_classes=43: _Head(student_logits, trainable=True))
+        m.setattr(dt, "FeatureProjector", lambda *a, **k: torch.nn.Module())
+        m.setattr(dt, "build_dataloaders", lambda cfg: (_MixedLoader(), _MixedLoader()))
+        m.setattr(dt, "forward_step", fake_forward)
+        m.setattr(dt, "distillation_logits", fake_logits)
+        if no_op:
+            m.setattr(dm, "tlog_haraka_stats", lambda *a, **k: {})
+        dt.train(config, time_steps=1)
+
+    record = next(
+        json.loads(line) for line in (out_dir / dt.METRICS_FILENAME).read_text(
+            encoding="utf-8").splitlines()
+        if line.strip() and json.loads(line).get("step") == 1
+    )
+    return {
+        "record": record,
+        "logits": captured["logits"],
+        "grads": captured["grads"],
+        "weight": captured["student"].logits.detach().clone(),
+        "torch_rng": torch.get_rng_state().clone(),
+        "python_rng": random.getstate(),
+        "sources": sources,
+    }
+
+
+def test_a_logged_mixed_step_emits_haraka_stats_without_changing_training(tmp_path, monkeypatch):
+    enabled = _run_logged_mixed_step(tmp_path, monkeypatch, "enabled", no_op=False)
+    disabled = _run_logged_mixed_step(tmp_path, monkeypatch, "disabled", no_op=True)
+    keys = {"haraka_agreement_tlog", "haraka_wrong_tlog", "haraka_frames_tlog"}
+
+    assert keys <= set(enabled["record"])
+    assert not (keys & set(disabled["record"]))
+    teacher_logits, student_logits = enabled["logits"][0]
+    expected = dm.tlog_haraka_stats(student_logits, teacher_logits, enabled["sources"])
+    for key in keys:
+        assert enabled["record"][key] == expected[key]
+    assert enabled["record"]["haraka_frames_tlog"] > 0
+
+    assert enabled["record"]["total"] == disabled["record"]["total"]
+    assert enabled["record"]["logit_loss"] == disabled["record"]["logit_loss"]
+    assert torch.equal(enabled["grads"][0], disabled["grads"][0])
+    assert torch.equal(enabled["weight"], disabled["weight"])
+    assert torch.equal(enabled["torch_rng"], disabled["torch_rng"])
+    assert enabled["python_rng"] == disabled["python_rng"]

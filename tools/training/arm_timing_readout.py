@@ -2,7 +2,7 @@
 
 Usage::
 
-    (cd tools && python -m training.arm_timing_readout) [--snapshot NAME]
+    (cd tools && python -m training.arm_timing_readout) [--snapshot NAME | --launch ROOT]
         [--output FILE]
 
 Reads the committed ``arm_timing/2026-12-18/<arm>/`` (200-step) and
@@ -47,6 +47,12 @@ HARAKA_EARLY_WINDOW = (10, 100)
 HARAKA_LATE_WINDOW = (500, 600)
 HARAKA_AGREEMENT_KEY = "haraka_agreement_tlog"
 HARAKA_WRONG_KEY = "haraka_wrong_tlog"
+HARAKA_FRAMES_KEY = "haraka_frames_tlog"
+HARAKA_KEYS = (HARAKA_AGREEMENT_KEY, HARAKA_WRONG_KEY, HARAKA_FRAMES_KEY)
+LAUNCH_STEPS = 600
+LAUNCH_LABEL_CE_WEIGHT = 0.25
+LAUNCH_ARMS = ("control", "labels_sukun")
+LAUNCH_GPU_HOURS_WINDOW = (4.0, 12.0)
 
 
 @dataclass(frozen=True)
@@ -186,11 +192,13 @@ def _in_window(records: list[dict], window: tuple[int, int]) -> list[dict]:
     return [record for record in records if start <= record["step"] <= end]
 
 
-def _exact_mean(records: list[dict], window: tuple[int, int], key: str) -> Decimal | None:
+def _haraka_mean(window_records: list[dict], key: str) -> Decimal | None:
+    if any(any(name not in record for name in HARAKA_KEYS) for record in window_records):
+        return None
     values = [
         Decimal(str(record[key]))
-        for record in _in_window(records, window)
-        if record.get(key) is not None
+        for record in window_records
+        if record[key] is not None
     ]
     return sum(values, Decimal(0)) / Decimal(len(values)) if values else None
 
@@ -200,13 +208,17 @@ def haraka_check(records: list[dict]) -> HarakaCheck:
 
     PASS iff the late mean haraka agreement is strictly above the early one OR the late
     wrong-haraka share is strictly below the early one; else FAIL. The means are exact
-    decimals, matching the R-b gap arithmetic. A missing key, or a window with no non-null
-    value, is NO DATA and never a PASS.
+    decimals, matching the R-b gap arithmetic. Every logged row in a window must carry the
+    three haraka keys: an absent key makes the window NO DATA (never a PASS), while an
+    explicit null share from zero eligible frames is skipped. A window with no non-null
+    value is NO DATA.
     """
-    agreement_early = _exact_mean(records, HARAKA_EARLY_WINDOW, HARAKA_AGREEMENT_KEY)
-    agreement_late = _exact_mean(records, HARAKA_LATE_WINDOW, HARAKA_AGREEMENT_KEY)
-    wrong_early = _exact_mean(records, HARAKA_EARLY_WINDOW, HARAKA_WRONG_KEY)
-    wrong_late = _exact_mean(records, HARAKA_LATE_WINDOW, HARAKA_WRONG_KEY)
+    early = _in_window(records, HARAKA_EARLY_WINDOW)
+    late = _in_window(records, HARAKA_LATE_WINDOW)
+    agreement_early = _haraka_mean(early, HARAKA_AGREEMENT_KEY)
+    agreement_late = _haraka_mean(late, HARAKA_AGREEMENT_KEY)
+    wrong_early = _haraka_mean(early, HARAKA_WRONG_KEY)
+    wrong_late = _haraka_mean(late, HARAKA_WRONG_KEY)
     means = (agreement_early, agreement_late, wrong_early, wrong_late)
     if any(mean is None for mean in means):
         verdict = "NO DATA"
@@ -331,6 +343,8 @@ def _validate_identity(
     config: dict,
     expected_arm: str | None,
     expected_label_ce_weight: object,
+    *,
+    require_provisional: bool = True,
 ) -> None:
     if expected_arm is not None:
         if timing.get("arm") != expected_arm or config.get("arm") != expected_arm:
@@ -340,14 +354,22 @@ def _validate_identity(
             )
     if expected_label_ce_weight is _UNSET:
         return
-    provisional = timing.get("provisional")
-    if not isinstance(provisional, dict) or "label_ce_weight" not in provisional:
-        raise ValueError(f"{arm_dir}: timing.json has no provisional label_ce_weight")
-    if provisional["label_ce_weight"] != expected_label_ce_weight:
+    if require_provisional:
+        provisional = timing.get("provisional")
+        if not isinstance(provisional, dict) or "label_ce_weight" not in provisional:
+            raise ValueError(f"{arm_dir}: timing.json has no provisional label_ce_weight")
+        recorded_weight = provisional["label_ce_weight"]
+    else:
+        if "provisional" in timing:
+            raise ValueError(
+                f"{arm_dir}: timing.json is provisional; the launch readout needs the "
+                "non-provisional 600-step timings"
+            )
+        recorded_weight = config.get("label_ce_weight", _UNSET)
+    if recorded_weight != expected_label_ce_weight:
         raise ValueError(
-            f"{arm_dir}: expected provisional label_ce_weight "
-            f"{expected_label_ce_weight!r}, timing.json has "
-            f"{provisional['label_ce_weight']!r}"
+            f"{arm_dir}: expected label_ce_weight {expected_label_ce_weight!r}, "
+            f"timing.json has {recorded_weight!r}"
         )
     if (
         "label_ce_weight" not in config
@@ -365,11 +387,13 @@ def summarize_arm(
     *,
     expected_arm: str | None = None,
     expected_label_ce_weight: object = _UNSET,
+    require_provisional: bool = True,
 ) -> ArmSummary:
     timing = _load_json(arm_dir / "timing.json")
     config = _load_json(arm_dir / "run_config.json")
     _validate_identity(
-        arm_dir, timing, config, expected_arm, expected_label_ce_weight)
+        arm_dir, timing, config, expected_arm, expected_label_ce_weight,
+        require_provisional=require_provisional)
     records = _load_records(arm_dir)
     steps = timing["steps"]
     validate_logged_steps(records, steps, config.get("log_every", LOGGED_STEP_INTERVAL))
@@ -936,6 +960,214 @@ def render_readout_600(
     return "\n".join(lines) + "\n"
 
 
+def _launch_identity(root: Path) -> tuple[int, str]:
+    """Validate the non-provisional control/labels_sukun 600-step pair; return seed, code_sha."""
+    identities: dict[str, tuple[int, int, str, str]] = {}
+    for arm in LAUNCH_ARMS:
+        arm_dir = root / arm
+        timing_path = arm_dir / "timing.json"
+        config_path = arm_dir / "run_config.json"
+        if not timing_path.is_file() or not config_path.is_file():
+            raise ValueError(f"{arm_dir}: missing timing.json or run_config.json")
+        timing = _load_json(timing_path)
+        config = _load_json(config_path)
+        if "provisional" in timing:
+            raise ValueError(
+                f"{arm_dir}: timing.json is provisional; the launch readout needs the "
+                "non-provisional 600-step timings"
+            )
+        if timing.get("arm") != arm or config.get("arm") != arm:
+            raise ValueError(
+                f"{arm_dir}: expected arm {arm!r}, got timing.json "
+                f"{timing.get('arm')!r} and run_config.json {config.get('arm')!r}"
+            )
+        steps = timing.get("steps")
+        if (not isinstance(steps, int) or isinstance(steps, bool)
+                or steps != LAUNCH_STEPS):
+            raise ValueError(
+                f"{arm_dir}: timing.json records {steps!r} steps, not the "
+                f"{LAUNCH_STEPS} the launch readout needs"
+            )
+        config_steps = config.get("steps")
+        if (not isinstance(config_steps, int) or isinstance(config_steps, bool)
+                or config_steps <= 0):
+            raise ValueError(f"{arm_dir}: run_config.json records no positive steps")
+        seed = config.get("seed")
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ValueError(f"{arm_dir}: run_config.json records no seed")
+        mechanics = timing.get("mechanics_sha256")
+        if not isinstance(mechanics, str) or not mechanics:
+            raise ValueError(f"{arm_dir}: timing.json records no mechanics_sha256")
+        code_sha = timing.get("code_sha")
+        if not isinstance(code_sha, str) or not code_sha:
+            raise ValueError(
+                f"{arm_dir}: timing.json records no code_sha (the run's commit)"
+            )
+        identities[arm] = (seed, config_steps, mechanics, code_sha)
+    control_id, labels_id = identities["control"], identities["labels_sukun"]
+    for index, name in enumerate(("seed", "steps", "mechanics", "commit")):
+        if control_id[index] != labels_id[index]:
+            raise ValueError(
+                f"the launch pair differs in {name}: control {control_id[index]!r} vs "
+                f"labels_sukun {labels_id[index]!r}"
+            )
+    return control_id[0], control_id[3]
+
+
+def render_launch_readout(root: Path) -> str:
+    """Render the launch readout for a fresh non-provisional control/labels_sukun pair."""
+    root = Path(root)
+    seed, code_sha = _launch_identity(root)
+    control = summarize_arm(
+        root / "control", LOSS_WINDOW_600, expected_arm="control",
+        expected_label_ce_weight=None, require_provisional=False)
+    labels = summarize_arm(
+        root / "labels_sukun", LOSS_WINDOW_600, expected_arm="labels_sukun",
+        expected_label_ce_weight=LAUNCH_LABEL_CE_WEIGHT, require_provisional=False)
+    window = LOSS_WINDOW_600
+    start, end = window
+    paired = paired_kl_gap(labels.records, control.records, window)
+    haraka = haraka_check(control.records)
+    sukun_mean = labels.window.terms["sukun"].mean
+    validity_pass = sukun_mean is not None and sukun_mean < VALIDITY_MAX_SUKUN_CE
+    mean_gap_pass = paired.mean <= RB_MEAN_GAP_MAX
+    step_gap_pass = paired.last <= RB_STEP_GAP_MAX
+    rb_pass = mean_gap_pass and step_gap_pass
+    haraka_pass = haraka.verdict == "PASS"
+    launch_steps = min(control.step_cap, labels.step_cap)
+    gpu_hours = {
+        arm: launch_steps / summary.steps_per_s / 3600
+        for arm, summary in (("control", control), ("labels_sukun", labels))
+    }
+    gpu_pass = all(
+        LAUNCH_GPU_HOURS_WINDOW[0] <= value <= LAUNCH_GPU_HOURS_WINDOW[1]
+        for value in gpu_hours.values()
+    )
+    mean_g_ratio = _ratio(labels.window.mean_grad_norm, control.window.mean_grad_norm)
+    max_g_ratio = _ratio(labels.window.max_grad_norm, control.window.max_grad_norm)
+    nonblank_gap = _gap_points(
+        labels.window.nonblank_agreement, control.window.nonblank_agreement)
+    nonblank_flag = (
+        nonblank_gap is not None and abs(nonblank_gap) > NONBLANK_GAP_FLAG_POINTS
+    )
+    blank_gap = _gap_points(
+        labels.window.student_blank_ratio, control.window.student_blank_ratio)
+    teacher_blank_gap = _gap_points(
+        labels.window.teacher_blank_ratio, control.window.teacher_blank_ratio)
+
+    lines = [
+        "# #346 launch readout — 600-step non-provisional timing pair",
+        "",
+        f"Control (43-class, no labels) and labels_sukun (44-class, "
+        f"`label_ce_weight` {LAUNCH_LABEL_CE_WEIGHT:g}), {LAUNCH_STEPS} timed steps each; "
+        f"seed {seed}, commit `{code_sha}`.",
+        "",
+        "## 1. Rates and launch steps",
+        "",
+        "Step cap = floor(0.9 × 149,543 / tlog rows per step). Launch steps = min over arms.",
+        "",
+        "| arm | timed steps | elapsed (s) | steps/s | tlog rows/step | step cap | "
+        "projected GPU-h |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for arm in LAUNCH_ARMS:
+        summary = control if arm == "control" else labels
+        lines.append(
+            f"| {arm} | {summary.steps} | {summary.elapsed_s:.1f} | "
+            f"{summary.steps_per_s:.3f} | {summary.rows_per_step:.2f} | "
+            f"{summary.step_cap:,} | {gpu_hours[arm]:.2f} |"
+        )
+    lines += [
+        "",
+        f"Launch steps = min({control.step_cap:,}, {labels.step_cap:,}) = "
+        f"{launch_steps:,}.",
+        f"Projected GPU-hours per arm at {launch_steps:,} steps: control "
+        f"{gpu_hours['control']:.2f}, labels_sukun {gpu_hours['labels_sukun']:.2f}. "
+        f"Budget {LAUNCH_GPU_HOURS_WINDOW[0]:g}–{LAUNCH_GPU_HOURS_WINDOW[1]:g} GPU-h per "
+        f"arm: {_verdict(gpu_pass)}.",
+        "",
+        f"## 2. Validity: sukun CE over logged steps {start}–{end}",
+        "",
+        "| metric | value | threshold | result |",
+        "|---|---:|---:|:---:|",
+        f"| mean sukun CE (labels_sukun) | {_fmt(sukun_mean, 4)} | "
+        f"< {VALIDITY_MAX_SUKUN_CE:.1f} nat | "
+        f"{'NO DATA' if sukun_mean is None else _verdict(validity_pass)} |",
+        "",
+        "## 3. R-b (stop rail): paired KL gap",
+        "",
+        "Gap = `labels_sukun` − `control` on the same logged step (`logit_loss`).",
+        "",
+        "| check | threshold | value | result |",
+        "|---|---:|---:|:---:|",
+        f"| mean paired KL gap over {start}–{end} ({paired.n_steps} steps) | "
+        f"≤ {RB_MEAN_GAP_MAX:.2f} | {paired.mean:.4f} | {_verdict(mean_gap_pass)} |",
+        f"| step-{paired.last_step} KL gap | ≤ {RB_STEP_GAP_MAX:.2f} | "
+        f"{paired.last:.4f} | {_verdict(step_gap_pass)} |",
+        f"| R-b (both) | — | — | {_verdict(rb_pass)} |",
+        "",
+        "## 4. Haraka check (stop rail, control only)",
+        "",
+        *haraka_lines(control.records),
+        "",
+        "## 5. Reported only",
+        "",
+        "### R-a: clipping and |g|",
+        "",
+        "`clipped` is `grad_norm_preclip > max_grad_norm`; metrics log every 10 steps.",
+        "",
+        "| arm | clipped logged steps (500–600) | logged steps | mean \\|g\\| | max \\|g\\| |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for arm, summary in (("control", control), ("labels_sukun", labels)):
+        window_summary = summary.window
+        lines.append(
+            f"| {arm} | {window_summary.clipped_steps} | {window_summary.n_steps} | "
+            f"{_fmt(window_summary.mean_grad_norm, 3)} | "
+            f"{_fmt(window_summary.max_grad_norm, 3)} |"
+        )
+    flag = "YES" if nonblank_flag else ("NO DATA" if nonblank_gap is None else "NO")
+    review = " — architect review required before launch." if nonblank_flag else "."
+    lines += [
+        "",
+        f"- \\|g\\| ratio, labels_sukun / control: mean {_fmt(mean_g_ratio, 3)}×, "
+        f"max {_fmt(max_g_ratio, 3)}×.",
+        "",
+        "### Agreement and blank ratio",
+        "",
+        "Gaps = labels_sukun − control in percentage points (mean over 500–600).",
+        "",
+        "| metric | labels_sukun | control | gap (points) |",
+        "|---|---:|---:|---:|",
+        f"| non-blank agreement | {_fmt(labels.window.nonblank_agreement, 4)} | "
+        f"{_fmt(control.window.nonblank_agreement, 4)} | {_fmt_signed(nonblank_gap)} |",
+        f"| student blank ratio | {_fmt(labels.window.student_blank_ratio, 4)} | "
+        f"{_fmt(control.window.student_blank_ratio, 4)} | {_fmt_signed(blank_gap)} |",
+        f"| teacher blank ratio | {_fmt(labels.window.teacher_blank_ratio, 4)} | "
+        f"{_fmt(control.window.teacher_blank_ratio, 4)} | {_fmt_signed(teacher_blank_gap)} |",
+        "",
+        f"Flag (|non-blank agreement gap| > {NONBLANK_GAP_FLAG_POINTS:g} points): {flag} "
+        f"({_fmt(None if nonblank_gap is None else abs(nonblank_gap), 2)} points){review}",
+        "",
+        "## 6. Overall",
+        "",
+    ]
+    failed = []
+    if not validity_pass:
+        failed.append("validity")
+    if not rb_pass:
+        failed.append("R-b")
+    if not haraka_pass:
+        failed.append("haraka check")
+    if not gpu_pass:
+        failed.append("GPU-hours budget")
+    if failed:
+        lines.append("Overall: FAIL — stop rail(s) failed: " + ", ".join(failed) + ".")
+    else:
+        lines.append("Overall: PASS — every stop rail passed.")
+    return "\n".join(lines) + "\n"
+
+
 def _snapshot_provisional(root: Path) -> bool:
     resolved = Path(root).resolve()
     for snapshot in SNAPSHOTS.values():
@@ -953,7 +1185,9 @@ def render_readout(snapshot: Snapshot | Path = ROOT) -> str:
     if resolved == ROOT_600.resolve():
         return render_readout_600(root, provisional=provisional)
     if resolved != ROOT.resolve():
-        raise ValueError(f"unknown timing snapshot {snapshot}")
+        if provisional:
+            raise ValueError(f"unknown timing snapshot {snapshot}")
+        return render_launch_readout(root)
     summaries = {arm: summarize_arm(root / arm) for arm in ARMS}
     labels = summaries["labels_sukun"]
     control = summaries["control"]
@@ -1109,7 +1343,16 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--output", type=Path,
                         help="where to write the readout (single snapshot only)")
+    parser.add_argument("--launch", type=Path, metavar="ROOT",
+                        help="render the launch readout from a fresh non-provisional "
+                             "control + labels_sukun 600-step pair under ROOT")
     args = parser.parse_args(argv)
+    if args.launch is not None:
+        if args.snapshot is not None:
+            parser.error("--launch cannot be combined with --snapshot")
+        output = args.output or args.launch / "readout.md"
+        output.write_text(render_launch_readout(args.launch), encoding="utf-8")
+        return
     snapshot = args.snapshot
     if snapshot is None:
         snapshot = "2026-12-18" if args.output is not None else "all"

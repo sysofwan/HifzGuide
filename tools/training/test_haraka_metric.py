@@ -354,12 +354,118 @@ def test_the_launch_report_refuses_a_provisional_or_mismatched_pair(tmp_path):
                          lambda r: r.update(code_sha="d" * 40)),
         "weight": mutate("labels_sukun", "run_config.json",
                          lambda r: r.update(label_ce_weight=0.5)),
+        "rate_zero": mutate("control", "timing.json",
+                            lambda r: r.update(tlog_rows_per_step=0)),
+        "rate_mismatch": mutate("control", "timing.json",
+                                lambda r: r.update(tlog_rows_per_step=100.0)),
     }
     for name, apply in cases.items():
         root = _launch_pair(tmp_path / name)
         apply(root)
         with pytest.raises(ValueError):
             readout.render_launch_readout(root)
+
+
+def test_a_short_consumed_log_cannot_turn_a_gpu_budget_failure_into_a_pass(tmp_path):
+    import gzip
+
+    root = _launch_pair(tmp_path)
+    for arm in ("control", "labels_sukun"):
+        path = root / arm / "timing.json"
+        timing = json.loads(path.read_text(encoding="utf-8"))
+        timing["elapsed_s"] = 500.0
+        path.write_text(json.dumps(timing, indent=2), encoding="utf-8")
+    baseline = readout.render_launch_readout(root)
+    reported = baseline[baseline.index("## 1. Rates"):baseline.index("## 2.")]
+    assert "GPU-h per arm: FAIL" in reported
+    assert "Overall: FAIL" in baseline and "GPU-hours budget" in baseline
+
+    for arm in ("control", "labels_sukun"):
+        path = root / arm / "tlog_consumed.jsonl.gz"
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            lines = [line for line in handle if line.strip()]
+        with gzip.open(path, "wt", encoding="utf-8") as handle:
+            handle.writelines(lines[: len(lines) // 2])
+    with pytest.raises(ValueError, match="tlog_rows_per_step"):
+        readout.render_launch_readout(root)
+
+
+def test_a_config_only_mechanics_mismatch_is_refused(tmp_path):
+    root = _launch_pair(tmp_path)
+    path = root / "labels_sukun" / "run_config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config["hop_seconds"] = 1.28
+    path.write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(ValueError, match="mechanics"):
+        readout.render_launch_readout(root)
+
+
+def _haraka_rows() -> list[dict]:
+    rows = []
+    for step in range(10, 601, 10):
+        agreement = 0.9 if step == 10 else 0.6 if step == 500 else 0.5
+        rows.append({
+            "step": step, "total": 1.0,
+            "haraka_agreement_tlog": agreement,
+            "haraka_wrong_tlog": 0.1,
+            "haraka_frames_tlog": 100,
+        })
+    return rows
+
+
+def test_inconsistent_haraka_rows_are_no_data():
+    rows = _haraka_rows()
+    assert readout.haraka_check(rows).verdict == "FAIL"
+
+    rows[0]["haraka_agreement_tlog"] = None
+    assert readout.haraka_check(rows).verdict == "NO DATA"
+
+    rows = _haraka_rows()
+    rows[0]["haraka_wrong_tlog"] = None
+    assert readout.haraka_check(rows).verdict == "NO DATA"
+
+    rows = _haraka_rows()
+    rows[0]["haraka_frames_tlog"] = 0
+    assert readout.haraka_check(rows).verdict == "NO DATA"
+
+    rows = _haraka_rows()
+    rows[0]["haraka_frames_tlog"] = None
+    assert readout.haraka_check(rows).verdict == "NO DATA"
+
+    rows = _haraka_rows()
+    rows[0]["haraka_frames_tlog"] = -1
+    assert readout.haraka_check(rows).verdict == "NO DATA"
+
+    rows = _haraka_rows()
+    rows[0].update(haraka_agreement_tlog=None, haraka_wrong_tlog=None,
+                   haraka_frames_tlog=0)
+    assert readout.haraka_check(rows).verdict == "PASS"
+
+
+def _set_late_nonblank(arm_dir: Path, value: float) -> None:
+    path = arm_dir / "metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    for row in rows:
+        if 500 <= row["step"] <= 600:
+            row["nonblank_agreement"] = value
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+
+def test_the_architect_review_flag_uses_exact_decimal_means(tmp_path):
+    root = _launch_pair(tmp_path)
+    _set_late_nonblank(root / "labels_sukun", 0.75)
+    _set_late_nonblank(root / "control", 0.72)
+    text = readout.render_launch_readout(root)
+    reported = text[text.index("## 5. Reported only"):text.index("## 6.")]
+    assert "Flag (|non-blank agreement gap| > 3 points): NO" in reported
+    assert "architect review" not in reported
+
+    _set_late_nonblank(root / "labels_sukun", 0.7501)
+    text = readout.render_launch_readout(root)
+    reported = text[text.index("## 5. Reported only"):text.index("## 6.")]
+    assert "Flag (|non-blank agreement gap| > 3 points): YES" in reported
+    assert "architect review required" in reported
 
 
 def _run_logged_mixed_step(tmp_path: Path, monkeypatch, name: str, *, no_op: bool) -> dict:

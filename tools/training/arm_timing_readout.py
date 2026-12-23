@@ -53,6 +53,7 @@ LAUNCH_STEPS = 600
 LAUNCH_LABEL_CE_WEIGHT = 0.25
 LAUNCH_ARMS = ("control", "labels_sukun")
 LAUNCH_GPU_HOURS_WINDOW = (4.0, 12.0)
+_CONSUMED_LOG = "tlog_consumed.jsonl.gz"
 
 
 @dataclass(frozen=True)
@@ -165,7 +166,7 @@ def _load_records(arm_dir: Path) -> list[dict]:
 
 
 def _consumed_rows(arm_dir: Path) -> int:
-    with gzip.open(arm_dir / "tlog_consumed.jsonl.gz", "rt", encoding="utf-8") as handle:
+    with gzip.open(arm_dir / _CONSUMED_LOG, "rt", encoding="utf-8") as handle:
         return sum(1 for line in handle if line.strip())
 
 
@@ -192,15 +193,52 @@ def _in_window(records: list[dict], window: tuple[int, int]) -> list[dict]:
     return [record for record in records if start <= record["step"] <= end]
 
 
-def _haraka_mean(window_records: list[dict], key: str) -> Decimal | None:
-    if any(any(name not in record for name in HARAKA_KEYS) for record in window_records):
-        return None
+def _decimal_mean(values: list[Decimal]) -> Decimal | None:
+    return sum(values, Decimal(0)) / Decimal(len(values)) if values else None
+
+
+def _exact_key_mean(
+    records: list[dict], window: tuple[int, int], key: str
+) -> Decimal | None:
     values = [
         Decimal(str(record[key]))
-        for record in window_records
-        if record[key] is not None
+        for record in _in_window(records, window)
+        if record.get(key) is not None
     ]
-    return sum(values, Decimal(0)) / Decimal(len(values)) if values else None
+    return _decimal_mean(values)
+
+
+def _valid_share(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and 0.0 <= value <= 1.0
+    )
+
+
+def _haraka_window_values(
+    window_records: list[dict],
+) -> tuple[list[Decimal], list[Decimal]] | None:
+    if any(any(name not in record for name in HARAKA_KEYS) for record in window_records):
+        return None
+    agreement: list[Decimal] = []
+    wrong: list[Decimal] = []
+    for record in window_records:
+        frames = record[HARAKA_FRAMES_KEY]
+        agreement_share = record[HARAKA_AGREEMENT_KEY]
+        wrong_share = record[HARAKA_WRONG_KEY]
+        if (not isinstance(frames, int) or isinstance(frames, bool) or frames < 0):
+            return None
+        if agreement_share is None and wrong_share is None and frames == 0:
+            continue
+        if frames == 0 or not _valid_share(agreement_share) or not _valid_share(wrong_share):
+            return None
+        agreement.append(Decimal(str(agreement_share)))
+        wrong.append(Decimal(str(wrong_share)))
+    if not agreement:
+        return None
+    return agreement, wrong
 
 
 def haraka_check(records: list[dict]) -> HarakaCheck:
@@ -209,16 +247,17 @@ def haraka_check(records: list[dict]) -> HarakaCheck:
     PASS iff the late mean haraka agreement is strictly above the early one OR the late
     wrong-haraka share is strictly below the early one; else FAIL. The means are exact
     decimals, matching the R-b gap arithmetic. Every logged row in a window must carry the
-    three haraka keys: an absent key makes the window NO DATA (never a PASS), while an
-    explicit null share from zero eligible frames is skipped. A window with no non-null
-    value is NO DATA.
+    three haraka keys, and its three values must agree: only a zero frame count with both
+    shares null is skipped, while a positive count with a missing/null share, a zero count
+    with numeric shares, or an invalid count is NO DATA (never a PASS). A window with no
+    numeric rows is NO DATA.
     """
-    early = _in_window(records, HARAKA_EARLY_WINDOW)
-    late = _in_window(records, HARAKA_LATE_WINDOW)
-    agreement_early = _haraka_mean(early, HARAKA_AGREEMENT_KEY)
-    agreement_late = _haraka_mean(late, HARAKA_AGREEMENT_KEY)
-    wrong_early = _haraka_mean(early, HARAKA_WRONG_KEY)
-    wrong_late = _haraka_mean(late, HARAKA_WRONG_KEY)
+    early = _haraka_window_values(_in_window(records, HARAKA_EARLY_WINDOW))
+    late = _haraka_window_values(_in_window(records, HARAKA_LATE_WINDOW))
+    agreement_early = _decimal_mean(early[0]) if early is not None else None
+    agreement_late = _decimal_mean(late[0]) if late is not None else None
+    wrong_early = _decimal_mean(early[1]) if early is not None else None
+    wrong_late = _decimal_mean(late[1]) if late is not None else None
     means = (agreement_early, agreement_late, wrong_early, wrong_late)
     if any(mean is None for mean in means):
         verdict = "NO DATA"
@@ -960,6 +999,22 @@ def render_readout_600(
     return "\n".join(lines) + "\n"
 
 
+def _config_mechanics_digest(arm_dir: Path, config: dict) -> str:
+    from training import arm_run
+
+    record = {}
+    for key in arm_run.TIMING_MECHANICS:
+        if key not in config:
+            raise ValueError(f"{arm_dir}: run_config.json records no {key}")
+        value = config[key]
+        if key == "augment" and isinstance(value, dict):
+            value = value.get("version")
+        if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+            raise ValueError(f"{arm_dir}: run_config.json has an invalid {key}")
+        record[key] = value
+    return arm_run.mechanics_digest(record)
+
+
 def _launch_identity(root: Path) -> tuple[int, str]:
     """Validate the non-provisional control/labels_sukun 600-step pair; return seed, code_sha."""
     identities: dict[str, tuple[int, int, str, str]] = {}
@@ -998,6 +1053,31 @@ def _launch_identity(root: Path) -> tuple[int, str]:
         mechanics = timing.get("mechanics_sha256")
         if not isinstance(mechanics, str) or not mechanics:
             raise ValueError(f"{arm_dir}: timing.json records no mechanics_sha256")
+        config_mechanics = _config_mechanics_digest(arm_dir, config)
+        if config_mechanics != mechanics:
+            raise ValueError(
+                f"{arm_dir}: run_config.json mechanics digest {config_mechanics} disagrees "
+                f"with timing.json mechanics_sha256 {mechanics}"
+            )
+        rate = timing.get("tlog_rows_per_step")
+        if (not isinstance(rate, (int, float)) or isinstance(rate, bool)
+                or not math.isfinite(rate) or rate <= 0):
+            raise ValueError(
+                f"{arm_dir}: timing.json records no positive finite tlog_rows_per_step: "
+                f"{rate!r}"
+            )
+        try:
+            consumed = _consumed_rows(arm_dir)
+        except (OSError, EOFError) as error:
+            raise ValueError(
+                f"{arm_dir}: cannot read {_CONSUMED_LOG} consumed rows: {error}"
+            ) from None
+        consumed_rate = consumed / steps
+        if not math.isclose(rate, consumed_rate, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError(
+                f"{arm_dir}: timing.json tlog_rows_per_step {rate!r} disagrees with "
+                f"{consumed} consumed rows over {steps} steps ({consumed_rate!r})"
+            )
         code_sha = timing.get("code_sha")
         if not isinstance(code_sha, str) or not code_sha:
             raise ValueError(
@@ -1045,10 +1125,18 @@ def render_launch_readout(root: Path) -> str:
     )
     mean_g_ratio = _ratio(labels.window.mean_grad_norm, control.window.mean_grad_norm)
     max_g_ratio = _ratio(labels.window.max_grad_norm, control.window.max_grad_norm)
-    nonblank_gap = _gap_points(
-        labels.window.nonblank_agreement, control.window.nonblank_agreement)
+    nonblank_labels = _exact_key_mean(labels.records, window, "nonblank_agreement")
+    nonblank_control = _exact_key_mean(control.records, window, "nonblank_agreement")
+    nonblank_gap_decimal = (
+        None if nonblank_labels is None or nonblank_control is None
+        else (nonblank_labels - nonblank_control) * Decimal(100)
+    )
+    nonblank_gap = (
+        None if nonblank_gap_decimal is None else float(nonblank_gap_decimal)
+    )
     nonblank_flag = (
-        nonblank_gap is not None and abs(nonblank_gap) > NONBLANK_GAP_FLAG_POINTS
+        nonblank_gap_decimal is not None
+        and abs(nonblank_gap_decimal) > Decimal(str(NONBLANK_GAP_FLAG_POINTS))
     )
     blank_gap = _gap_points(
         labels.window.student_blank_ratio, control.window.student_blank_ratio)

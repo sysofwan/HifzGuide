@@ -130,7 +130,14 @@ def _recorded_digest(repo: Path, spec: InputSpec) -> str | None:
         record = json.loads(provenance.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    for entry in record.get("label_files", []):
+    if not isinstance(record, dict):
+        return None
+    entries = record.get("label_files", [])
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
         if entry.get("path") == spec.path and isinstance(entry.get("sha256"), str):
             return entry["sha256"]
     return None
@@ -206,7 +213,7 @@ def _inspect_all(specs, repo: Path) -> tuple[list[Problem], dict]:
     for spec in specs:
         try:
             problem, entry = _inspect(spec, repo)
-        except Exception:                                        # noqa: BLE001 -- check_inputs never raises
+        except (OSError, ValueError, RuntimeError):
             problem, entry = Problem(spec.name, spec.path, "uncommitted"), None
         if problem is not None:
             problems.append(problem)

@@ -17,6 +17,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from tadabur.panel_seal import SealedPanelError
 from tadabur.tlog_index import sha256_file
 from training import freeze_record
 
@@ -213,6 +214,8 @@ def _inspect_all(specs, repo: Path) -> tuple[list[Problem], dict]:
     for spec in specs:
         try:
             problem, entry = _inspect(spec, repo)
+        except SealedPanelError:
+            raise
         except (OSError, ValueError, RuntimeError):
             problem, entry = Problem(spec.name, spec.path, "uncommitted"), None
         if problem is not None:

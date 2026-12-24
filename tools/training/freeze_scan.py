@@ -174,10 +174,11 @@ def keeper_digests_at(repo, rev: str, paths) -> frozenset[str]:
     return frozenset(digests)
 
 
-def scan_revision(repo) -> str:
+def scan_revision(repo, *, head: str | None = None) -> str:
     """Full commit the pre-freeze scan reads: HEAD's commit before the freeze, else generator."""
     repo = Path(repo)
-    head = head_commit(repo)
+    if head is None:
+        head = head_commit(repo)
     if head is None:
         return "HEAD"
     tracked = _tracked_files(repo, head)

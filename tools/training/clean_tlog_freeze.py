@@ -138,9 +138,9 @@ def main(argv=None, *, specs=None) -> int:
     table = specs if specs is not None else freeze_inputs.INPUT_SPECS
     repo = Path(args.repo)
 
-    problems = freeze_inputs.check_inputs(table, repo=repo)
     head_before = freeze_scan.head_commit(repo)
-    rev = freeze_scan.scan_revision(repo)
+    problems = freeze_inputs.check_inputs(table, repo=repo)
+    rev = freeze_scan.scan_revision(repo, head=head_before)
     keepers = freeze_scan.keeper_digests_at(repo, rev, _keeper_paths())
     hits = freeze_scan.scan_committed_artifacts(repo, keeper_sha256=keepers, rev=rev)
     head_after = freeze_scan.head_commit(repo)

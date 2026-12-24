@@ -10,8 +10,10 @@ from statistics import NormalDist
 
 import pytest
 
-from training import clean_tlog_freeze, freeze_fixtures as fixtures, freeze_scan
-from training.freeze_inputs import INPUT_SPECS, InputRefusal, check_inputs, load_inputs
+from tadabur.panel_seal import SealedPanelError
+from training import clean_tlog_freeze, freeze_fixtures as fixtures, freeze_inputs, freeze_scan
+from training.freeze_inputs import (INPUT_SPECS, InputRefusal, InputSpec, check_inputs,
+                                    load_inputs)
 
 NORMAL = NormalDist()
 SE = 0.075
@@ -145,3 +147,47 @@ def test_a_mode_change_of_the_sealed_manifest_in_the_index_is_uncommitted(tmp_pa
     assert [(p.name, p.kind) for p in problems] == [(SPEC.name, "uncommitted")]
     with pytest.raises(InputRefusal, match=SPEC.name):
         load_inputs([SPEC], repo=root)
+
+
+# --- R3.1: HEAD movement during input inspection is refused -----------------------------------
+
+REQUIRED_INPUT = "data/required.txt"
+
+
+def test_readiness_refuses_when_head_moves_during_input_inspection(
+        tmp_path, monkeypatch, capsys):
+    root = _init_repo(tmp_path / "checkout")
+    _commit(root, {REQUIRED_INPUT: "ready\n"})
+    spec = InputSpec("required", REQUIRED_INPUT)
+    real = freeze_inputs.check_inputs
+    moved = {"done": False}
+
+    def check_then_delete(table, *, repo):
+        problems = real(table, repo=repo)
+        if not moved["done"]:
+            moved["done"] = True
+            (root / REQUIRED_INPUT).unlink()
+            _git(root, "add", "-A")
+            _git(root, "commit", "-qm", "delete required input")
+        return problems
+
+    monkeypatch.setattr(freeze_inputs, "check_inputs", check_then_delete)
+
+    code = clean_tlog_freeze.main(["--check", "--repo", str(root)], specs=[spec])
+    said = capsys.readouterr().out
+
+    assert code != 0
+    assert "HEAD moved" in said
+
+
+def test_check_inputs_re_raises_a_seal_error(tmp_path, monkeypatch):
+    root = _init_repo(tmp_path / "seal")
+    _commit(root, {REQUIRED_INPUT: "ready\n"})
+
+    def refuse(path):
+        raise SealedPanelError("sealed panel clip")
+
+    monkeypatch.setattr(freeze_inputs, "sha256_file", refuse)
+
+    with pytest.raises(SealedPanelError):
+        check_inputs([InputSpec("required", REQUIRED_INPUT)], repo=root)

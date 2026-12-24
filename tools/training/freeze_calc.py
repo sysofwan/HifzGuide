@@ -327,13 +327,34 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
                 f"{site_id}: site row needs integer word_index and window_start")
         if not isinstance(text, str) or not isinstance(site_index, int):
             raise ValueError(f"{site_id}: reference and site_index must be present")
-        words = text.split(" ")
+        offsets = reference.get("word_offsets")
+        if not isinstance(offsets, list) or not offsets:
+            raise ValueError(
+                f"{site_id}: word_offsets is missing or not a non-empty list")
+        if any(isinstance(offset, bool) or not isinstance(offset, int) for offset in offsets):
+            raise ValueError(f"{site_id}: word_offsets must be integers")
+        if any(offset < 0 or offset >= len(text) for offset in offsets):
+            raise ValueError(f"{site_id}: word_offsets must be in range of the reference")
+        if any(later <= earlier for earlier, later in zip(offsets, offsets[1:])):
+            raise ValueError(f"{site_id}: word_offsets must be increasing")
+        expected_words = None
+        if isinstance(site.get("words"), list):
+            expected_words = len(site["words"])
+        elif (isinstance(site.get("window_end"), int)
+              and not isinstance(site.get("window_end"), bool)):
+            expected_words = site["window_end"] - window_start
+        if expected_words is not None and len(offsets) != expected_words:
+            raise ValueError(
+                f"{site_id}: word_offsets has {len(offsets)} starts, not one per "
+                f"{expected_words} window word(s)")
         position = word_index - window_start
-        if not 0 <= position < len(words):
+        if not 0 <= position < len(offsets):
             raise ValueError(
                 f"{site_id}: word_index {word_index} minus window_start {window_start} "
                 f"is outside the reference window")
-        target_word = words[position]
+        start = offsets[position]
+        end = offsets[position + 1] if position + 1 < len(offsets) else len(text)
+        target_word = text[start:end].rstrip(" ")
         if target_word != site_word:
             raise ValueError(
                 f"{site_id}: reference word {target_word!r} at window position {position} "
@@ -341,8 +362,7 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
         if not 0 <= site_index < len(site_word):
             raise ValueError(
                 f"{site_id}: site_index {site_index} is outside the site_word {site_word!r}")
-        offset = sum(len(word) + 1 for word in words[:position])
-        expected_index = offset + site_index
+        expected_index = start + site_index
         if index != expected_index:
             raise ValueError(
                 f"{site_id}: reference_index {index!r} is not the target word's carrier "

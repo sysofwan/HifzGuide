@@ -34,8 +34,8 @@ def _take_world():
             "wav_sha256": "a" * 64, "audio_filename": "take.wav",
             "checks": [{"flush": True, "hop": REFERENCE, "overlap": ""}]}
     kept = [{"site_id": SITE, "intent": "drop", "take_n": 1, "kept": True, "sha256": "a" * 64}]
-    references = [{"site_id": SITE, "reference": REFERENCE, "reference_index": 0,
-                   "prescribed": "fatha", "rule": "plain"}]
+    references = [{"site_id": SITE, "reference": REFERENCE, "word_offsets": [0],
+                   "reference_index": 0, "prescribed": "fatha", "rule": "plain"}]
     manifest = {
         "producer": {"model": "base", "identity": {"hub_revision": fixtures.BASE_MODEL_REVISION},
                      "fingerprints": {}},

@@ -18,6 +18,7 @@ import argparse
 import gzip
 import json
 import re
+import stat
 import subprocess
 import time
 from bisect import bisect_right
@@ -149,21 +150,38 @@ def read_remedies(repo) -> tuple:
     """The committed owner remedies file, or ``()``; uncommitted, edited or malformed refuses."""
     repo = Path(repo)
     path = repo / REMEDIES_PATH
-    if not path.is_file():
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
         committed = freeze_inputs._head_entries(repo, REMEDIES_PATH)
         staged = freeze_inputs._index_entries(repo, REMEDIES_PATH)
         if committed is None or staged is None:
             raise ValueError(f"remedies: could not read the tracked state of {REMEDIES_PATH}")
         if committed or staged:
             raise ValueError(
-                f"remedies: {REMEDIES_PATH} is tracked but missing from the worktree "
-                "or is not a regular file")
+                f"remedies: {REMEDIES_PATH} is tracked but missing from the worktree")
         return ()
-    if not freeze_inputs._is_committed_clean(repo, REMEDIES_PATH):
+    except OSError as error:
+        raise ValueError(f"remedies: cannot inspect {REMEDIES_PATH}: {error}") from error
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"remedies: {REMEDIES_PATH} is not a regular file")
+    committed = freeze_inputs._head_entries(repo, REMEDIES_PATH)
+    staged = freeze_inputs._index_entries(repo, REMEDIES_PATH)
+    if committed is None or staged is None:
+        raise ValueError(f"remedies: could not read the tracked state of {REMEDIES_PATH}")
+    entry = committed.get(REMEDIES_PATH)
+    if entry is None or entry[0] not in ("100644", "100755"):
+        raise ValueError(
+            f"remedies: {REMEDIES_PATH} is not a committed regular blob")
+    if committed != staged or not freeze_inputs._is_committed_clean(repo, REMEDIES_PATH):
         raise ValueError(f"remedies: {REMEDIES_PATH} is not committed and clean")
+    shown = subprocess.run(
+        ["git", "-C", str(repo), "show", f"HEAD:{REMEDIES_PATH}"], capture_output=True)
+    if shown.returncode != 0:
+        raise ValueError(f"remedies: could not read the committed {REMEDIES_PATH}")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError) as error:
+        payload = json.loads(shown.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
         raise ValueError(f"remedies: {REMEDIES_PATH} is malformed JSON: {error}") from error
     if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
         raise ValueError(f"remedies: {REMEDIES_PATH} must be a JSON list of objects")
@@ -530,6 +548,15 @@ def _keeper_paths() -> list[str]:
             if spec.name.startswith("arm_log_")]
 
 
+def _require_same_inputs(table, repo: Path, loaded: dict) -> None:
+    fresh = freeze_inputs.load_inputs(table, repo=repo)
+    if fresh != loaded:
+        changed = sorted(name for name in set(loaded) | set(fresh)
+                         if loaded.get(name) != fresh.get(name))
+        raise ValueError(
+            f"freeze inputs changed during collection: {', '.join(changed)}")
+
+
 def _require_same_revision(repo: Path, rev: str, result: Collected) -> None:
     head = freeze_scan.head_commit(repo)
     recorded = result.sections.get("generator", {}).get("git_commit")
@@ -613,10 +640,12 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
             grade_qdat=grade_qdat,
             specs=table,
         )
+        _require_same_inputs(table, repo, result.sections["inputs"])
         _require_same_revision(repo, rev, result)
         record = assemble_record(
             result.sections, frozen_on=args.frozen_on, h4=result.h4, h5=result.h5,
             remedies=result.remedies)
+        _require_same_inputs(table, repo, result.sections["inputs"])
         _require_same_revision(repo, rev, result)
     except SealedPanelError:
         raise

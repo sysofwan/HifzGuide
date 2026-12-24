@@ -15,7 +15,8 @@ repository the collector can run on end to end.
   deliberate-take log (the first 100 ``mid_word`` sites whole), the take references, both take
   decode manifests with their provenance, the seen-ayat list, a remedies file and an amendment-2
   document it names, and a fake harness directory at the pin (a shell script that prints a build
-  record, and a stand-in database whose digest the sizing provenance is made to record).
+  record, and a copy of the committed database with its ``core_meta`` marker so
+  ``require_grader_database`` accepts it; the sizing provenance records that copy's byte digest).
 
 ``shared(tmp_path_factory)`` builds the checkout once per test session and hands every xdist
 worker the same read-only one (a lock file beside the workers' base temp directories); a test
@@ -33,6 +34,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 from contextlib import contextmanager
@@ -76,7 +78,6 @@ EXTRA_COPIES = (
 SYNTHETIC = {TAKE_LOG, REFERENCES, SEEN_AYAT, *TAKE_DECODES.values(), *TAKE_PROVENANCE.values(),
              *(f"tools/training/arm_runs/{arm}/{name}.json"
                for arm in ARMS for name in ("completion", "run_config", "provenance"))}
-DATABASE = b"the stand-in grader database\n"
 KEPT_SITES = 100
 TRIMMED_OTHER_ITEMS = 25
 
@@ -121,14 +122,19 @@ def _copy(relative: str, root: Path) -> None:
 
 
 def _fake_harness(directory: Path) -> Path:
-    """``<directory>/<pin>/``: the script, two stand-in databases and ``harness.json``."""
+    """``<directory>/<pin>/``: the script, the committed database and ``harness.json``."""
     folder = directory / PIN
     folder.mkdir(parents=True)
     build = {"protocol_version": mp.HARNESS_PROTOCOL, "muraja_commit": PIN, "scoring_keys": []}
     binary = folder / "muraja_harness"
     binary.write_bytes(f"#!/bin/sh\ncat > /dev/null\necho '{json.dumps(build)}'\n".encode())
     binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-    (folder / "quran.db").write_bytes(DATABASE)
+    database = folder / "quran.db"
+    shutil.copyfile(REPO / "data" / "quran.db", database)
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE core_meta (key TEXT PRIMARY KEY, value TEXT)")
+        connection.execute(
+            "INSERT INTO core_meta (key, value) VALUES ('word_numbering', 'uthmani')")
     (folder / "layout.db").write_bytes(b"layout\n")
     (folder / "harness.json").write_text(json.dumps({
         "muraja_commit": PIN, "compiler": "swiftc", "binary": str(binary),
@@ -298,10 +304,12 @@ def build(directory: Path) -> CollectRepo:
     write_json(root / SEEN_AYAT, {"label_set_manifest_sha256": label_digest,
                                   "ayat": ["1:1", "2:255"]})
 
+    harness_root = _fake_harness(directory / "harness")
+    database_sha256 = sha((harness_root / PIN / "quran.db").read_bytes())
     provenance = json.loads((root / SIZING_PROVENANCE).read_text(encoding="utf-8"))
     for entry in provenance["data_slices"]:
         if entry.get("kind") == "grader_database":
-            entry["sha256"] = sha(DATABASE)
+            entry["sha256"] = database_sha256
     write_json(root / SIZING_PROVENANCE, provenance)
 
     remedies = [{"kind": "owner_amendment", "bar": "S3", "commit": amendment_commit,
@@ -310,7 +318,6 @@ def build(directory: Path) -> CollectRepo:
     git(root, "add", "-A")
     git(root, "commit", "-qm", "synthetic evidence")
 
-    harness_root = _fake_harness(directory / "harness")
     discordant = sum(followed_by("base", i) != followed_by("h448", i)
                      for i in range(KEPT_SITES))
     facts = Facts(
@@ -319,7 +326,7 @@ def build(directory: Path) -> CollectRepo:
         take_log_sha256=digests["take_log_sha256"],
         references_sha256=digests["references_sha256"],
         harness_binary_sha256=sha((harness_root / PIN / "muraja_harness").read_bytes()),
-        database_sha256=sha(DATABASE), amendment_commit=amendment_commit, remedies=remedies,
+        database_sha256=database_sha256, amendment_commit=amendment_commit, remedies=remedies,
         sitting_commits={
             path: git(root, "log", "-1", "--format=%H", "--", path)
             for path in ("tools/tadabur/look_mistake/verdicts.jsonl", TAKE_LOG)})

@@ -76,6 +76,56 @@ def _set_path(record, path, value) -> None:
     holder[path[-1]] = value
 
 
+def _body_of(render, record: dict) -> str:
+    """What ``render`` prints for ``record`` apart from the digest of the JSON it names.
+
+    The ``.md`` carries the SHA-256 of the JSON, so any change to the record changes the whole
+    text through that digest alone. To ask whether a *value* is printed, the ``Record:`` line is
+    dropped, and the digest may appear nowhere else (else it would leak back in).
+    """
+    digest = hashlib.sha256(freeze_render.serialize(record)).hexdigest()
+    kept = []
+    for line in render(record).splitlines():
+        if RECORD_LINE.fullmatch(line.strip()):
+            continue
+        assert digest not in line, "the JSON's SHA-256 is printed outside the Record line"
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _unprinted_leaves(render, record: dict) -> list[str]:
+    """The record's values whose change leaves ``render``'s text (digest aside) unchanged."""
+    baseline = _body_of(render, record)
+    unprinted = []
+    for path, value in _leaves(record):
+        changed = copy.deepcopy(record)
+        _set_path(changed, path, _perturbed(value))
+        if _body_of(render, changed) == baseline:
+            unprinted.append(".".join(map(str, path)))
+    return unprinted
+
+
+def _section(md: str, name: str) -> str:
+    """The text under the first heading that begins with ``name`` (``## G1 ...``, ``## 5.2 G1``)."""
+    lines = md.splitlines()
+    heading = re.compile(rf"#+\s+(?:[\d.]+\s+)?{re.escape(name)}\b")
+    start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
+    assert start is not None, f"no heading begins with {name}"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
+    return "\n".join(lines[start:end])
+
+
+def _stand_in(record: dict, *, omit: tuple | None = None, repeat_digest: bool = False) -> str:
+    """A stand-in renderer: the Record line and the record as JSON, minus one value."""
+    digest = hashlib.sha256(freeze_render.serialize(record)).hexdigest()
+    shown = copy.deepcopy(record)
+    if omit is not None:
+        _set_path(shown, omit, "<omitted>")
+    text = (f"Record: docs/clean-tlog-freeze.json, SHA-256 {digest}\n"
+            + json.dumps(shown, sort_keys=True, indent=1, ensure_ascii=False))
+    return text + (f"\nchecked {digest}" if repeat_digest else "")
+
+
 # --- serialize ------------------------------------------------------------------------------
 
 
@@ -135,51 +185,91 @@ def test_rendering_from_the_json_read_back_gives_the_same_md():
     assert freeze_render.render_md(reread) == freeze_render.render_md(data)
 
 
-def test_the_md_changes_with_the_json_it_names():
+def test_the_json_digest_appears_on_the_record_line_and_nowhere_else():
+    data = freeze_render.serialize(_record())
+    digest = hashlib.sha256(data).hexdigest()
+
+    assert freeze_render.render_md(data).count(digest) == 1
+
+
+def test_the_md_text_changes_with_a_value_not_only_with_the_digest():
     record = _record()
     other = copy.deepcopy(record)
     other["g2"]["n_mid_word"] = 101
 
-    assert _md(record) != _md(other)
+    assert _body_of(_md, record) != _body_of(_md, other)
 
 
 def test_the_md_prints_every_value_of_the_record():
-    record = _record()
-    unprinted = []
-    for path, value in _leaves(record):
-        changed = copy.deepcopy(record)
-        _set_path(changed, path, _perturbed(value))
-        if _md(changed) == _md(record):
-            unprinted.append(".".join(map(str, path)))
+    assert _unprinted_leaves(_md, _record()) == []
 
-    assert unprinted == []
+
+# The comparison above is only worth having if it can fail: prove it on stand-in renderers.
+
+
+def test_the_comparison_finds_the_one_value_a_stand_in_leaves_out():
+    omitted = ("g2", "n_mid_word")
+
+    found = _unprinted_leaves(lambda r: _stand_in(r, omit=omitted), _record())
+
+    assert found == ["g2.n_mid_word"]
+
+
+def test_the_comparison_is_clean_for_a_stand_in_that_prints_everything():
+    assert _unprinted_leaves(_stand_in, _record()) == []
+
+
+def test_a_renderer_that_prints_only_the_record_line_prints_no_value():
+    record = _record()
+
+    found = _unprinted_leaves(lambda r: _stand_in(r, omit=None).split("\n")[0], record)
+
+    assert len(found) == len(list(_leaves(record)))
+
+
+def test_the_comparison_refuses_a_renderer_that_repeats_the_digest_elsewhere():
+    with pytest.raises(AssertionError, match="outside the Record line"):
+        _body_of(lambda r: _stand_in(r, repeat_digest=True), _record())
 
 
 @pytest.mark.parametrize("section", [
     "H1", "G1", "G2", "G3", "G6", "G8", "G9", "X1", "S1", "S3", "S4", "A8", "G7",
 ])
 def test_every_computation_has_its_own_heading_that_cites_the_signed_text(section):
-    md = _md(_record())
+    body = _section(_md(_record()), section)
 
-    headings = [line for line in md.splitlines() if line.startswith("#") and section in line]
-    assert headings, section
-    section_start = md.index(headings[0])
-    assert re.search(r"§\s*\d|amendment|A\d|prereg", md[section_start:section_start + 1200],
-                     re.IGNORECASE), section
+    assert re.search(r"§\s*\d|\bA[1-8]\b|[Aa]mendment|[Pp]re-?registration", body), section
 
 
-def test_the_md_says_the_signed_text_was_silent_on_the_qdat_cluster():
-    md = _md(_record())
+def test_the_g6_section_says_the_signed_text_was_silent_on_the_qdat_cluster():
+    body = _section(_md(_record()), "G6")
 
-    assert "reciter" in md
-    assert re.search(r"silent", md, re.IGNORECASE)
+    assert "reciter" in body
+    assert re.search(r"silent", body, re.IGNORECASE)
 
 
-def test_a_demoted_s1_is_stated_as_reported_only():
+def _s1_record(*, demoted: bool) -> dict:
     record = _record()
-    record["s1"] = {"population_n": 8, "ceiling_items": 0, "demoted": True, "engine": "harness"}
+    record["s1"] = ({"population_n": 8, "ceiling_items": 0, "demoted": True, "engine": "harness"}
+                    if demoted else
+                    {"population_n": 30, "ceiling_items": 3, "demoted": False,
+                     "engine": "harness"})
+    return record
 
-    assert re.search(r"reported[- ]only", _md(record), re.IGNORECASE)
+
+@pytest.mark.parametrize("demoted", [True, False])
+def test_the_s1_section_says_its_population_is_a_word_level_upper_bound(demoted):
+    body = _section(_md(_s1_record(demoted=demoted)), "S1")
+
+    assert re.search(r"word[- ]level\s+upper\s+bound", body, re.IGNORECASE)
+
+
+def test_a_demoted_s1_is_stated_as_reported_only_in_its_own_section():
+    demoted = _section(_md(_s1_record(demoted=True)), "S1")
+    enforced = _section(_md(_s1_record(demoted=False)), "S1")
+
+    assert re.search(r"reported[- ]only", demoted, re.IGNORECASE)
+    assert demoted != enforced
 
 
 # --- write_freeze ---------------------------------------------------------------------------

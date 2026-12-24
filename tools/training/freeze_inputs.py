@@ -50,6 +50,10 @@ class InputRefusal(ValueError):
     """Raised by :func:`load_inputs` naming every problem input and only those."""
 
 
+class GitFailure(RuntimeError):
+    """A git command needed to verify the freeze inputs failed."""
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, text=True)
@@ -97,31 +101,59 @@ def _index_entries(repo: Path, relative: str) -> dict[str, tuple[str, str]] | No
     return entries
 
 
-def committed_blob_mismatches(repo: Path, relatives, *, rev: str = "HEAD") -> set[str] | None:
+def _git_failure(action: str, result: subprocess.CompletedProcess) -> GitFailure:
+    detail = result.stderr
+    if isinstance(detail, bytes):
+        detail = detail.decode("utf-8", "replace")
+    detail = (detail or "").strip()
+    return GitFailure(f"git failed to {action}" + (f": {detail}" if detail else ""))
+
+
+def _unborn_head(root: Path) -> bool:
+    """Whether ``root`` is a git repository whose HEAD has no commits yet."""
+    inside = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--git-dir"], capture_output=True)
+    if inside.returncode != 0:
+        return False
+    head = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "HEAD"],
+        capture_output=True)
+    return head.returncode != 0
+
+
+def committed_blob_mismatches(repo: Path, relatives, *, rev: str = "HEAD") -> set[str]:
     """The requested inputs whose worktree bytes are not the committed blob at ``rev``.
 
     The worktree bytes themselves are hashed (one batched ``hash-object`` call, no filters) and
     compared with the blob ids in ``rev``'s tree (one batched ``ls-tree`` call), whatever
     ``git status`` or the index says.  A path absent from both the worktree and ``rev`` is not a
-    mismatch; absence from only one side, or a non-regular worktree entry, is.
+    mismatch; absence from only one side, or a non-regular worktree entry, is.  A failed git
+    command raises :class:`GitFailure` rather than making every input look uncommitted.
     """
+    root = Path(repo).resolve()
     requests = sorted({Path(relative).as_posix() for relative in relatives})
     if not requests:
         return set()
-    records = _git_records(repo, "ls-tree", "-r", "-z", rev, "--", *requests)
-    if records is None:
-        return None
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", rev, "--", *requests],
+        capture_output=True)
+    if listed.returncode != 0:
+        if rev == "HEAD" and _unborn_head(root):
+            records = []
+        else:
+            raise _git_failure("read the committed tree", listed)
+    else:
+        records = [record for record in listed.stdout.split(b"\0") if record]
     committed: dict[str, str] = {}
     for record in records:
         meta, sep, raw_path = record.partition(b"\t")
         parts = meta.split()
         if not sep or len(parts) != 3:
-            return None
+            raise GitFailure("git failed to parse the committed tree")
         path = raw_path.decode("utf-8")
         mode = parts[0].decode("ascii")
         committed[path] = parts[2].decode("ascii") if mode in ("100644", "100755") else ""
 
-    root = repo.resolve()
     files: set[str] = set()
     nonregular: set[str] = set()
     for relative in requests:
@@ -130,16 +162,16 @@ def committed_blob_mismatches(repo: Path, relatives, *, rev: str = "HEAD") -> se
             mode = path.lstat().st_mode
         except FileNotFoundError:
             continue
-        except OSError:
-            return None
+        except OSError as error:
+            raise OSError(f"cannot inspect {relative}: {error}") from error
         if stat.S_ISREG(mode):
             files.add(relative)
         elif stat.S_ISDIR(mode):
             for child in sorted(path.rglob("*")):
                 try:
                     child_mode = child.lstat().st_mode
-                except OSError:
-                    return None
+                except OSError as error:
+                    raise OSError(f"cannot inspect {child}: {error}") from error
                 if stat.S_ISDIR(child_mode):
                     continue
                 child_relative = child.relative_to(root).as_posix()
@@ -154,14 +186,14 @@ def committed_blob_mismatches(repo: Path, relatives, *, rev: str = "HEAD") -> se
     names = sorted(files)
     if names:
         result = subprocess.run(
-            ["git", "-C", str(repo), "hash-object", "--no-filters", "--stdin-paths"],
+            ["git", "-C", str(root), "hash-object", "--no-filters", "--stdin-paths"],
             input="".join(f"{name}\n" for name in names).encode("utf-8"),
-            capture_output=True, cwd=str(root))
+            capture_output=True)
         if result.returncode != 0:
-            return None
+            raise _git_failure("hash the worktree inputs", result)
         ids = result.stdout.decode("ascii").split()
         if len(ids) != len(names):
-            return None
+            raise GitFailure("git failed to hash every requested input")
         worktree = dict(zip(names, ids))
 
     mismatched = [path for path in set(committed) | files | nonregular
@@ -217,7 +249,7 @@ def _digest_directory(entries: list[dict]) -> str:
 
 
 def _inspect(spec: InputSpec, repo: Path,
-             mismatches: set[str] | None) -> tuple[Problem | None, dict | None]:
+             mismatches: set[str]) -> tuple[Problem | None, dict | None]:
     """Return the one problem (if any) and the loaded entry for a single input."""
     relative = _safe_relative(spec, repo)
     if relative is None:
@@ -231,7 +263,7 @@ def _inspect(spec: InputSpec, repo: Path,
         staged = _index_entries(repo, relative_posix)
         if committed is None or staged != committed:
             return Problem(spec.name, spec.path, "uncommitted"), None
-        if mismatches is None or relative_posix in mismatches:
+        if relative_posix in mismatches:
             return Problem(spec.name, spec.path, "uncommitted"), None
         root = repo.resolve()
         present = {file.resolve().relative_to(root).as_posix(): file
@@ -273,7 +305,7 @@ def _inspect(spec: InputSpec, repo: Path,
     relative_posix = relative.as_posix()
     if not _is_committed_clean(repo, relative_posix):
         return Problem(spec.name, spec.path, "uncommitted"), None
-    if mismatches is None or relative_posix in mismatches:
+    if relative_posix in mismatches:
         return Problem(spec.name, spec.path, "uncommitted"), None
     digest = sha256_file(path)
     if spec.sha256 is not None and digest != spec.sha256:

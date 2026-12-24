@@ -6,12 +6,15 @@ import contextlib
 import io
 import json
 import re
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from tadabur import waqf_segments
-from training import clean_tlog_freeze, external_corpus, freeze_calc
+from training import clean_tlog_freeze, external_corpus, freeze_calc, freeze_inputs
 from training import freeze_collect_fixtures as fx
 from training import freeze_fixtures as fixtures
 from training import freeze_render, freeze_scan
@@ -289,3 +292,62 @@ def test_a_remedies_edit_after_its_first_read_refuses_and_writes_nothing(
     assert fx.git(private.root, "rev-parse", "HEAD") == head
     assert target.read_text(encoding="utf-8") == "[]\n"
     assert not (out.exists() and any(out.iterdir()))
+
+
+# --- repo path resolution from the documented CLI invocation --------------------------------
+
+
+def test_a_relative_repo_from_a_subdirectory_is_resolved_once(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    fx.git(root, "init", "-q")
+    (root / "data").mkdir()
+    (root / "data" / "a.txt").write_text("alpha\n", encoding="utf-8")
+    fx.git(root, "add", "data/a.txt")
+    fx.git(root, "commit", "-qm", "a")
+    sub = root / "nested"
+    sub.mkdir()
+    monkeypatch.chdir(sub)
+    spec = freeze_inputs.InputSpec("a", "data/a.txt")
+
+    assert freeze_inputs.check_inputs([spec], repo=Path("..")) == []
+    assert freeze_inputs.load_inputs([spec], repo=Path("..")) == {
+        "a": {"path": "data/a.txt", "sha256": fx.sha(b"alpha\n")}}
+
+
+def test_the_real_checkout_with_repo_dotdot_lists_only_missing_inputs():
+    tools = Path(__file__).resolve().parents[1]
+    repo = tools.parent
+    result = subprocess.run(
+        [sys.executable, "-m", "training.clean_tlog_freeze", "--check", "--repo", ".."],
+        cwd=tools, capture_output=True, text=True, timeout=300)
+    listed = {
+        match.group(1) for line in result.stdout.splitlines()
+        if (match := re.match(r"(\S+) \((?:missing|uncommitted|wrong_digest)\): ", line))
+    }
+    missing = {spec.name for spec in freeze_inputs.INPUT_SPECS
+               if not (repo / spec.path).exists()}
+
+    assert listed <= missing
+    assert "readiness:" in result.stdout
+
+
+def test_a_failed_git_call_raises_saying_git_failed(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    fx.git(root, "init", "-q")
+    (root / "data").mkdir()
+    (root / "data" / "a.txt").write_text("alpha\n", encoding="utf-8")
+    fx.git(root, "add", "data/a.txt")
+    fx.git(root, "commit", "-qm", "a")
+    real = subprocess.run
+
+    def fail_hash_object(args, *a, **k):
+        if "hash-object" in args:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: boom")
+        return real(args, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", fail_hash_object)
+
+    with pytest.raises(freeze_inputs.GitFailure, match="git failed"):
+        freeze_inputs.check_inputs([freeze_inputs.InputSpec("a", "data/a.txt")], repo=root)

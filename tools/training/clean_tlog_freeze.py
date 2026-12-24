@@ -579,10 +579,13 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
     parser = _parser()
     args = parser.parse_args(argv)
     table = specs if specs is not None else freeze_inputs.INPUT_SPECS
-    repo = Path(args.repo)
+    repo = Path(args.repo).resolve()
 
-    head_before = freeze_scan.head_commit(repo)
-    problems = freeze_inputs.check_inputs(table, repo=repo)
+    try:
+        head_before = freeze_scan.head_commit(repo)
+        problems = freeze_inputs.check_inputs(table, repo=repo)
+    except freeze_inputs.GitFailure as error:
+        raise SystemExit(f"refusing the clean-tlog freeze: {error}") from error
     if args.check:
         rev = freeze_scan.scan_revision(repo, head=head_before)
         keepers = freeze_scan.keeper_digests_at(repo, rev, _keeper_paths())
@@ -660,7 +663,7 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
         _require_same_revision(repo, rev, result)
     except SealedPanelError:
         raise
-    except (ValueError, KeyError, OSError) as error:
+    except (ValueError, KeyError, OSError, freeze_inputs.GitFailure) as error:
         raise SystemExit(f"refusing the clean-tlog freeze: {error}") from error
 
     if args.compute:

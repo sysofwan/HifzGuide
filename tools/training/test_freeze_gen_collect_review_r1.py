@@ -73,8 +73,9 @@ def _take_world(window, *, position, site_word=WORD, index=None, prescribed="fat
         "frame": {"source": "deliberate_takes", "takes": len(items), "take_log_sha256": "a" * 64,
                   "site_list_sha256": "b" * 64, "references_sha256": "c" * 64},
         "items": items}
-    references = [{"site_id": SITE, "reference": " ".join(window), "reference_index": index,
-                   "prescribed": prescribed, "rule": "plain"}]
+    starts = [sum(len(word) + 1 for word in window[:number]) for number in range(len(window))]
+    references = [{"site_id": SITE, "reference": " ".join(window), "word_offsets": starts,
+                   "reference_index": index, "prescribed": prescribed, "rule": "plain"}]
     return manifest, {"model": "base", "kept_takes": kept, "sites": [site],
                       "references": references, "take_log_sha256": "a" * 64,
                       "references_sha256": "c" * 64}

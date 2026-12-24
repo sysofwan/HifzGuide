@@ -51,8 +51,8 @@ SITES = [f"mid_word:1:{n}:0" for n in range(1, 8)]
 
 
 def _references() -> dict:
-    return {site: {"site_id": site, "reference": REFERENCE, "reference_index": 0,
-                   "prescribed": "fatha", "rule": "plain"} for site in SITES}
+    return {site: {"site_id": site, "reference": REFERENCE, "word_offsets": [0],
+                   "reference_index": 0, "prescribed": "fatha", "rule": "plain"} for site in SITES}
 
 
 def _item(site: str, intent: str, text: str, take_n: int = 1) -> dict:

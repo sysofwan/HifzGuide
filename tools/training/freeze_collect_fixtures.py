@@ -178,9 +178,11 @@ def _reference_rows(sites: list[dict]) -> list[dict]:
         position = site["word_index"] - site["window_start"]
         words = [FILLER_WORD] * len(site["words"])
         words[position] = word
-        offset = sum(len(earlier) + 1 for earlier in words[:position])
+        starts = [sum(len(earlier) + 1 for earlier in words[:number])
+                  for number in range(len(words))]
+        offset = starts[position]
         rows.append({"site_id": site["site_id"], "reference": " ".join(words),
-                     "reference_index": offset + index,
+                     "word_offsets": starts, "reference_index": offset + index,
                      "prescribed": _haraka_name(word[index + 1]), "rule": "plain"})
     return rows
 

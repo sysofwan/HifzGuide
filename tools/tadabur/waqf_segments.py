@@ -38,6 +38,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import functools
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -285,16 +286,22 @@ def hafs_normalized_word_reference() -> NormalizedWordReference:
     return compute
 
 
+@functools.lru_cache(maxsize=None)
+def _uthmani_words_cached(surah: int, ayah: int) -> tuple[str, ...]:
+    from quran_transcript import Aya
+
+    return tuple(Aya(surah, ayah).get().uthmani_words)
+
+
 def uthmani_words(surah_ayah: str) -> list[str]:
     """The Uthmani words of ``"surah:ayah"`` (1-indexed), via quran-transcript.
 
     The audit draw's worklist words come from here, not from ``quran.db``: the phonetizer's
-    spelling is the one the drawing pipeline (and the listening page) quotes.
+    spelling is the one the drawing pipeline (and the listening page) quotes. The ayah's
+    text is read once per process; each call returns a fresh list.
     """
-    from quran_transcript import Aya
-
     surah, ayah = (int(part) for part in surah_ayah.split(":"))
-    return list(Aya(surah, ayah).get().uthmani_words)
+    return list(_uthmani_words_cached(surah, ayah))
 
 
 #: The module's pre-#311 name, kept for the callers and tests that still spell it so.

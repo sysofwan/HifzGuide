@@ -1,0 +1,97 @@
+"""Serialize the clean-tlog freeze record and render its ``.md`` from the JSON bytes (#409).
+
+``clean-tlog-freeze.json`` is the record; ``clean-tlog-freeze.md`` is a pure function of those
+bytes (architect r24 §1, principal r11). The ``.md`` names the JSON with its SHA-256 in the one
+line ``freeze_guard`` reads, and prints every value of the record under its signed section.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from tadabur.tlog_index import write_bytes
+from training import freeze_record
+
+JSON_NAME = "clean-tlog-freeze.json"
+MD_NAME = "clean-tlog-freeze.md"
+
+#: The narrative sections the record must print, with the signed text each cites.
+SECTIONS = (
+    ("H1", "h1", "Prereg §5.1 and §6; fresh-slices amendment §6."),
+    ("G1", "g1", "Prereg §5.2 and amendment A3."),
+    ("G2", "g2", "Prereg §6 and amendment A4."),
+    ("G3", "g3", "Prereg §5.2, §6 and amendment A6."),
+    ("G6", "g6",
+     "Prereg §5.2 G6 and §6 line 289. The signed text is silent on qdat's cluster; "
+     "principal r12 §4 fixes it to the reciter."),
+    ("G8", "g8", "Prereg §5.2 and §6; read from docs/substitution-sizing.json."),
+    ("G9", "g9", "Prereg §5.2 and §6; read from docs/substitution-sizing.json."),
+    ("X1", "x1", "Prereg §5.3 and §6."),
+    ("S1", "s1", "Prereg §5.3 line 240-248 and §6; the harness engine (principal r12 §5)."),
+    ("S3", "s3", "Prereg §5.3 and §6."),
+    ("S4", "s4", "Prereg §5.3 and amendment A4."),
+    ("A8", "a8", "Amendment 1 A8."),
+    ("G7", "g7", "Prereg §5.2 G7."),
+)
+
+
+def serialize(record: dict) -> bytes:
+    """The canonical JSON bytes: UTF-8, sorted keys, indent 1, one newline, no NaN."""
+    text = json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True, allow_nan=False)
+    return (text + "\n").encode("utf-8")
+
+
+def _compact(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def render_md(record_json: bytes) -> str:
+    """The ``.md``, a pure function of the JSON bytes (the same bytes give the same text)."""
+    digest = hashlib.sha256(record_json).hexdigest()
+    record = json.loads(record_json.decode("utf-8"))
+    lines = [
+        "# Clean-tlog freeze record",
+        "",
+        f"Rendered from `docs/{JSON_NAME}`; do not edit by hand.",
+        "",
+        f"Record: docs/{JSON_NAME}, SHA-256 {digest}",
+        "",
+    ]
+    for name, key, citation in SECTIONS:
+        lines += [f"## {name}", "", citation, ""]
+        if name == "S1":
+            lines.append(
+                "S1's population is a word-level upper bound; the readout counts it the same way.")
+            if record["s1"]["demoted"]:
+                lines.append("The population is under 20 items: this ceiling is reported-only.")
+            else:
+                lines.append("The ceiling is enforced.")
+            lines.append("")
+        lines += [_compact(record[key]), ""]
+    lines += [
+        "## Record values",
+        "",
+        "Every value of the record:",
+        "",
+        "```json",
+        json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True),
+        "```",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_freeze(record: dict, out_dir) -> tuple[Path, Path]:
+    """Validate ``record``, then write the JSON and its rendered ``.md`` into ``out_dir``."""
+    freeze_record.validate(record)
+    data = serialize(record)
+    md = render_md(data).encode("utf-8")
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = out_dir / JSON_NAME
+    md_path = out_dir / MD_NAME
+    write_bytes(json_path, data)
+    write_bytes(md_path, md)
+    return json_path, md_path

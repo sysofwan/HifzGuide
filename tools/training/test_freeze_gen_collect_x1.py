@@ -111,7 +111,8 @@ def test_no_discordant_pair_gives_zero_and_x1_section_takes_it():
 
 
 def _model_world(model: str = "base"):
-    sites = [{"site_id": site, "site_word": REFERENCE, "site_index": 0} for site in SITES[:3]]
+    sites = [{"site_id": site, "site_word": REFERENCE, "site_index": 0,
+              "word_index": 0, "window_start": 0} for site in SITES[:3]]
     kept = []
     items = []
     for site in SITES[:3]:

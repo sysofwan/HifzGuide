@@ -165,13 +165,22 @@ def _haraka_name(char: str) -> str:
     return {"َ": "fatha", "ُ": "damma", "ِ": "kasra"}[char]
 
 
+FILLER_WORD = "كَتَبَ"       # stands in for the window's other phonetic words
+
+
 def _reference_rows(sites: list[dict]) -> list[dict]:
-    """One row per site: the reference is the site's phonetic word, C1 at ``site_index``."""
+    """One row per site: the window's reference, ``site_word`` at its place in the window, and
+    ``reference_index`` = that word's offset + ``site_index`` (principal r13 §3)."""
     rows = []
     for site in sites:
         word, index = site["site_word"], site["site_index"]
         assert word[index + 1] in SHORT_VOWELS, site["site_id"]
-        rows.append({"site_id": site["site_id"], "reference": word, "reference_index": index,
+        position = site["word_index"] - site["window_start"]
+        words = [FILLER_WORD] * len(site["words"])
+        words[position] = word
+        offset = sum(len(earlier) + 1 for earlier in words[:position])
+        rows.append({"site_id": site["site_id"], "reference": " ".join(words),
+                     "reference_index": offset + index,
                      "prescribed": _haraka_name(word[index + 1]), "rule": "plain"})
     return rows
 

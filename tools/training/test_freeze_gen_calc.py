@@ -141,8 +141,9 @@ def test_x1_refuses_a_negative_count():
 
 
 def test_the_x1_section_passes_the_schema():
-    section = freeze_calc.x1_section(10)
     record = fixtures.valid_record()
+    section = {**freeze_calc.x1_section(10),
+               "engine": record["x1"]["engine"], "sites": record["x1"]["sites"]}
     record["power"]["per_bar"]["X1"] = section["p_pass"]
 
     _accepted(x1=section, power=record["power"])

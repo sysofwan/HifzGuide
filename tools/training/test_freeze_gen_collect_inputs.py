@@ -19,8 +19,11 @@ Schema (r13 §1, §2, §4): ``s3.cases`` = ``["mid_word", "wasl_final", "sakt"]`
 ``"site_outcomes"``; ``x1.engine`` = ``"site_outcomes"`` and ``x1.sites`` =
 ``"first_n_mid_word_kept_drop"``; ``g6.items`` and ``g6.reciters`` are integers. The locked
 assembly tests build records from ``s3_section``/``x1_section``/``g6_section`` outputs that carry
-none of these, so the schema checks each one **when it is present** (a wrong value refuses) and the
-collector is the one that always writes them (``test_freeze_gen_collect_e2e``).
+none of these, so those tests (and ``freeze_fixtures.valid_record``) add them. The four signed
+constants (``s3.cases``, ``s3.engine``, ``x1.engine``, ``x1.sites``) are REQUIRED: a record without
+one is refused with a ``ValueError`` naming it, never a ``KeyError`` (orchestrator, from r13). The
+collector is the one that writes them (``test_freeze_gen_collect_e2e``). ``g6.items`` and
+``g6.reciters`` stay optional integers.
 """
 
 from __future__ import annotations
@@ -82,8 +85,6 @@ def test_readiness_on_an_empty_checkout_lists_the_new_inputs(tmp_path):
 
 def _record(**edits) -> dict:
     record = fixtures.valid_record()
-    record["s3"].update(cases=["mid_word", "wasl_final", "sakt"], engine="site_outcomes")
-    record["x1"].update(engine="site_outcomes", sites="first_n_mid_word_kept_drop")
     record["g6"].update(items=1505, reciters=161)
     for dotted, value in edits.items():
         section, key = dotted.split("__")
@@ -95,7 +96,32 @@ def test_a_record_carrying_the_new_fields_validates():
     assert freeze_record.validate(_record()) is None
 
 
-def test_a_record_without_them_still_validates_so_the_locked_assembly_tests_hold():
+def test_the_fixture_record_carries_the_four_signed_constants():
+    record = fixtures.valid_record()
+
+    assert record["s3"]["cases"] == ["mid_word", "wasl_final", "sakt"]
+    assert (record["s3"]["engine"], record["x1"]["engine"]) == ("site_outcomes", "site_outcomes")
+    assert record["x1"]["sites"] == "first_n_mid_word_kept_drop"
+    assert freeze_record.validate(record) is None
+
+
+@pytest.mark.parametrize("section, key", [
+    ("s3", "cases"), ("s3", "engine"), ("x1", "engine"), ("x1", "sites")])
+def test_a_record_without_a_signed_constant_is_refused_naming_it(section, key):
+    record = _record()
+    del record[section][key]
+
+    with pytest.raises(ValueError, match=f"{section}.{key}"):
+        freeze_record.validate(record)
+
+
+@pytest.mark.parametrize("section, key", [
+    ("s3", "cases"), ("s3", "engine"), ("x1", "engine"), ("x1", "sites")])
+def test_every_one_of_them_is_in_the_signed_constant_table(section, key):
+    assert f"{section}.{key}" in {dotted for dotted, _, _ in freeze_record.SIGNED_CONSTANTS}
+
+
+def test_a_record_without_the_optional_g6_counts_still_validates():
     assert freeze_record.validate(fixtures.valid_record()) is None
 
 

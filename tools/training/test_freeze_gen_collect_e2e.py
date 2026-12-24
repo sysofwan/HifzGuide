@@ -27,7 +27,9 @@ What the collector adds to the sections beyond the calculators (r13): ``s3.cases
 The synthetic checkout (``freeze_collect_fixtures``) holds real committed baseline data, trimmed
 dial manifests, and synthetic arm, take and seen-ayat files; no arm is decoded or opened. Its
 dial manifests are trimmed, so the collector must not tie them to digests another record lists.
-A full run takes about a minute.
+A full run takes about a minute. The checkout is built once per test session and shared read-only
+(``freeze_collect_fixtures.shared``); a test that removes or commits a file in it takes
+``working_copy`` first.
 """
 
 from __future__ import annotations
@@ -51,7 +53,8 @@ SIGNED_CASES = ["mid_word", "wasl_final", "sakt"]
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    return fx.build(tmp_path_factory.mktemp("collect"))
+    """The session's one synthetic checkout, shared read-only by every worker and test."""
+    return fx.shared(tmp_path_factory)
 
 
 class _Watch:
@@ -276,11 +279,25 @@ def test_an_input_missing_from_the_checkout_refuses_the_write_path_naming_it(
         world, slice_present, tmp_path, name):
     spec = next(spec for spec in freeze_inputs.INPUT_SPECS if spec.name == name)
     out = tmp_path / "docs"
+    private = fx.working_copy(world, tmp_path)
 
-    with fx.removed(world.root, spec.path), pytest.raises(SystemExit) as stop:
-        _main(world, "--out-dir", str(out))
+    with fx.removed(private.root, spec.path), pytest.raises(SystemExit) as stop:
+        _main(private, "--out-dir", str(out))
 
     assert name in str(stop.value.code)
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_a_remedies_file_edited_after_its_commit_refuses_the_write_path(
+        world, slice_present, tmp_path):
+    out = tmp_path / "docs"
+    private = fx.working_copy(world, tmp_path)
+    (private.root / fx.REMEDIES).write_text("[]\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as stop:
+        _main(private, "--out-dir", str(out))
+
+    assert "remedies" in str(stop.value.code)
     assert not out.exists() or not any(out.iterdir())
 
 
@@ -289,9 +306,11 @@ def test_a_seen_ayat_list_bound_to_another_label_set_refuses_the_write_path(
     out = tmp_path / "docs"
     wrong = json.dumps({"label_set_manifest_sha256": "0" * 64, "ayat": ["1:1"]}).encode()
 
-    with fx.committed_change(world.root, fx.SEEN_AYAT, wrong), pytest.raises(
+    private = fx.working_copy(world, tmp_path)
+
+    with fx.committed_change(private.root, fx.SEEN_AYAT, wrong), pytest.raises(
             SystemExit) as stop:
-        _main(world, "--out-dir", str(out))
+        _main(private, "--out-dir", str(out))
 
     assert "seen" in str(stop.value.code).lower() or "label_set" in str(stop.value.code)
     assert not out.exists() or not any(out.iterdir())

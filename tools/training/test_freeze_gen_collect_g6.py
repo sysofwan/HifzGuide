@@ -118,10 +118,11 @@ def test_an_audio_digest_that_differs_between_models_is_refused_naming_the_key(s
         freeze_calc.g6_from_decodes(decodes, grade=_Grader(), harness=None)
 
 
-def test_a_population_other_than_the_signed_one_is_refused(monkeypatch, small_population):
-    monkeypatch.setattr(freeze_calc, "QDAT_ITEMS", len(KEYS) + 1)
+def test_a_population_other_than_the_signed_one_is_refused():
+    # no small_population here: the signed 1,505 stays in force and these decodes hold fewer items
+    assert len(KEYS) != 1505
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="1505"):
         freeze_calc.g6_from_decodes(_decodes(), grade=_Grader(), harness=None)
 
 

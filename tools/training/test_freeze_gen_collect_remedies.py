@@ -5,7 +5,9 @@ Contract this file pins: ``training.clean_tlog_freeze.read_remedies(repo) -> tup
 * ``docs/clean-tlog-freeze-remedies.json`` is optional. Without it the remedies are ``()``; they
   are never typed on the command line.
 * With it, the file is a JSON list of ``{kind, bar, commit, date, ...}`` objects. The file must be
-  committed and clean (``ValueError`` otherwise, naming it). Each remedy's ``commit`` must be a
+  committed and clean (``ValueError`` otherwise, naming it): untracked, staged but not committed,
+  edited after its commit, and malformed (not JSON, not a list, not a list of objects) are all
+  refused (principal r13 §4; the brief's Decisions). Each remedy's ``commit`` must be a
   commit of ``repo`` **and** must touch a ``docs/clean-tlog-preregistration-amendment-*.md`` file,
   so an owner amendment is a signed document and not only a commit id (r13 §4); otherwise
   ``ValueError`` naming the commit. The remedies come back in file order, as the file has them.
@@ -70,6 +72,31 @@ def test_an_uncommitted_remedies_file_is_refused(repo):
 
     with pytest.raises(ValueError, match="remedies"):
         clean_tlog_freeze.read_remedies(repo)
+
+
+def test_a_staged_but_uncommitted_remedies_file_is_refused(repo):
+    amendment = _commit(repo, AMENDMENT, "an amendment\n")
+    (repo / REMEDIES).write_text(json.dumps([_remedy(amendment)]), encoding="utf-8")
+    _git(repo, "add", REMEDIES)
+
+    with pytest.raises(ValueError, match="remedies"):
+        clean_tlog_freeze.read_remedies(repo)
+
+
+@pytest.mark.parametrize("text", [
+    "", "not json", "[{\"kind\": ", "{}", "{\"kind\": \"owner_amendment\"}", "null", "\"S3\"",
+    "[1]", "[\"a\"]", "[null]"])
+def test_a_malformed_remedies_file_is_refused_even_when_committed(repo, text):
+    _commit(repo, REMEDIES, text)
+
+    with pytest.raises(ValueError, match="remedies"):
+        clean_tlog_freeze.read_remedies(repo)
+
+
+def test_an_empty_committed_list_means_no_remedies(repo):
+    _commit(repo, REMEDIES, "[]\n")
+
+    assert clean_tlog_freeze.read_remedies(repo) == ()
 
 
 def test_a_remedies_file_edited_after_its_commit_is_refused(repo):

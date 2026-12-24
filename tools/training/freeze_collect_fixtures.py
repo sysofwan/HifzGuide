@@ -17,20 +17,26 @@ repository the collector can run on end to end.
   document it names, and a fake harness directory at the pin (a shell script that prints a build
   record, and a stand-in database whose digest the sizing provenance is made to record).
 
+``shared(tmp_path_factory)`` builds the checkout once per test session and hands every xdist
+worker the same read-only one (a lock file beside the workers' base temp directories); a test
+that changes it takes ``working_copy`` first, a cheap local clone.
+
 Three commits: the copied inputs, the amendment-2 document, then the synthetic files and the
 trimmed manifests. ``Facts`` holds what the tests compare the collector's output with.
 """
 
 from __future__ import annotations
 
+import fcntl
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import stat
 import subprocess
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from tadabur import deliberate_takes
@@ -318,6 +324,31 @@ def build(directory: Path) -> CollectRepo:
             path: git(root, "log", "-1", "--format=%H", "--", path)
             for path in ("tools/tadabur/look_mistake/verdicts.jsonl", TAKE_LOG)})
     return CollectRepo(root, harness_root, facts)
+
+
+def shared(tmp_path_factory) -> CollectRepo:
+    """The session's one checkout, built by whichever worker gets the lock first. Read-only."""
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent                    # every worker's own base temp lives under it
+    directory = base / "freeze-collect-shared"
+    ready = directory / "facts.json"          # written last: its presence means "built"
+    base.mkdir(parents=True, exist_ok=True)
+    with (base / "freeze-collect-shared.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not ready.exists():
+            built = build(directory)
+            ready.write_text(json.dumps(asdict(built.facts)), encoding="utf-8")
+    return CollectRepo(directory / "repo", directory / "harness",
+                       Facts(**json.loads(ready.read_text(encoding="utf-8"))))
+
+
+def working_copy(source: CollectRepo, directory: Path) -> CollectRepo:
+    """A private, writable clone of the shared checkout, for a test that changes its history."""
+    root = directory / "repo"
+    subprocess.run(["git", "clone", "-q", "--local", str(source.root), str(root)],
+                   check=True, capture_output=True)
+    return CollectRepo(root, source.harness_root, source.facts)
 
 
 @contextmanager

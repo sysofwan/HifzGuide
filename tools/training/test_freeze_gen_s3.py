@@ -159,14 +159,16 @@ def test_a_remedy_that_is_not_a_dated_owner_amendment_for_s3_does_not_count(reme
 def test_the_section_the_projection_gives_passes_the_schema():
     for look_count in (1000, 20):
         record = fixtures.valid_record()
-        record["s3"] = _s3(look_count)
+        record["s3"] = {**_s3(look_count), "cases": record["s3"]["cases"],
+                        "engine": record["s3"]["engine"]}
 
         assert freeze_record.validate(record) is None
 
 
 def test_a_projected_unseen_count_of_the_window_can_be_frozen_with_its_remedy_in_the_record():
     record = fixtures.valid_record()
-    record["s3"] = _s3(60, owner_remedy=REMEDY)    # 60 x 5428 / 2828 = 115.2 -> 115
+    record["s3"] = {**_s3(60, owner_remedy=REMEDY),    # 60 x 5428 / 2828 = 115.2 -> 115
+                    "cases": record["s3"]["cases"], "engine": record["s3"]["engine"]}
     record["remedies"] = [REMEDY]
 
     assert record["s3"]["unseen_slots"] == 115

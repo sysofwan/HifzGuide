@@ -17,8 +17,9 @@ architect r26 §8):
 * a sitting file that is not committed (missing, untracked, or changed since its last commit) is
   refused by name: its sitting has not stopped.
 
-The scan of committed artifacts for an arm decode (r26 §8 items 1-4) is not pinned here: item 1
-as written would also hit the fresh slices' own provenance (see QUESTIONS in the round-1 report).
+The scan of committed artifacts for an arm decode (r26 §8) is pinned in ``test_freeze_gen_scan.py``
+(round 2): item 1 as written would also hit the fresh slices' own provenance, so only a decode
+record can be a hit.
 """
 
 from __future__ import annotations

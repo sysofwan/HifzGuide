@@ -27,8 +27,10 @@ text it follows (architect r26 §12 as amended by principal r12; the signed docu
   ``dropped`` slot of the prescribed mark in the site's word.
 * ``statistics_section()`` -- prereg §7: B = 10,000 and the verdict seed's integer.
 
-The bootstrap sections (H1, G6) live in ``test_freeze_gen_bootstrap.py``. G3 and S3 are not
-pinned here (open owner questions); neither is any pin or input section.
+The bootstrap sections (H1, G6) live in ``test_freeze_gen_bootstrap.py``. G3 and S3 (approved by
+the owner on 2026-12-24) live in ``test_freeze_gen_g3.py`` and ``test_freeze_gen_s3.py``, the pins
+in ``test_freeze_gen_pins.py``, G2's n from the take log in ``test_freeze_gen_g2_log.py``; the
+input section is in ``test_freeze_gen_inputs.py``.
 """
 
 from __future__ import annotations

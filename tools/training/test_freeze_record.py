@@ -509,7 +509,7 @@ def test_an_s1_entry_the_rule_does_not_give_is_refused(population_n, ceiling, de
     (200, False, True), (199, True, True), (199, False, False), (200, True, False)])
 def test_s3_is_demoted_below_200_unseen_slots(unseen_slots, demoted, valid):
     record = fixtures.valid_record()
-    record["s3"] = {"unseen_slots": unseen_slots, "demoted": demoted}
+    record["s3"] = {**record["s3"], "unseen_slots": unseen_slots, "demoted": demoted}
     if valid:
         _accepted(record)
     else:

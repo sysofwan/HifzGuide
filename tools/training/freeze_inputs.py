@@ -173,10 +173,13 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
 
     if spec.recorded_in is not None:
         # The sealed manifest's bytes are never opened or hashed, and no worktree status or
-        # diff may name it (git would hash a touched file). Index membership is enough; the
-        # committed provenance records the digest, and the A5 scan covers a re-cut in history.
-        tracked = _git(repo, "ls-files", "--error-unmatch", "--", relative.as_posix())
-        if tracked.returncode != 0:
+        # diff may name it (git would hash a touched file). Compare the stage-zero index entry
+        # with the committed tree entry using git objects only; the committed provenance
+        # records the digest, and the A5 scan covers a re-cut in history.
+        relative_posix = relative.as_posix()
+        committed = _head_blobs(repo, relative_posix)
+        staged = _index_blobs(repo, relative_posix)
+        if committed is None or staged != committed or relative_posix not in committed:
             return Problem(spec.name, spec.path, "uncommitted"), None
         provenance_rel = Path(spec.recorded_in)
         if not _is_committed_clean(repo, provenance_rel.as_posix()):

@@ -107,6 +107,13 @@ def render_md(record_json: bytes) -> str:
             lines.append("")
         lines += [_compact(record[key]), ""]
     lines += [
+        "## A5 scan limitation",
+        "",
+        "A5's scan of committed artifacts does not establish that no arm decoded for the "
+        "qdat decoder's report-only layout (`nonpro_eval/report.json` with "
+        "`decodes.<model>.jsonl.gz`: no manifest and no eval provenance); the scan does not "
+        "recognise that layout. The guard and the operator's attestation cover it.",
+        "",
         "## Record values",
         "",
         "Every value of the record:",

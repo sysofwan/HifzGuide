@@ -142,13 +142,31 @@ def slice_commit_available(repo, slice_commit: str = SLICE_COMMIT) -> bool:
     return result.returncode == 0
 
 
-def scan_before_freeze(repo, *, keeper_sha256=(), slice_commit: str = SLICE_COMMIT) -> list[Hit]:
-    """Scan HEAD before the freeze, or the tree at the freeze record's generator commit after."""
+def keeper_digests_at(repo, rev: str, paths) -> frozenset[str]:
+    """The checkpoint digests of the committed keeper completion logs at ``rev``."""
+    digests: set[str] = set()
+    for path in paths:
+        data = _show(Path(repo), rev, path)
+        if data is None:
+            continue
+        try:
+            record = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        digest = record.get("checkpoint_sha256")
+        if isinstance(digest, str) and digest:
+            digests.add(digest)
+    return frozenset(digests)
+
+
+def scan_revision(repo) -> str:
+    """The revision the pre-freeze scan reads: HEAD before the freeze, else the generator commit."""
     repo = Path(repo)
     tracked = _tracked_files(repo, "HEAD")
     if FREEZE_RECORD not in tracked:
-        return scan_committed_artifacts(
-            repo, keeper_sha256=keeper_sha256, rev="HEAD", slice_commit=slice_commit)
+        return "HEAD"
     data = _show(repo, "HEAD", FREEZE_RECORD)
     try:
         record = json.loads(data.decode("utf-8")) if data is not None else {}
@@ -161,5 +179,11 @@ def scan_before_freeze(repo, *, keeper_sha256=(), slice_commit: str = SLICE_COMM
     if verified.returncode != 0:
         raise ValueError(
             f"the freeze record's generator.git_commit {commit!r} is not a commit of this repository")
+    return commit
+
+
+def scan_before_freeze(repo, *, keeper_sha256=(), slice_commit: str = SLICE_COMMIT) -> list[Hit]:
+    """Scan HEAD before the freeze, or the tree at the freeze record's generator commit after."""
     return scan_committed_artifacts(
-        repo, keeper_sha256=keeper_sha256, rev=commit, slice_commit=slice_commit)
+        Path(repo), keeper_sha256=keeper_sha256, rev=scan_revision(repo),
+        slice_commit=slice_commit)

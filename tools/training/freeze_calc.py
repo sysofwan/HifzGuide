@@ -615,10 +615,11 @@ def h1_section(items, *, look_gating: int, confirm_1_gating: int) -> dict:
     surahs = sorted(by_surah)
     base_flags = np.array([by_surah[s][0] for s in surahs], dtype=float)
     h448_flags = np.array([by_surah[s][1] for s in surahs], dtype=float)
-    if np.any(h448_flags <= 0):
-        raise ValueError(
-            "h1 needs every surah's h448_flags to be positive to divide by")
+    if h448_flags.sum() <= 0:
+        raise ValueError('h1 needs a positive pooled h448_flags count to divide by')
     ratios = _replicates(base_flags, h448_flags, surahs)
+    if np.isnan(ratios).any():
+        raise ValueError("h1's bootstrap has a draw with a zero denominator")
     se_look = float(np.std(ratios, ddof=1))
     if not math.isfinite(se_look):
         raise ValueError("h1's bootstrap SE is not finite")
@@ -786,8 +787,8 @@ def g6_section(items) -> dict:
     base_graded = np.array([float(item["base"][1]) for item in items], dtype=float)
     h448_flags = np.array([float(item["h448"][0]) for item in items], dtype=float)
     h448_graded = np.array([float(item["h448"][1]) for item in items], dtype=float)
-    if np.any(base_graded <= 0) or np.any(h448_graded <= 0):
-        raise ValueError("g6 needs a positive graded count on every item")
+    if base_graded.sum() <= 0 or h448_graded.sum() <= 0:
+        raise ValueError("g6 needs positive pooled graded counts for both models")
     positions = _cluster_positions(reciters)
     resample = Resample.by_cluster(
         positions,

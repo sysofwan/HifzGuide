@@ -51,6 +51,8 @@ def _problems_text(problems) -> str:
 
 
 def _g1_power(g1: dict) -> float:
+    if g1.get("owner_amendment") is not None:
+        return NormalDist().cdf(abs(g1["margin_pts"]) / 100 / g1["se_used"] - 1.96)
     if g1["margin_pts"] == -10:
         return g1["p_10"]
     return g1["p_15"]
@@ -125,6 +127,12 @@ def assemble_record(sections: dict, *, frozen_on, h4: float, h5: float, remedies
     return record
 
 
+def _keeper_digests(repo: Path) -> frozenset[str]:
+    paths = [spec.path for spec in freeze_inputs.INPUT_SPECS
+             if spec.name.startswith("arm_log_")]
+    return freeze_scan.keeper_digests_at(repo, freeze_scan.scan_revision(repo), paths)
+
+
 def main(argv=None, *, specs=None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -132,7 +140,7 @@ def main(argv=None, *, specs=None) -> int:
     repo = Path(args.repo)
 
     problems = freeze_inputs.check_inputs(table, repo=repo)
-    hits = freeze_scan.scan_before_freeze(repo)
+    hits = freeze_scan.scan_before_freeze(repo, keeper_sha256=_keeper_digests(repo))
     if args.check:
         for problem in problems:
             print(f"{problem.name} ({problem.kind}): {problem.path}")

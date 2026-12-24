@@ -1,0 +1,201 @@
+"""Regressions for self-check r1 findings on the freeze collector (#409 round 3)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import re
+from types import SimpleNamespace
+
+import pytest
+
+from tadabur import waqf_segments
+from training import clean_tlog_freeze, external_corpus, freeze_calc
+from training import freeze_collect_fixtures as fx
+from training import freeze_fixtures as fixtures
+from training import freeze_render, freeze_scan
+from training import muraja_policy as mp
+from training import nonpro_eval
+
+FLAGS = ["--frozen-on", "2026-12-24", "--attest-no-arm-decoded", "--attest-confirm-1-sealed"]
+REFERENCE = "كَتَبَ"
+SITE = "mid_word:1:1:0"
+META = "tools/tadabur/tlog/fresh/meta.json"
+
+
+# --- S1.2: take-decode manifest frame and reference rule ------------------------------------
+
+
+def _take_world():
+    sites = [{"site_id": SITE, "site_word": REFERENCE, "site_index": 0}]
+    item = {"key": f"{SITE}#drop#1", "site_id": SITE, "intent": "drop", "take_n": 1,
+            "wav_sha256": "a" * 64, "audio_filename": "take.wav",
+            "checks": [{"flush": True, "hop": REFERENCE, "overlap": ""}]}
+    kept = [{"site_id": SITE, "intent": "drop", "take_n": 1, "kept": True, "sha256": "a" * 64}]
+    references = [{"site_id": SITE, "reference": REFERENCE, "reference_index": 0,
+                   "prescribed": "fatha", "rule": "plain"}]
+    manifest = {
+        "producer": {"model": "base", "identity": {"hub_revision": fixtures.BASE_MODEL_REVISION},
+                     "fingerprints": {}},
+        "frame": {"source": "deliberate_takes", "takes": 1, "take_log_sha256": "b" * 64,
+                  "site_list_sha256": "c" * 64, "references_sha256": "d" * 64},
+        "items": [item],
+    }
+    arguments = {
+        "model": "base", "kept_takes": kept, "sites": sites, "references": references,
+        "take_log_sha256": "b" * 64, "references_sha256": "d" * 64,
+        "site_list_sha256": "c" * 64,
+    }
+    return manifest, arguments
+
+
+def test_a_take_manifest_without_a_site_list_digest_is_refused_naming_the_field():
+    manifest, arguments = _take_world()
+    del manifest["frame"]["site_list_sha256"]
+
+    with pytest.raises(ValueError, match="site_list_sha256"):
+        freeze_calc.read_take_decodes(manifest, **arguments)
+
+
+def test_a_take_manifest_bound_to_another_site_list_is_refused_naming_the_field():
+    manifest, arguments = _take_world()
+    arguments["site_list_sha256"] = "e" * 64
+
+    with pytest.raises(ValueError, match="site_list_sha256"):
+        freeze_calc.read_take_decodes(manifest, **arguments)
+
+
+def test_a_reference_row_with_an_undefined_rule_is_refused():
+    manifest, arguments = _take_world()
+    arguments["references"][0]["rule"] = "guessed"
+
+    with pytest.raises(ValueError, match="rule"):
+        freeze_calc.read_take_decodes(manifest, **arguments)
+
+
+# --- S1.5: one grading call per scoring ------------------------------------------------------
+
+
+def _install_fake_grading(monkeypatch, calls):
+    monkeypatch.setattr(waqf_segments, "hafs_segment_reference",
+                        lambda: (lambda words: ("", [0])))
+    monkeypatch.setattr(nonpro_eval, "build_items",
+                        lambda *a, **k: ([SimpleNamespace(key="k0")], []))
+
+    def fake_word_grades(items, decodes, harness, models=(), scorings=()):
+        calls.append({"models": list(models), "scorings": list(scorings)})
+        grades = []
+        for model in models:
+            for scoring in scorings:
+                grades.append(SimpleNamespace(
+                    model=model, scoring=scoring.name, item=SimpleNamespace(key="k0"),
+                    graded=True, flagged=model == "base"))
+        return {}, grades
+
+    monkeypatch.setattr(external_corpus, "word_grades", fake_word_grades)
+
+
+def _harness():
+    return SimpleNamespace(muraja_commit=mp.SUKUN_COMMIT,
+                           build={"muraja_commit": mp.SUKUN_COMMIT})
+
+
+def test_models_with_the_same_scoring_are_graded_in_one_call(monkeypatch):
+    calls = []
+    _install_fake_grading(monkeypatch, calls)
+
+    out = freeze_calc.g6_word_grades(_decodes(), _harness())
+
+    assert len(calls) == 1
+    assert calls[0]["models"] == ["base", "h448"]
+    assert calls[0]["scorings"] == [mp.SHIPPED_DEFAULT]
+    assert out["base"]["k0"] == (1, 1)
+    assert out["h448"]["k0"] == (0, 1)
+
+
+def test_a_sukun_head_gets_its_own_scoring_group(monkeypatch):
+    calls = []
+    _install_fake_grading(monkeypatch, calls)
+    decodes = {"base": {"k0": {}}, "labels_sukun": {"k0": {"classes": 44}}}
+
+    freeze_calc.g6_word_grades(decodes, _harness())
+
+    assert [call["models"] for call in calls] == [["base"], ["labels_sukun"]]
+    assert calls[0]["scorings"][0].model_hears_sukun is False
+    assert calls[1]["scorings"][0].model_hears_sukun is True
+
+
+def _decodes():
+    return {"base": {"k0": {}}, "h448": {"k0": {}}}
+
+
+# --- S1.1 and S1.6: --compute timings, summary, loaded fresh_meta ----------------------------
+
+
+@pytest.fixture(scope="module")
+def compute_run(tmp_path_factory):
+    world = fx.shared(tmp_path_factory)
+    private = fx.working_copy(world, tmp_path_factory.mktemp("selfcheck"))
+    path = private.root / META
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["selfcheck_marker"] = True
+    changed = (json.dumps(meta, sort_keys=True) + "\n").encode("utf-8")
+
+    hurdle_metas, closure_metas = [], []
+    patch = pytest.MonkeyPatch()
+    real_hurdle, real_closures = freeze_calc.hurdle_section, freeze_calc.planning_closures
+
+    def hurdle(sizing, bar, *, fresh_meta=None):
+        hurdle_metas.append(fresh_meta)
+        return real_hurdle(sizing, bar, fresh_meta=fresh_meta)
+
+    def closures(sizing, *, fresh_meta=None):
+        closure_metas.append(fresh_meta)
+        return real_closures(sizing, fresh_meta=fresh_meta)
+
+    patch.setattr(freeze_scan, "slice_commit_available", lambda *a, **k: True)
+    patch.setattr(freeze_calc, "hurdle_section", hurdle)
+    patch.setattr(freeze_calc, "planning_closures", closures)
+    fx.grade_all.calls.clear()
+    output = io.StringIO()
+    try:
+        with fx.committed_change(private.root, META, changed), \
+                contextlib.redirect_stdout(output):
+            code = clean_tlog_freeze.main(
+                ["--repo", str(private.root), "--harness-root", str(private.harness_root),
+                 *FLAGS, "--compute"],
+                grade_qdat=fx.grade_all)
+    finally:
+        patch.undo()
+    return SimpleNamespace(code=code, out=output.getvalue(), meta=meta,
+                           hurdle_metas=hurdle_metas, closure_metas=closure_metas)
+
+
+def test_compute_prints_each_section_timing_and_the_record_summary(compute_run):
+    assert compute_run.code == 0
+    out = compute_run.out
+
+    for name in ("g1", "g6", "s3", "x1"):
+        assert re.search(rf"^{name}: \d+\.\d{{3}}s$", out, re.MULTILINE), out
+    summary = re.search(
+        r"^summary: bytes=\d+ g1 n=\d+ x=\d+ margin_pts=-?\d+ "
+        r"s3 look_count=\d+ x1 discordant=\d+$", out, re.MULTILINE)
+    assert summary is not None, out
+
+
+def test_the_loaded_fresh_meta_reaches_g8_g9_and_the_closures(compute_run):
+    assert compute_run.meta["selfcheck_marker"] is True
+    assert compute_run.hurdle_metas == [compute_run.meta, compute_run.meta]
+    assert compute_run.closure_metas == [compute_run.meta]
+
+
+# --- r13 §2: the md states the qdat fingerprint is reported, not digest-bound --------------
+
+
+def test_the_md_says_the_qdat_fingerprint_is_reported_and_not_digest_bound():
+    md = freeze_render.render_md(freeze_render.serialize(fixtures.valid_record()))
+
+    assert "reported by" in md
+    assert "not bound to the decode files by digest" in md
+    assert "report.json" in md

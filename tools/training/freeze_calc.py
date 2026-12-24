@@ -53,6 +53,7 @@ NORMAL = NormalDist()
 PLANNING_Z = 1.96 + NORMAL.inv_cdf(0.80)
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _COMMIT_HEX = re.compile(r"^[0-9a-f]{7,40}$")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 def is_iso_date(value) -> bool:
@@ -159,8 +160,8 @@ def g2_site_count(rows) -> int:
     )
 
 
-def g2_site_count_from_log(path) -> int:
-    """Read ``takes.jsonl``, validate every row, and count whole mid-word sites (A4)."""
+def read_take_log(path) -> list[dict]:
+    """Read ``takes.jsonl`` and validate every row with the take-log schema."""
     rows = []
     with open(path, encoding="utf-8") as handle:
         for lineno, raw in enumerate(handle, 1):
@@ -172,7 +173,12 @@ def g2_site_count_from_log(path) -> int:
                 raise ValueError(f"{path}:{lineno}: {error}") from error
             deliberate_takes.validate_row(row)
             rows.append(row)
-    return g2_site_count(rows)
+    return rows
+
+
+def g2_site_count_from_log(path) -> int:
+    """Read ``takes.jsonl``, validate every row, and count whole mid-word sites (A4)."""
+    return g2_site_count(read_take_log(path))
 
 
 def g2_n(rows, site_ids) -> int:
@@ -227,7 +233,7 @@ def x1_section(discordant: int) -> dict:
 
 
 def read_take_decodes(manifest, *, model, kept_takes, sites, references,
-                      take_log_sha256, references_sha256):
+                      take_log_sha256, references_sha256, site_list_sha256=None):
     """Validate one model's deliberate-take decode manifest and return its items (r28 §2, r13 §3)."""
     if model not in ("base", "h448"):
         raise ValueError(f"a take decode manifest names base or h448, not {model!r}")
@@ -255,6 +261,13 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
     if frame.get("take_log_sha256") != take_log_sha256:
         raise ValueError(
             f"{model} take decode manifest frame.take_log_sha256 is not the loaded log's digest")
+    declared_sites = frame.get("site_list_sha256")
+    if not isinstance(declared_sites, str) or not _SHA256_HEX.fullmatch(declared_sites):
+        raise ValueError(
+            f"{model} take decode manifest frame.site_list_sha256 is missing or not a sha256")
+    if site_list_sha256 is not None and declared_sites != site_list_sha256:
+        raise ValueError(
+            f"{model} take decode manifest frame.site_list_sha256 is not the loaded sites' digest")
     if frame.get("references_sha256") != references_sha256:
         raise ValueError(
             f"{model} take decode manifest frame.references_sha256 is not the loaded file's digest")
@@ -296,6 +309,10 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
     site_by_id = {site["site_id"]: site for site in sites}
     for reference in references:
         site_id = reference.get("site_id")
+        if reference.get("rule") not in ("plain", "next_word_cut"):
+            raise ValueError(
+                f"{site_id}: reference rule is {reference.get('rule')!r}, "
+                "not 'plain' or 'next_word_cut'")
         site = site_by_id.get(site_id)
         if site is None:
             continue
@@ -1154,22 +1171,27 @@ def g6_word_grades(decodes, harness) -> dict:
     if unsupported:
         raise ValueError(
             f"g6 qdat items the phonetizer cannot handle: {', '.join(unsupported[:3])}")
-    out = {}
+    groups: dict[mp.Scoring, list[str]] = {}
     for model in sorted(decodes):
         scoring = g6_scoring(_qdat_model_classes(model, decodes[model]))
+        groups.setdefault(scoring, []).append(model)
+    out = {}
+    for scoring, group in groups.items():
         _, grades = external_corpus.word_grades(
-            items, {model: decodes[model]}, harness, models=[model], scorings=[scoring])
-        counts = {item.key: [0, 0] for item in items}
+            items, {model: decodes[model] for model in group}, harness,
+            models=group, scorings=[scoring])
+        counts = {model: {item.key: [0, 0] for item in items} for model in group}
         for grade in grades:
-            if grade.model != model or grade.scoring != scoring.name:
+            if grade.model not in counts or grade.scoring != scoring.name:
                 continue
-            entry = counts[grade.item.key]
+            entry = counts[grade.model][grade.item.key]
             if grade.graded:
                 entry[1] += 1
             if grade.flagged:
                 entry[0] += 1
-        out[model] = {key: (flagged, graded)
-                      for key, (flagged, graded) in counts.items()}
+        for model in group:
+            out[model] = {key: (flagged, graded)
+                          for key, (flagged, graded) in counts[model].items()}
     return out
 
 

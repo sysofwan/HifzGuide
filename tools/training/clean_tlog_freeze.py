@@ -19,12 +19,12 @@ import gzip
 import json
 import re
 import subprocess
+import time
 from bisect import bisect_right
 from pathlib import Path
 from statistics import NormalDist
 from typing import NamedTuple
 
-from tadabur import deliberate_takes
 from tadabur.panel_seal import SealedPanelError
 from training import freeze_a8, freeze_calc, freeze_inputs, freeze_record, freeze_render, freeze_scan
 from training import muraja_policy as mp
@@ -193,12 +193,29 @@ def read_remedies(repo) -> tuple:
 
 
 class Collected(NamedTuple):
-    """The collector's output: the computed sections, the planning closures and the remedies."""
+    """The collector's output: sections, planning closures, remedies and section timings."""
 
     sections: dict
     h4: float
     h5: float
     remedies: tuple
+    timings: dict
+
+
+class _Timings:
+    """Wall-clock seconds spent on each collected section."""
+
+    def __init__(self):
+        self._clock = time.perf_counter
+        self._mark = self._clock()
+        self.laps: dict[str, float] = {}
+
+    def lap(self, *names: str) -> None:
+        now = self._clock()
+        elapsed = now - self._mark
+        self._mark = now
+        for name in names:
+            self.laps[name] = elapsed
 
 
 def _read_input_json(repo: Path, loaded: dict, name: str):
@@ -215,20 +232,6 @@ def _read_input_jsonl(repo: Path, loaded: dict, name: str) -> list[dict]:
     if path.suffix == ".gz":
         data = gzip.decompress(data)
     return [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
-
-
-def _read_takes_log(path: Path) -> list[dict]:
-    rows = []
-    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not raw.strip():
-            continue
-        try:
-            row = json.loads(raw)
-        except ValueError as error:
-            raise ValueError(f"{path}:{lineno}: {error}") from error
-        deliberate_takes.validate_row(row)
-        rows.append(row)
-    return rows
 
 
 def _check_decode_identity(identity, model: str, set_name: str) -> None:
@@ -283,13 +286,8 @@ def _panel_sites(draw: dict, worklist: list[dict], verdicts: list[dict],
 
 def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_sealed: bool,
                      harness_root=mp.HARNESS_ROOT, grade_qdat=freeze_calc.g6_word_grades,
-                     specs=None, verify_grader_database: bool = True) -> Collected:
-    """Build every freeze section from the committed inputs of ``repo``.
-
-    ``verify_grader_database`` is true on the real path; it is false only when the caller
-    injected a ``grade_qdat`` seam and the harness database is a stand-in that the seam never
-    opens.
-    """
+                     specs=None) -> Collected:
+    """Build every freeze section from the committed inputs of ``repo``."""
     from tadabur import look_mistake_frame, look_mistake_power, substitution_sizing
     from tadabur.look_mistake_ui import VOCABULARY
     from training import decoding
@@ -297,6 +295,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
 
     repo = Path(repo)
     table = freeze_inputs.INPUT_SPECS if specs is None else specs
+    timings = _Timings()
     loaded = freeze_inputs.load_inputs(table, repo=repo)
     required = [spec.name for spec in freeze_inputs.INPUT_SPECS]
     missing = [name for name in required if name not in loaded]
@@ -311,13 +310,14 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     sizing_rows = substitution_sizing.read_words(
         repo / loaded["substitution_sizing_words"]["path"])
     remedies = read_remedies(repo)
+    timings.lap("inputs")
 
     pins = freeze_calc.collect_pins(sizing, provenance, harness_root=harness_root)
     harness = mp.Harness.locate(root=harness_root, commit=sizing["pin_commit"])
     if harness is None:
         raise ValueError(f"no usable harness for commit {sizing['pin_commit']!r} under {harness_root}")
-    if verify_grader_database:
-        substitution_sizing.require_grader_database(harness.quran_db)
+    substitution_sizing.require_grader_database(harness.quran_db)
+    timings.lap("pins")
 
     keepers = {}
     for arm in freeze_record.ARMS:
@@ -329,6 +329,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
             digests={"completion": loaded[f"arm_log_{arm}"]["sha256"],
                      "run_config": loaded[f"keeper_run_config_{arm}"]["sha256"],
                      "provenance": loaded[f"keeper_provenance_{arm}"]["sha256"]})
+    timings.lap("keepers")
 
     dial = {model: _read_input_json(repo, loaded, f"dial_manifest_{model}_look")
             for model in ("base", "h448")}
@@ -348,6 +349,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
         "deliberate_takes": {model: take_decodes[model]["producer"]["fingerprints"]["checks"]
                              for model in ("base", "h448")},
     })
+    timings.lap("decode")
 
     preconditions = freeze_calc.preconditions_section(
         repo,
@@ -355,6 +357,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
         deliberate_takes_sitting_file=loaded["deliberate_take_log"]["path"],
         attest_no_arm_decoded=attest_no_arm_decoded,
         attest_confirm_1_sealed=attest_confirm_1_sealed)
+    timings.lap("preconditions")
 
     by_surah: dict[int, dict] = {}
     for row in sizing_rows:
@@ -368,6 +371,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     h1 = freeze_calc.h1_section(
         [{"surah": surah, **counts} for surah, counts in sorted(by_surah.items())],
         look_gating=look_gating, confirm_1_gating=confirm_1_gating)
+    timings.lap("h1")
 
     key_rows = _read_input_jsonl(repo, loaded, "look_mistake_key")
     verdicts = look_mistake_power.read_verdicts(
@@ -384,17 +388,20 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
         for path in extension_dirs]
     blocks = freeze_calc.g1_blocks({row["id"] for row in key_rows}, extension_ids, set(verdicts))
     g1 = freeze_calc.g1_checked(power, pin_report, verdict_rows=len(verdicts), blocks=blocks)
+    timings.lap("g1")
 
     sites_rows = _read_input_jsonl(repo, loaded, "deliberate_sites")
     mid_word_sites = [row["site_id"] for row in sites_rows
                       if row["site_id"].split(":", 1)[0] == "mid_word"]
-    take_rows = _read_takes_log(repo / loaded["deliberate_take_log"]["path"])
+    take_rows = freeze_calc.read_take_log(repo / loaded["deliberate_take_log"]["path"])
     n_mid_word = freeze_calc.g2_n(take_rows, mid_word_sites)
     g2, s4 = freeze_calc.g2_s4(n_mid_word)
+    timings.lap("g2", "s4")
 
     g3_words = freeze_calc.g3_words_from_sizing(sizing_rows)
     g3 = freeze_calc.g3_section(g3_words, look_gating=look_gating,
                                 confirm_1_gating=confirm_1_gating)
+    timings.lap("g3")
 
     references = _read_input_jsonl(repo, loaded, "deliberate_take_references")
     reference_map = {row["site_id"]: row for row in references}
@@ -404,19 +411,23 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
             take_decodes[model], model=model, kept_takes=kept_takes, sites=sites_rows,
             references=references,
             take_log_sha256=loaded["deliberate_take_log"]["sha256"],
-            references_sha256=loaded["deliberate_take_references"]["sha256"])
+            references_sha256=loaded["deliberate_take_references"]["sha256"],
+            site_list_sha256=loaded["deliberate_sites"]["sha256"])
         for model in ("base", "h448")}
     discordant = freeze_calc.x1_discordant(
         take_items["base"], take_items["h448"], reference_map, mid_word_sites[:n_mid_word])
     x1 = {**freeze_calc.x1_section(discordant), "engine": _signed("x1.engine"),
           "sites": _signed("x1.sites")}
+    timings.lap("x1")
 
     decodes = {model: read_decode_file(repo / loaded[f"qdat_decodes_{model}"]["path"])
                for model in ("base", "h448")}
     g6 = freeze_calc.g6_from_decodes(decodes, grade=grade_qdat, harness=harness)
+    timings.lap("g6")
 
     frame_path = repo / loaded["look_mistake_frame"]["path"]
     flag_split = freeze_calc.flag_cause_split(look_mistake_frame.read_frame(frame_path))
+    timings.lap("flag_cause_split")
 
     panel_draw = _read_input_json(repo, loaded, "truth_panel_draw")
     panel_worklist = _read_input_jsonl(repo, loaded, "truth_panel_worklist")
@@ -424,6 +435,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     start_words = {item["key"]: int(item["start_word"]) for item in dial["base"]["items"]}
     s1_sites = _panel_sites(panel_draw, panel_worklist, panel_verdicts, start_words)
     s1 = freeze_calc.s1_section(freeze_calc.s1_population(s1_sites, sizing_rows))
+    timings.lap("s1")
 
     quran_db = repo / loaded["quran_db"]["path"]
     freeze_calc.require_reference_db(quran_db, provenance)
@@ -452,12 +464,23 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     s3 = {**freeze_calc.s3_section(look_count, look_gating=look_gating,
                                    confirm_1_gating=confirm_1_gating, owner_remedy=s3_remedy),
           "cases": list(_signed("s3.cases")), "engine": _signed("s3.engine")}
+    timings.lap("s3")
 
     a8 = freeze_a8.a8_section(repo)
+    timings.lap("a8")
+    generator = freeze_calc.generator_section(repo)
+    timings.lap("generator")
+    documents = freeze_calc.documents_section(repo)
+    timings.lap("documents")
+    g8 = freeze_calc.hurdle_section(sizing, "G8", fresh_meta=fresh_meta)
+    timings.lap("g8")
+    g9 = freeze_calc.hurdle_section(sizing, "G9", fresh_meta=fresh_meta)
+    timings.lap("g9")
     closures = freeze_calc.planning_closures(sizing, fresh_meta=fresh_meta)
+    timings.lap("closures")
     sections = {
-        "generator": freeze_calc.generator_section(repo),
-        "documents": freeze_calc.documents_section(repo),
+        "generator": generator,
+        "documents": documents,
         "pins": pins,
         "keepers": keepers,
         "inputs": loaded,
@@ -468,8 +491,8 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
         "g2": g2,
         "g3": g3,
         "g6": g6,
-        "g8": freeze_calc.hurdle_section(sizing, "G8", fresh_meta=fresh_meta),
-        "g9": freeze_calc.hurdle_section(sizing, "G9", fresh_meta=fresh_meta),
+        "g8": g8,
+        "g9": g9,
         "x1": x1,
         "s1": s1,
         "s3": s3,
@@ -477,7 +500,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
         "flag_cause_split": flag_split,
         "a8": a8,
     }
-    return Collected(sections, closures["h4"], closures["h5"], remedies)
+    return Collected(sections, closures["h4"], closures["h5"], remedies, timings.laps)
 
 
 def _read_jsonl_file(path: Path) -> list[dict]:
@@ -556,7 +579,6 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
             harness_root=harness_root,
             grade_qdat=grade_qdat,
             specs=table,
-            verify_grader_database=grade_qdat is freeze_calc.g6_word_grades,
         )
         record = assemble_record(
             result.sections, frozen_on=args.frozen_on, h4=result.h4, h5=result.h5,
@@ -567,9 +589,18 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
         raise SystemExit(f"refusing the clean-tlog freeze: {error}") from error
 
     if args.compute:
+        for name, seconds in result.timings.items():
+            print(f"{name}: {seconds:.3f}s")
         for name in REQUIRED_SECTIONS:
-            print(f"{name}: collected")
+            if name not in result.timings:
+                print(f"{name}: collected")
         data = freeze_render.serialize(record)
+        sections = result.sections
+        g1, s3, x1 = sections["g1"], sections["s3"], sections["x1"]
+        print(
+            f"summary: bytes={len(data)} g1 n={g1['n']} x={g1['x']} "
+            f"margin_pts={g1['margin_pts']} s3 look_count={s3['look_count']} "
+            f"x1 discordant={x1['discordant_base_h448']}")
         print(f"compute: assembled {len(data)} bytes; nothing written")
         return 0
     freeze_render.write_freeze(record, args.out_dir)

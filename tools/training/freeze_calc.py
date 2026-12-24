@@ -9,9 +9,11 @@ already owns the computation where one exists:
 * G8/G9 and H4/H5: read from ``docs/substitution-sizing.json`` (prereg §5.2, §6), never
   recomputed;
 * G2/S4, X1, the flag-cause split, S1, the statistics block, the power table, the H1 and G6
-  bootstraps, the A5 preconditions, the pinned documents and the generator section.
-
-G3 and S3 are round 2 (open owner questions) and have no calculator here.
+  bootstraps, the A5 preconditions, the pinned documents and the generator section;
+* G3 and the S3 projection (round 2, owner approval 2026-12-24): the own-set gap, the
+  both-graded paired surah bootstrap SE, the 100-400 window floor scaling, the labelled
+  sukun-site count and the seen-ayat list reader;
+* pins: :func:`collect_pins`, hashing the harness binary and database the generator opens.
 """
 
 from __future__ import annotations
@@ -38,6 +40,9 @@ from tadabur.tlog_index import require_committed, sha256_file
 from training import freeze_record
 from training import muraja_policy as mp
 from training.acceptance_stats import Resample
+
+#: Amendment A6: m3 = gap + 3.6 x SE3 (independent of the G8/G9 sizing factor).
+G3_MARGIN_FACTOR = 3.6
 
 VERDICT_SEED_INT = _verdict_seed_int(VERDICT_SEED)
 NORMAL = NormalDist()
@@ -289,7 +294,7 @@ def g3_section(words, *, look_gating: int, confirm_1_gating: int) -> dict:
     if not math.isfinite(se3_look) or se3_look <= 0:
         raise ValueError(f"g3's paired SE is not positive: {se3_look}")
     se3 = se3_look * math.sqrt(look_gating / confirm_1_gating)
-    m3_pts = gap_pts + SIZING_MARGIN_FACTOR * se3
+    m3_pts = gap_pts + G3_MARGIN_FACTOR * se3
     return {
         "gap_pts": gap_pts,
         "gap_basis": "own_set",
@@ -299,7 +304,7 @@ def g3_section(words, *, look_gating: int, confirm_1_gating: int) -> dict:
         "m3_pts": m3_pts,
         "p_pass": NORMAL.cdf(m3_pts / se3 - 1.96),
         "gap_pts_both_graded": gap_pts_both,
-        "m3_pts_both_graded": gap_pts_both + SIZING_MARGIN_FACTOR * se3,
+        "m3_pts_both_graded": gap_pts_both + G3_MARGIN_FACTOR * se3,
     }
 
 

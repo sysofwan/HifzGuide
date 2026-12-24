@@ -93,8 +93,10 @@ def render_md(record_json: bytes) -> str:
             g3 = record["g3"]
             lines.append(
                 "The gated values use the own-set gap and the both-graded paired SE "
-                f"({g3['gap_basis']}, {g3['se3_basis']}). Reported both-graded lines, never "
-                f"gated: gap {g3['gap_pts_both_graded']:.4f} pts, "
+                f"({g3['gap_basis']}, {g3['se3_basis']}). The SE's draw universe is the "
+                "surahs both models grade only: a surah-cluster bootstrap over those surahs, "
+                "not all surahs (the readout keeps the full cluster universe). Reported "
+                f"both-graded lines, never gated: gap {g3['gap_pts_both_graded']:.4f} pts, "
                 f"m3 {g3['m3_pts_both_graded']:.4f} pts.")
             lines.append("")
         elif name == "S3":

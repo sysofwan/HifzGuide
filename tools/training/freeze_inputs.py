@@ -52,6 +52,56 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
         ["git", "-C", str(repo), *args], capture_output=True, text=True)
 
 
+def _git_records(repo: Path, *args: str) -> list[bytes] | None:
+    """NUL-separated git output, or ``None`` when git refuses the command."""
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+    if result.returncode != 0:
+        return None
+    return [record for record in result.stdout.split(b"\0") if record]
+
+
+def _head_blobs(repo: Path, relative: str) -> dict[str, str] | None:
+    """``path -> blob id`` of the committed tree under ``relative``; ``None`` if absent."""
+    records = _git_records(repo, "ls-tree", "-r", "-z", "HEAD", "--", relative)
+    if records is None:
+        return None
+    blobs: dict[str, str] = {}
+    for record in records:
+        meta, sep, raw_path = record.partition(b"\t")
+        parts = meta.split()
+        if not sep or len(parts) != 3:
+            return None
+        blobs[raw_path.decode("utf-8")] = parts[2].decode("ascii")
+    return blobs
+
+
+def _index_blobs(repo: Path, relative: str) -> dict[str, str] | None:
+    """``path -> blob id`` of the index under ``relative``; ``None`` if conflicted."""
+    records = _git_records(repo, "ls-files", "-s", "-z", "--", relative)
+    if records is None:
+        return None
+    blobs: dict[str, str] = {}
+    for record in records:
+        meta, sep, raw_path = record.partition(b"\t")
+        parts = meta.split()
+        if not sep or len(parts) != 3 or parts[2] != b"0":
+            return None
+        path = raw_path.decode("utf-8")
+        if path in blobs:
+            return None
+        blobs[path] = parts[1].decode("ascii")
+    return blobs
+
+
+def _blob_id(repo: Path, data: bytes) -> str:
+    """The git blob id of ``data`` without handing git a worktree path."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "--stdin"], input=data, capture_output=True)
+    if result.returncode != 0:
+        raise OSError("git hash-object failed")
+    return result.stdout.decode("ascii").strip()
+
+
 def _is_committed_clean(repo: Path, relative: str) -> bool:
     tracked = _git(repo, "ls-files", "--error-unmatch", "--", relative)
     if tracked.returncode != 0:
@@ -99,14 +149,20 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
     if spec.directory:
         if not path.is_dir():
             return Problem(spec.name, spec.path, "missing"), None
-        files = sorted(p for p in path.rglob("*") if p.is_file())
-        entries: list[dict] = []
+        relative_posix = relative.as_posix()
+        committed = _head_blobs(repo, relative_posix)
+        staged = _index_blobs(repo, relative_posix)
         root = repo.resolve()
-        for file in files:
-            rel = file.resolve().relative_to(root).as_posix()
-            if not _is_committed_clean(repo, rel):
+        present = {file.resolve().relative_to(root).as_posix(): file
+                   for file in path.rglob("*") if file.is_file()}
+        if committed is None or staged != committed or set(present) != set(committed):
+            return Problem(spec.name, spec.path, "uncommitted"), None
+        entries: list[dict] = []
+        for rel in sorted(committed):
+            data = present[rel].read_bytes()
+            if _blob_id(repo, data) != committed[rel]:
                 return Problem(spec.name, spec.path, "uncommitted"), None
-            entries.append({"path": rel, "sha256": sha256_file(file)})
+            entries.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest()})
         digest = _digest_directory(entries)
         if spec.sha256 is not None and digest != spec.sha256:
             return Problem(spec.name, spec.path, "wrong_digest"), None

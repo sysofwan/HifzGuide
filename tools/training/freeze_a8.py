@@ -20,7 +20,6 @@ from tadabur.truth_sites import SHADDAH, UNCLEAR
 from training import freeze_record
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FRESH_DIR = "tools/tadabur/tlog/fresh"
 WORKLIST = "tools/tadabur/ship_a/worklist.jsonl"
 SITES = "tools/tadabur/ship_a/sites.jsonl"
 WAQF_GUARD = "tools/tadabur/ship_a/waqf_guard.jsonl"

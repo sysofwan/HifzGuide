@@ -6,10 +6,10 @@ An ayah is **seen** when a ``labelled`` record of the set carries at least one
 cross-checks its own count against the manifest's ``statistics.sites`` and binds the
 list to the manifest's SHA-256, refusing a manifest or shard that does not match.
 
-Usage:
+Usage (from ``tools/``):
     python -m training.seen_ayat \\
         --label-dir <dir holding labels.manifest.json and labels/> \\
-        --out tools/training/label_run/2026-12-07-full-r2/seen_ayat.json
+        --out training/label_run/2026-12-07-full-r2/seen_ayat.json
 """
 
 from __future__ import annotations

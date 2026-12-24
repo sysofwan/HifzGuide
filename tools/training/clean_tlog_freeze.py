@@ -175,6 +175,9 @@ def read_remedies(repo) -> tuple:
             f"remedies: {REMEDIES_PATH} is not a committed regular blob")
     if committed != staged or not freeze_inputs._is_committed_clean(repo, REMEDIES_PATH):
         raise ValueError(f"remedies: {REMEDIES_PATH} is not committed and clean")
+    if freeze_inputs.committed_blob_mismatches(repo, [REMEDIES_PATH]) != set():
+        raise ValueError(
+            f"remedies: {REMEDIES_PATH} worktree bytes differ from its committed blob")
     shown = subprocess.run(
         ["git", "-C", str(repo), "show", f"HEAD:{REMEDIES_PATH}"], capture_output=True)
     if shown.returncode != 0:
@@ -557,6 +560,12 @@ def _require_same_inputs(table, repo: Path, loaded: dict) -> None:
             f"freeze inputs changed during collection: {', '.join(changed)}")
 
 
+def _require_same_remedies(repo: Path, result: Collected) -> None:
+    fresh = read_remedies(repo)
+    if fresh != result.remedies:
+        raise ValueError("the committed remedies changed during collection")
+
+
 def _require_same_revision(repo: Path, rev: str, result: Collected) -> None:
     head = freeze_scan.head_commit(repo)
     recorded = result.sections.get("generator", {}).get("git_commit")
@@ -641,11 +650,13 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
             specs=table,
         )
         _require_same_inputs(table, repo, result.sections["inputs"])
+        _require_same_remedies(repo, result)
         _require_same_revision(repo, rev, result)
         record = assemble_record(
             result.sections, frozen_on=args.frozen_on, h4=result.h4, h5=result.h5,
             remedies=result.remedies)
         _require_same_inputs(table, repo, result.sections["inputs"])
+        _require_same_remedies(repo, result)
         _require_same_revision(repo, rev, result)
     except SealedPanelError:
         raise

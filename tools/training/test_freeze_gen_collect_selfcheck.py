@@ -200,3 +200,92 @@ def test_the_md_says_the_qdat_fingerprint_is_reported_and_not_digest_bound():
     assert "reported by" in md
     assert "not bound to the decode files by digest" in md
     assert "report.json" in md
+
+
+# --- R3.1: ordinary inputs bind to the committed blob, not git status ----------------------
+
+COMPLETION = "tools/training/arm_runs/control/completion.json"
+
+
+def test_a_skip_worktree_edit_of_a_keeper_completion_refuses_and_writes_nothing(
+        tmp_path_factory, tmp_path, monkeypatch):
+    world = fx.shared(tmp_path_factory)
+    private = fx.working_copy(world, tmp_path)
+    monkeypatch.setattr(freeze_scan, "slice_commit_available", lambda *a, **k: True)
+    path = private.root / COMPLETION
+    completion = json.loads(path.read_text(encoding="utf-8"))
+    completion["checkpoint_sha256"] = "9" * 64
+    fx.git(private.root, "update-index", "--skip-worktree", "--", COMPLETION)
+    path.write_text(json.dumps(completion, sort_keys=True) + "\n", encoding="utf-8")
+    assert fx.git(private.root, "status", "--porcelain", "--", COMPLETION) == ""
+    head = fx.git(private.root, "rev-parse", "HEAD")
+    out = tmp_path / "docs"
+
+    with pytest.raises(SystemExit) as stop:
+        clean_tlog_freeze.main(
+            ["--repo", str(private.root), "--harness-root", str(private.harness_root),
+             *FLAGS, "--out-dir", str(out)],
+            grade_qdat=fx.grade_all)
+
+    said = str(stop.value.code)
+    assert "arm_log_control" in said or COMPLETION in said
+    assert fx.git(private.root, "rev-parse", "HEAD") == head
+    assert not (out.exists() and any(out.iterdir()))
+    record = private.root / "docs" / "clean-tlog-freeze.json"
+    assert not record.exists()
+
+
+# --- R3.2: the optional remedies file is revalidated at the final boundary ------------------
+
+
+def test_a_skip_worktree_edit_of_the_remedies_file_is_refused(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    fx.git(root, "init", "-q")
+    amendment = root / fx.AMENDMENT_2
+    amendment.parent.mkdir(parents=True)
+    amendment.write_text("an amendment\n", encoding="utf-8")
+    fx.git(root, "add", fx.AMENDMENT_2)
+    fx.git(root, "commit", "-qm", "amendment")
+    commit = fx.git(root, "rev-parse", "HEAD")
+    remedy = [{"kind": "owner_amendment", "bar": "S3", "commit": commit,
+               "date": "2026-12-24"}]
+    target = root / fx.REMEDIES
+    target.write_text(json.dumps(remedy), encoding="utf-8")
+    fx.git(root, "add", fx.REMEDIES)
+    fx.git(root, "commit", "-qm", "remedies")
+    fx.git(root, "update-index", "--skip-worktree", "--", fx.REMEDIES)
+    target.write_text("[]\n", encoding="utf-8")
+    assert fx.git(root, "status", "--porcelain", "--", fx.REMEDIES) == ""
+
+    with pytest.raises(ValueError, match="remedies"):
+        clean_tlog_freeze.read_remedies(root)
+
+
+def test_a_remedies_edit_after_its_first_read_refuses_and_writes_nothing(
+        tmp_path_factory, tmp_path, monkeypatch):
+    world = fx.shared(tmp_path_factory)
+    private = fx.working_copy(world, tmp_path)
+    monkeypatch.setattr(freeze_scan, "slice_commit_available", lambda *a, **k: True)
+    out = tmp_path / "docs"
+    head = fx.git(private.root, "rev-parse", "HEAD")
+    target = private.root / fx.REMEDIES
+    edited = {"done": False}
+
+    def edit_then_grade(decodes, harness):
+        target.write_text("[]\n", encoding="utf-8")
+        edited["done"] = True
+        return fx.grade_all(decodes, harness)
+
+    with pytest.raises(SystemExit) as stop:
+        clean_tlog_freeze.main(
+            ["--repo", str(private.root), "--harness-root", str(private.harness_root),
+             *FLAGS, "--out-dir", str(out)],
+            grade_qdat=edit_then_grade)
+
+    said = str(stop.value.code)
+    assert edited["done"]
+    assert "remedies" in said or fx.REMEDIES in said
+    assert fx.git(private.root, "rev-parse", "HEAD") == head
+    assert target.read_text(encoding="utf-8") == "[]\n"
+    assert not (out.exists() and any(out.iterdir()))

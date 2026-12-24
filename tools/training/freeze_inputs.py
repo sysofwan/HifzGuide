@@ -2,7 +2,8 @@
 
 Prereg §6 records every input by SHA-256; the brief requires the generator to refuse while a
 required input is missing, uncommitted, or has bytes other than the digest the signed text
-fixes. A commitment is checked by git without reading the file's bytes into this process.
+fixes. A commitment is checked by git; besides status and the index, each ordinary input's
+worktree bytes are hashed and compared with its committed blob at ``HEAD``.
 
 ``fresh.confirm.1``'s manifest is sealed: its digest is the one recorded in the committed
 ``tools/tadabur/tlog/fresh/provenance.json`` (``label_files``), and its own bytes are never
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,13 +97,78 @@ def _index_entries(repo: Path, relative: str) -> dict[str, tuple[str, str]] | No
     return entries
 
 
-def _blob_id(repo: Path, data: bytes) -> str:
-    """The git blob id of ``data`` without handing git a worktree path."""
-    result = subprocess.run(
-        ["git", "-C", str(repo), "hash-object", "--stdin"], input=data, capture_output=True)
-    if result.returncode != 0:
-        raise OSError("git hash-object failed")
-    return result.stdout.decode("ascii").strip()
+def committed_blob_mismatches(repo: Path, relatives, *, rev: str = "HEAD") -> set[str] | None:
+    """The requested inputs whose worktree bytes are not the committed blob at ``rev``.
+
+    The worktree bytes themselves are hashed (one batched ``hash-object`` call, no filters) and
+    compared with the blob ids in ``rev``'s tree (one batched ``ls-tree`` call), whatever
+    ``git status`` or the index says.  A path absent from both the worktree and ``rev`` is not a
+    mismatch; absence from only one side, or a non-regular worktree entry, is.
+    """
+    requests = sorted({Path(relative).as_posix() for relative in relatives})
+    if not requests:
+        return set()
+    records = _git_records(repo, "ls-tree", "-r", "-z", rev, "--", *requests)
+    if records is None:
+        return None
+    committed: dict[str, str] = {}
+    for record in records:
+        meta, sep, raw_path = record.partition(b"\t")
+        parts = meta.split()
+        if not sep or len(parts) != 3:
+            return None
+        path = raw_path.decode("utf-8")
+        mode = parts[0].decode("ascii")
+        committed[path] = parts[2].decode("ascii") if mode in ("100644", "100755") else ""
+
+    root = repo.resolve()
+    files: set[str] = set()
+    nonregular: set[str] = set()
+    for relative in requests:
+        path = root / relative
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+        if stat.S_ISREG(mode):
+            files.add(relative)
+        elif stat.S_ISDIR(mode):
+            for child in sorted(path.rglob("*")):
+                try:
+                    child_mode = child.lstat().st_mode
+                except OSError:
+                    return None
+                if stat.S_ISDIR(child_mode):
+                    continue
+                child_relative = child.relative_to(root).as_posix()
+                if stat.S_ISREG(child_mode):
+                    files.add(child_relative)
+                else:
+                    nonregular.add(child_relative)
+        else:
+            nonregular.add(relative)
+
+    worktree: dict[str, str] = {}
+    names = sorted(files)
+    if names:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "hash-object", "--no-filters", "--stdin-paths"],
+            input="".join(f"{name}\n" for name in names).encode("utf-8"),
+            capture_output=True, cwd=str(root))
+        if result.returncode != 0:
+            return None
+        ids = result.stdout.decode("ascii").split()
+        if len(ids) != len(names):
+            return None
+        worktree = dict(zip(names, ids))
+
+    mismatched = [path for path in set(committed) | files | nonregular
+                  if path in nonregular or committed.get(path) != worktree.get(path)]
+    return {relative for relative in requests
+            if any(path == relative or path.startswith(relative + "/")
+                   for path in mismatched)}
 
 
 def _is_committed_clean(repo: Path, relative: str) -> bool:
@@ -149,7 +216,8 @@ def _digest_directory(entries: list[dict]) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
+def _inspect(spec: InputSpec, repo: Path,
+             mismatches: set[str] | None) -> tuple[Problem | None, dict | None]:
     """Return the one problem (if any) and the loaded entry for a single input."""
     relative = _safe_relative(spec, repo)
     if relative is None:
@@ -161,16 +229,18 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
         relative_posix = relative.as_posix()
         committed = _head_entries(repo, relative_posix)
         staged = _index_entries(repo, relative_posix)
+        if committed is None or staged != committed:
+            return Problem(spec.name, spec.path, "uncommitted"), None
+        if mismatches is None or relative_posix in mismatches:
+            return Problem(spec.name, spec.path, "uncommitted"), None
         root = repo.resolve()
         present = {file.resolve().relative_to(root).as_posix(): file
                    for file in path.rglob("*") if file.is_file()}
-        if committed is None or staged != committed or set(present) != set(committed):
+        if set(present) != set(committed):
             return Problem(spec.name, spec.path, "uncommitted"), None
         entries: list[dict] = []
         for rel in sorted(committed):
             data = present[rel].read_bytes()
-            if _blob_id(repo, data) != committed[rel][1]:
-                return Problem(spec.name, spec.path, "uncommitted"), None
             entries.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest()})
         digest = _digest_directory(entries)
         if spec.sha256 is not None and digest != spec.sha256:
@@ -200,7 +270,10 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
             return Problem(spec.name, spec.path, "wrong_digest"), None
         return None, {"path": spec.path, "sha256": digest}
 
-    if not _is_committed_clean(repo, relative.as_posix()):
+    relative_posix = relative.as_posix()
+    if not _is_committed_clean(repo, relative_posix):
+        return Problem(spec.name, spec.path, "uncommitted"), None
+    if mismatches is None or relative_posix in mismatches:
         return Problem(spec.name, spec.path, "uncommitted"), None
     digest = sha256_file(path)
     if spec.sha256 is not None and digest != spec.sha256:
@@ -209,11 +282,19 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
 
 
 def _inspect_all(specs, repo: Path) -> tuple[list[Problem], dict]:
+    specs = list(specs)
+    ordinary = []
+    for spec in specs:
+        if spec.recorded_in is None:
+            relative = _safe_relative(spec, repo)
+            if relative is not None:
+                ordinary.append(relative.as_posix())
+    mismatches = committed_blob_mismatches(repo, ordinary)
     problems: list[Problem] = []
     loaded: dict[str, dict] = {}
     for spec in specs:
         try:
-            problem, entry = _inspect(spec, repo)
+            problem, entry = _inspect(spec, repo, mismatches)
         except SealedPanelError:
             raise
         except (OSError, ValueError, RuntimeError):

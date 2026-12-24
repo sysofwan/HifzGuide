@@ -150,6 +150,14 @@ def read_remedies(repo) -> tuple:
     repo = Path(repo)
     path = repo / REMEDIES_PATH
     if not path.is_file():
+        committed = freeze_inputs._head_entries(repo, REMEDIES_PATH)
+        staged = freeze_inputs._index_entries(repo, REMEDIES_PATH)
+        if committed is None or staged is None:
+            raise ValueError(f"remedies: could not read the tracked state of {REMEDIES_PATH}")
+        if committed or staged:
+            raise ValueError(
+                f"remedies: {REMEDIES_PATH} is tracked but missing from the worktree "
+                "or is not a regular file")
         return ()
     if not freeze_inputs._is_committed_clean(repo, REMEDIES_PATH):
         raise ValueError(f"remedies: {REMEDIES_PATH} is not committed and clean")
@@ -180,6 +188,11 @@ def read_remedies(repo) -> tuple:
         full = resolved.stdout.strip()
         if resolved.returncode != 0 or not full:
             raise ValueError(f"{where}: commit {commit} is not in this repository")
+        ancestor = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", full, "HEAD"],
+            capture_output=True)
+        if ancestor.returncode != 0:
+            raise ValueError(f"{where}: commit {commit} is not an ancestor of HEAD")
         touched = subprocess.run(
             ["git", "-C", str(repo), "diff-tree", "--root", "--no-commit-id", "--name-only",
              "-r", full], capture_output=True, text=True)
@@ -310,6 +323,10 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     sizing_rows = substitution_sizing.read_words(
         repo / loaded["substitution_sizing_words"]["path"])
     remedies = read_remedies(repo)
+    if any(remedy.get("kind") == "owner_amendment" and remedy.get("bar") == "G1"
+           for remedy in remedies):
+        raise ValueError(
+            "the #381 sitting supports only a pilot power stop: a committed G1 remedy is refused")
     timings.lap("inputs")
 
     pins = freeze_calc.collect_pins(sizing, provenance, harness_root=harness_root)
@@ -374,20 +391,25 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     timings.lap("h1")
 
     key_rows = _read_input_jsonl(repo, loaded, "look_mistake_key")
-    verdicts = look_mistake_power.read_verdicts(
-        repo / loaded["look_mistake_verdicts"]["path"], key_rows, vocabulary=VOCABULARY)
+    try:
+        verdicts = look_mistake_power.read_verdicts(
+            repo / loaded["look_mistake_verdicts"]["path"], key_rows, vocabulary=VOCABULARY)
+    except ValueError as error:
+        raise ValueError(
+            f"the #381 sitting supports only a pilot power stop: {error}") from error
+    pilot_ids = {row["id"] for row in key_rows}
     power = _read_input_json(repo, loaded, "g1_power_record")
+    if power.get("stop") is not True or power.get("block_boundary") is not True:
+        raise ValueError(
+            "the #381 sitting supports only a pilot power stop: "
+            "power.json stop/block_boundary is false")
+    if power.get("drawn") != len(pilot_ids) or power.get("answered") != len(pilot_ids):
+        raise ValueError(
+            "the #381 sitting supports only a pilot power stop: power.json answered "
+            f"{power.get('answered')!r} of {power.get('drawn')!r}, not the "
+            f"{len(pilot_ids)} pilot ids")
     pin_report = freeze_calc.g1_pin_report(key_rows, verdicts, sizing_rows)
-    look_dir = (repo / loaded["look_mistake_key"]["path"]).parent
-    extension_dirs = sorted(
-        (path for path in look_dir.iterdir()
-         if path.is_dir() and path.name.startswith("extension_")),
-        key=lambda path: int(path.name.split("_", 1)[1]))
-    extension_ids = [
-        {row["id"] for row in _read_jsonl_file(path / "worklist.jsonl")}
-        for path in extension_dirs]
-    blocks = freeze_calc.g1_blocks({row["id"] for row in key_rows}, extension_ids, set(verdicts))
-    g1 = freeze_calc.g1_checked(power, pin_report, verdict_rows=len(verdicts), blocks=blocks)
+    g1 = freeze_calc.g1_checked(power, pin_report, verdict_rows=len(verdicts), blocks=0)
     timings.lap("g1")
 
     sites_rows = _read_input_jsonl(repo, loaded, "deliberate_sites")
@@ -503,14 +525,18 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     return Collected(sections, closures["h4"], closures["h5"], remedies, timings.laps)
 
 
-def _read_jsonl_file(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
-
-
 def _keeper_paths() -> list[str]:
     return [spec.path for spec in freeze_inputs.INPUT_SPECS
             if spec.name.startswith("arm_log_")]
+
+
+def _require_same_revision(repo: Path, rev: str, result: Collected) -> None:
+    head = freeze_scan.head_commit(repo)
+    recorded = result.sections.get("generator", {}).get("git_commit")
+    if head != rev or recorded != rev:
+        raise ValueError(
+            "HEAD moved or the recorded revision disagrees during the collection "
+            f"({rev} -> HEAD {head}, generator {recorded!r})")
 
 
 def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int:
@@ -521,12 +547,12 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
 
     head_before = freeze_scan.head_commit(repo)
     problems = freeze_inputs.check_inputs(table, repo=repo)
-    rev = freeze_scan.scan_revision(repo, head=head_before)
-    keepers = freeze_scan.keeper_digests_at(repo, rev, _keeper_paths())
-    hits = freeze_scan.scan_committed_artifacts(repo, keeper_sha256=keepers, rev=rev)
-    head_after = freeze_scan.head_commit(repo)
-    moved = head_after != head_before
     if args.check:
+        rev = freeze_scan.scan_revision(repo, head=head_before)
+        keepers = freeze_scan.keeper_digests_at(repo, rev, _keeper_paths())
+        hits = freeze_scan.scan_committed_artifacts(repo, keeper_sha256=keepers, rev=rev)
+        head_after = freeze_scan.head_commit(repo)
+        moved = head_after != head_before
         for problem in problems:
             print(f"{problem.name} ({problem.kind}): {problem.path}")
         for hit in hits:
@@ -554,7 +580,14 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
     missing_flags = [flag for flag, present in required_flags if not present]
     if missing_flags:
         parser.error(f"the write path needs {', '.join(missing_flags)}")
-    if moved:
+    if freeze_scan.freeze_committed(repo, rev=head_before):
+        raise SystemExit(
+            "refusing to write the clean-tlog freeze: a clean-tlog freeze is already committed")
+    rev = head_before if head_before is not None else "HEAD"
+    keepers = freeze_scan.keeper_digests_at(repo, rev, _keeper_paths())
+    hits = freeze_scan.scan_committed_artifacts(repo, keeper_sha256=keepers, rev=rev)
+    head_after = freeze_scan.head_commit(repo)
+    if head_after != head_before:
         raise SystemExit(
             "refusing to write the clean-tlog freeze: HEAD moved during the check "
             f"({head_before} -> {head_after})")
@@ -580,9 +613,11 @@ def main(argv=None, *, specs=None, grade_qdat=freeze_calc.g6_word_grades) -> int
             grade_qdat=grade_qdat,
             specs=table,
         )
+        _require_same_revision(repo, rev, result)
         record = assemble_record(
             result.sections, frozen_on=args.frozen_on, h4=result.h4, h5=result.h5,
             remedies=result.remedies)
+        _require_same_revision(repo, rev, result)
     except SealedPanelError:
         raise
     except (ValueError, KeyError, OSError) as error:

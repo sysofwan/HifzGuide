@@ -320,10 +320,34 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
         index = reference.get("reference_index")
         prescribed = reference.get("prescribed")
         site_word, site_index = site["site_word"], site["site_index"]
-        if (not isinstance(text, str) or not isinstance(index, int) or not isinstance(site_index, int)
-                or not 0 <= site_index < len(site_word)
-                or not 0 <= index < len(text)
-                or text[index] != site_word[site_index]):
+        word_index, window_start = site.get("word_index"), site.get("window_start")
+        if (isinstance(word_index, bool) or not isinstance(word_index, int)
+                or isinstance(window_start, bool) or not isinstance(window_start, int)):
+            raise ValueError(
+                f"{site_id}: site row needs integer word_index and window_start")
+        if not isinstance(text, str) or not isinstance(site_index, int):
+            raise ValueError(f"{site_id}: reference and site_index must be present")
+        words = text.split(" ")
+        position = word_index - window_start
+        if not 0 <= position < len(words):
+            raise ValueError(
+                f"{site_id}: word_index {word_index} minus window_start {window_start} "
+                f"is outside the reference window")
+        target_word = words[position]
+        if target_word != site_word:
+            raise ValueError(
+                f"{site_id}: reference word {target_word!r} at window position {position} "
+                f"is not the site_word {site_word!r}")
+        if not 0 <= site_index < len(site_word):
+            raise ValueError(
+                f"{site_id}: site_index {site_index} is outside the site_word {site_word!r}")
+        offset = sum(len(word) + 1 for word in words[:position])
+        expected_index = offset + site_index
+        if index != expected_index:
+            raise ValueError(
+                f"{site_id}: reference_index {index!r} is not the target word's carrier "
+                f"at {expected_index}")
+        if text[index] != site_word[site_index]:
             raise ValueError(
                 f"{site_id}: reference[{index!r}] is not the site's carrier "
                 f"{site_word[site_index:site_index + 1]!r}")
@@ -992,12 +1016,16 @@ def s3_slots(item, decode, phonemes, *, graded_words, waqf_words, marks_from=Non
     if not candidates:
         return []
     base_outcomes = outcome_engine.item_outcomes(candidates, decode)
-    kept = [site for site in candidates if base_outcomes[site.site_id].carrier_aligned]
-    if not kept:
+    aligned = [site for site in candidates if base_outcomes[site.site_id].carrier_aligned]
+    if not aligned:
         return []
     if marks_from is None:
+        kept = aligned
         heard_by_site = {site.site_id: base_outcomes[site.site_id].committed for site in kept}
     else:
+        kept = [site for site in aligned if base_outcomes[site.site_id].committed is None]
+        if not kept:
+            return []
         candidate_outcomes = outcome_engine.item_outcomes(kept, marks_from)
         heard_by_site = {site.site_id: candidate_outcomes[site.site_id].committed for site in kept}
     return [{"surah": item["surah"], "ayah": item["ayah"], "prescribed": "sukun",

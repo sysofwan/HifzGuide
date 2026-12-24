@@ -28,7 +28,8 @@ META = "tools/tadabur/tlog/fresh/meta.json"
 
 
 def _take_world():
-    sites = [{"site_id": SITE, "site_word": REFERENCE, "site_index": 0}]
+    sites = [{"site_id": SITE, "site_word": REFERENCE, "site_index": 0,
+              "word_index": 0, "window_start": 0}]
     item = {"key": f"{SITE}#drop#1", "site_id": SITE, "intent": "drop", "take_n": 1,
             "wav_sha256": "a" * 64, "audio_filename": "take.wav",
             "checks": [{"flush": True, "hop": REFERENCE, "overlap": ""}]}

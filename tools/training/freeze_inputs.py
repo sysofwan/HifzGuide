@@ -60,37 +60,38 @@ def _git_records(repo: Path, *args: str) -> list[bytes] | None:
     return [record for record in result.stdout.split(b"\0") if record]
 
 
-def _head_blobs(repo: Path, relative: str) -> dict[str, str] | None:
-    """``path -> blob id`` of the committed tree under ``relative``; ``None`` if absent."""
+def _head_entries(repo: Path, relative: str) -> dict[str, tuple[str, str]] | None:
+    """``path -> (mode, object id)`` of the committed tree under ``relative``."""
     records = _git_records(repo, "ls-tree", "-r", "-z", "HEAD", "--", relative)
     if records is None:
         return None
-    blobs: dict[str, str] = {}
+    entries: dict[str, tuple[str, str]] = {}
     for record in records:
         meta, sep, raw_path = record.partition(b"\t")
         parts = meta.split()
         if not sep or len(parts) != 3:
             return None
-        blobs[raw_path.decode("utf-8")] = parts[2].decode("ascii")
-    return blobs
+        entries[raw_path.decode("utf-8")] = (parts[0].decode("ascii"),
+                                             parts[2].decode("ascii"))
+    return entries
 
 
-def _index_blobs(repo: Path, relative: str) -> dict[str, str] | None:
-    """``path -> blob id`` of the index under ``relative``; ``None`` if conflicted."""
+def _index_entries(repo: Path, relative: str) -> dict[str, tuple[str, str]] | None:
+    """``path -> (mode, object id)`` of the stage-zero index entries under ``relative``."""
     records = _git_records(repo, "ls-files", "-s", "-z", "--", relative)
     if records is None:
         return None
-    blobs: dict[str, str] = {}
+    entries: dict[str, tuple[str, str]] = {}
     for record in records:
         meta, sep, raw_path = record.partition(b"\t")
         parts = meta.split()
         if not sep or len(parts) != 3 or parts[2] != b"0":
             return None
         path = raw_path.decode("utf-8")
-        if path in blobs:
+        if path in entries:
             return None
-        blobs[path] = parts[1].decode("ascii")
-    return blobs
+        entries[path] = (parts[0].decode("ascii"), parts[1].decode("ascii"))
+    return entries
 
 
 def _blob_id(repo: Path, data: bytes) -> str:
@@ -150,8 +151,8 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
         if not path.is_dir():
             return Problem(spec.name, spec.path, "missing"), None
         relative_posix = relative.as_posix()
-        committed = _head_blobs(repo, relative_posix)
-        staged = _index_blobs(repo, relative_posix)
+        committed = _head_entries(repo, relative_posix)
+        staged = _index_entries(repo, relative_posix)
         root = repo.resolve()
         present = {file.resolve().relative_to(root).as_posix(): file
                    for file in path.rglob("*") if file.is_file()}
@@ -160,7 +161,7 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
         entries: list[dict] = []
         for rel in sorted(committed):
             data = present[rel].read_bytes()
-            if _blob_id(repo, data) != committed[rel]:
+            if _blob_id(repo, data) != committed[rel][1]:
                 return Problem(spec.name, spec.path, "uncommitted"), None
             entries.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest()})
         digest = _digest_directory(entries)
@@ -177,8 +178,8 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
         # with the committed tree entry using git objects only; the committed provenance
         # records the digest, and the A5 scan covers a re-cut in history.
         relative_posix = relative.as_posix()
-        committed = _head_blobs(repo, relative_posix)
-        staged = _index_blobs(repo, relative_posix)
+        committed = _head_entries(repo, relative_posix)
+        staged = _index_entries(repo, relative_posix)
         if committed is None or staged != committed or relative_posix not in committed:
             return Problem(spec.name, spec.path, "uncommitted"), None
         provenance_rel = Path(spec.recorded_in)

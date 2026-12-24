@@ -142,6 +142,19 @@ def slice_commit_available(repo, slice_commit: str = SLICE_COMMIT) -> bool:
     return result.returncode == 0
 
 
+def _commit_id(repo: Path, ref: str) -> str | None:
+    result = _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if result.returncode != 0:
+        return None
+    text = result.stdout.strip()
+    return text or None
+
+
+def head_commit(repo) -> str | None:
+    """The full commit id of HEAD, or ``None`` on an unborn checkout."""
+    return _commit_id(Path(repo), "HEAD")
+
+
 def keeper_digests_at(repo, rev: str, paths) -> frozenset[str]:
     """The checkpoint digests of the committed keeper completion logs at ``rev``."""
     digests: set[str] = set()
@@ -162,12 +175,15 @@ def keeper_digests_at(repo, rev: str, paths) -> frozenset[str]:
 
 
 def scan_revision(repo) -> str:
-    """The revision the pre-freeze scan reads: HEAD before the freeze, else the generator commit."""
+    """Full commit the pre-freeze scan reads: HEAD's commit before the freeze, else generator."""
     repo = Path(repo)
-    tracked = _tracked_files(repo, "HEAD")
-    if FREEZE_RECORD not in tracked:
+    head = head_commit(repo)
+    if head is None:
         return "HEAD"
-    data = _show(repo, "HEAD", FREEZE_RECORD)
+    tracked = _tracked_files(repo, head)
+    if FREEZE_RECORD not in tracked:
+        return head
+    data = _show(repo, head, FREEZE_RECORD)
     try:
         record = json.loads(data.decode("utf-8")) if data is not None else {}
     except (UnicodeDecodeError, ValueError) as error:
@@ -175,11 +191,11 @@ def scan_revision(repo) -> str:
     commit = (record.get("generator") or {}).get("git_commit")
     if not isinstance(commit, str) or not commit:
         raise ValueError("the freeze record names no generator.git_commit")
-    verified = _git(repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
-    if verified.returncode != 0:
+    resolved = _commit_id(repo, commit)
+    if resolved is None:
         raise ValueError(
             f"the freeze record's generator.git_commit {commit!r} is not a commit of this repository")
-    return commit
+    return resolved
 
 
 def scan_before_freeze(repo, *, keeper_sha256=(), slice_commit: str = SLICE_COMMIT) -> list[Hit]:

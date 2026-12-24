@@ -52,7 +52,7 @@ def _problems_text(problems) -> str:
 
 def _g1_power(g1: dict) -> float:
     if g1.get("owner_amendment") is not None:
-        return NormalDist().cdf(abs(g1["margin_pts"]) / 100 / g1["se_used"] - 1.96)
+        return NormalDist().cdf(-g1["margin_pts"] / 100 / g1["se_used"] - 1.96)
     if g1["margin_pts"] == -10:
         return g1["p_10"]
     return g1["p_15"]
@@ -127,10 +127,9 @@ def assemble_record(sections: dict, *, frozen_on, h4: float, h5: float, remedies
     return record
 
 
-def _keeper_digests(repo: Path) -> frozenset[str]:
-    paths = [spec.path for spec in freeze_inputs.INPUT_SPECS
-             if spec.name.startswith("arm_log_")]
-    return freeze_scan.keeper_digests_at(repo, freeze_scan.scan_revision(repo), paths)
+def _keeper_paths() -> list[str]:
+    return [spec.path for spec in freeze_inputs.INPUT_SPECS
+            if spec.name.startswith("arm_log_")]
 
 
 def main(argv=None, *, specs=None) -> int:
@@ -140,7 +139,12 @@ def main(argv=None, *, specs=None) -> int:
     repo = Path(args.repo)
 
     problems = freeze_inputs.check_inputs(table, repo=repo)
-    hits = freeze_scan.scan_before_freeze(repo, keeper_sha256=_keeper_digests(repo))
+    head_before = freeze_scan.head_commit(repo)
+    rev = freeze_scan.scan_revision(repo)
+    keepers = freeze_scan.keeper_digests_at(repo, rev, _keeper_paths())
+    hits = freeze_scan.scan_committed_artifacts(repo, keeper_sha256=keepers, rev=rev)
+    head_after = freeze_scan.head_commit(repo)
+    moved = head_after != head_before
     if args.check:
         for problem in problems:
             print(f"{problem.name} ({problem.kind}): {problem.path}")
@@ -149,6 +153,10 @@ def main(argv=None, *, specs=None) -> int:
         if not freeze_scan.slice_commit_available(repo):
             print("note: the sealed-slice check could not run: slice commit "
                   f"{freeze_scan.SLICE_COMMIT[:8]} is not in this repository")
+        if moved:
+            print(f"readiness refused: HEAD moved during the check "
+                  f"({head_before} -> {head_after})")
+            return 1
         if problems or hits:
             print(f"readiness: {len(problems)} problem input(s), {len(hits)} scan hit(s)")
             return 1
@@ -165,6 +173,10 @@ def main(argv=None, *, specs=None) -> int:
     ]
     if missing_flags:
         parser.error(f"the write path needs {', '.join(missing_flags)}")
+    if moved:
+        raise SystemExit(
+            "refusing to write the clean-tlog freeze: HEAD moved during the check "
+            f"({head_before} -> {head_after})")
     if problems:
         raise SystemExit(
             f"refusing to write the clean-tlog freeze: {_problems_text(problems)}")

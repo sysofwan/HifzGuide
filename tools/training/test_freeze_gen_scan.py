@@ -21,8 +21,11 @@ the operator's attestation stays). A tracked JSON or ``.json.gz`` file is a hit 
 Architect r26 §8 item 1 as written ("any provenance.json whose ``data_slices[].role`` names
 ``fresh.confirm.*``") would hit ``tools/tadabur/tlog/fresh/provenance.json`` and its ``ident/``
 sibling: those are ``kind == "label"`` records of the slice's own construction and are committed
-by design. So only a decode (``kind == "eval"`` or a manifest) can be a hit; a label record and
-a training record (``kind == "train"``, whose parents are h448 and base) never is.
+by design. So the confirm-role rule applies to decodes only (``kind == "eval"``), and a label
+record is exempt from that rule alone: the arm or keeper parent rule applies to every record kind
+except ``train`` (architect r27 C2; ``test_freeze_gen_scan_freeze.py`` pins a label record with a
+keeper parent). A training record (``kind == "train"``, whose parents are h448 and base) trains a
+new model and decodes no evaluation audio, so it never is a hit.
 
 Items 3 and 4 of r26 §8 are not pinned: item 3 ("derived from a confirm manifest") has no
 mechanical meaning, and ``meta.json`` carries no digest for item 4 (the confirm.1 digest is in
@@ -234,8 +237,10 @@ def test_a_real_baseline_record_turned_into_an_arm_decode_is_a_hit(real_repo):
     assert _paths(real_repo) == [relative]
 
 
-def test_the_committed_checkout_holds_no_arm_decode():
-    assert freeze_scan.scan_committed_artifacts(REPO) == []
+def test_the_committed_checkout_held_no_arm_decode_before_the_freeze():
+    # Before a freeze is committed this scans HEAD; after it, the tree at the freeze record's
+    # generator commit, so the guarantee stays checked once #410 commits arm decodes.
+    assert freeze_scan.scan_before_freeze(REPO) == []
 
 
 # --- readiness mode ---------------------------------------------------------------------------

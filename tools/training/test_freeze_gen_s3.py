@@ -7,10 +7,13 @@ Contract this file pins (brief Decisions; prereg §5.3 table row S3 and §5.3's 
 The count is made on fresh.look gating from base's committed decode and scaled to confirm.1.
 
 ``training.freeze_calc.s3_unseen_count(slots, seen_ayat) -> int``: each slot is
-``{"surah": int, "ayah": int, "prescribed": str, "heard": str | None}`` (the harness's marks, as
-``s1_population`` reads them; ``heard`` is ``None`` when base heard no mark). A slot is an
-unseen slot when the mushaf prescribes ``"sukun"``, base heard no mark, and ``(surah, ayah)`` is
-not in ``seen_ayat`` (a set of ``(surah, ayah)`` pairs).
+``{"surah": int, "ayah": int, "prescribed": str, "heard": str | None}``. The slots do not come
+from the sizing words' ``slot_outcomes`` (those hold only fatha, damma and kasra slots, never a
+sukun one): they are the mushaf's sukun on a carrier, from the reference text, with the mark
+base's aligned decode puts on it (``heard`` is ``None`` when it puts none). The extractor that
+builds them from the committed inputs is round 3 (architect r27 C3); this function only counts.
+A slot is an unseen slot when the mushaf prescribes ``"sukun"``, base heard no mark, and
+``(surah, ayah)`` is not in ``seen_ayat`` (a set of ``(surah, ayah)`` pairs).
 
 ``freeze_calc.s3_section(look_count, *, look_gating, confirm_1_gating, owner_remedy=None)``:
 

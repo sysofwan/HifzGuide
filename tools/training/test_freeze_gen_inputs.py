@@ -473,14 +473,28 @@ def test_the_readiness_command_never_opens_the_sealed_manifest(sealed, manifest_
 
 
 def test_the_write_path_never_opens_the_sealed_manifest(sealed, manifest_opens, tmp_path,
-                                                        capsys):
-    try:
-        code, said = _run(["--repo", str(sealed), "--out-dir", str(tmp_path / "out"),
-                           *WRITE_FLAGS], [_sealed_spec()], capsys)
-    except Exception:       # noqa: BLE001 -- round 1 has no assembly; only the opens matter
-        said = ""
+                                                        capsys, monkeypatch):
+    # With the sealed manifest the only input and every input ready, the write path loads the
+    # inputs and then refuses for want of the rest (no section is collected yet). The refusal
+    # must be that one: a SystemExit with a message that is not about an input, reached after the
+    # inputs were checked, so an early crash cannot pass for "never opened".
+    checked: list[str] = []
+    for name in ("check_inputs", "load_inputs"):
+        real = getattr(freeze_inputs, name)
+        monkeypatch.setattr(freeze_inputs, name,
+                            lambda *a, _real=real, _name=name, **k: (
+                                checked.append(_name), _real(*a, **k))[1])
 
+    with pytest.raises(SystemExit) as stop:
+        clean_tlog_freeze.main(["--repo", str(sealed), "--out-dir", str(tmp_path / "out"),
+                                *WRITE_FLAGS], specs=[_sealed_spec()])
+
+    said = stop.value.code
+    assert isinstance(said, str) and said.strip()
+    assert checked, "the write path refused before it checked the inputs"
     assert SEALED_SPEC_NAME not in said
+    assert "not ready" not in said
+    assert not (tmp_path / "out").exists()
     assert manifest_opens == []
 
 

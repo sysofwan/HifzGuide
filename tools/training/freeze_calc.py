@@ -18,15 +18,22 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
+from datetime import date
 from pathlib import Path
 from statistics import NormalDist
 
 import numpy as np
 
+from tadabur import deliberate_takes
 from tadabur.look_mistake_power import SEED as VERDICT_SEED
 from tadabur.look_mistake_power import _seed_int as _verdict_seed_int
 from tadabur.substitution_sizing import HARAKAS as HARAKA_MARKS
+from tadabur.substitution_sizing import MARGIN_FACTOR as SIZING_MARGIN_FACTOR
+from tadabur.substitution_sizing import MIN_DISCORDANT as SIZING_MIN_DISCORDANT
+from tadabur.substitution_sizing import REPLICATES as SIZING_REPLICATES
+from tadabur.substitution_sizing import SEED as SIZING_SEED
 from tadabur.tlog_index import require_committed, sha256_file
 from training import freeze_record
 from training import muraja_policy as mp
@@ -36,11 +43,32 @@ VERDICT_SEED_INT = _verdict_seed_int(VERDICT_SEED)
 NORMAL = NormalDist()
 #: The planning-power normal quantile (prereg §5.2, r26 §5): z_0.975 + z_0.80 = 2.8016.
 PLANNING_Z = 1.96 + NORMAL.inv_cdf(0.80)
-#: The substitution sizing's recorded seed and replicate count (prereg §7, sizing JSON).
-SIZING_SEED = "clean-tlog-substitution-sizing-2026-12"
-SIZING_REPLICATES = 10_000
-SIZING_MARGIN_FACTOR = 3.6
-SIZING_MIN_DISCORDANT = 10
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_COMMIT_HEX = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def is_iso_date(value) -> bool:
+    """True when ``value`` is a real calendar date written ``YYYY-MM-DD``."""
+    if not isinstance(value, str) or not _ISO_DATE.match(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_valid_remedy(remedy, *, bar: str | None = None) -> bool:
+    if not isinstance(remedy, dict):
+        return False
+    if remedy.get("kind") != "owner_amendment":
+        return False
+    if bar is not None and remedy.get("bar") != bar:
+        return False
+    commit = remedy.get("commit")
+    if not isinstance(commit, str) or not _COMMIT_HEX.fullmatch(commit):
+        return False
+    return is_iso_date(remedy.get("date"))
 
 _SIGNED = {dotted: value for dotted, value, _ in freeze_record.SIGNED_CONSTANTS}
 
@@ -57,14 +85,17 @@ def _cluster_positions(keys: list) -> list[int]:
     return [position[key] for key in keys]
 
 
-def _replicates(nums: np.ndarray, dens: np.ndarray, keys: list) -> np.ndarray:
+def _resample(keys: list) -> Resample:
     """One shared clustered bootstrap draw at the verdict seed (prereg §7)."""
-    resample = Resample.by_cluster(
+    return Resample.by_cluster(
         _cluster_positions(keys),
         replicates=int(_signed("statistics.replicates")),
         seed=VERDICT_SEED_INT,
     )
-    return resample.ratios(nums, dens)
+
+
+def _replicates(nums: np.ndarray, dens: np.ndarray, keys: list) -> np.ndarray:
+    return _resample(keys).ratios(nums, dens)
 
 
 # --- G2 and S4 (amendment A4; prereg §5.3) ---------------------------------------------------
@@ -95,6 +126,69 @@ def g2_s4(n_mid_word: int) -> tuple[dict, dict]:
     return g2, s4
 
 
+def _kept_takes(rows) -> dict[str, set[str]]:
+    """Each site's kept intents, refusing two kept takes of one intent."""
+    kept: dict[str, set[str]] = {}
+    for row in rows:
+        if not row.get("kept"):
+            continue
+        site = row["site_id"]
+        intent = row["intent"]
+        intents = kept.setdefault(site, set())
+        if intent in intents:
+            raise ValueError(
+                f"the take log has two kept {intent!r} takes for site {site}")
+        intents.add(intent)
+    return kept
+
+
+def g2_site_count(rows) -> int:
+    """The mid-word sites with both a kept correct and a kept drop take (amendment A4)."""
+    kept = _kept_takes(rows)
+    return sum(
+        1 for site, intents in kept.items()
+        if site.split(":", 1)[0] == "mid_word" and {"correct", "drop"} <= intents
+    )
+
+
+def g2_site_count_from_log(path) -> int:
+    """Read ``takes.jsonl``, validate every row, and count whole mid-word sites (A4)."""
+    rows = []
+    with open(path, encoding="utf-8") as handle:
+        for lineno, raw in enumerate(handle, 1):
+            if not raw.strip():
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError as error:
+                raise ValueError(f"{path}:{lineno}: {error}") from error
+            deliberate_takes.validate_row(row)
+            rows.append(row)
+    return g2_site_count(rows)
+
+
+def g2_n(rows, site_ids) -> int:
+    """The longest prefix of the committed mid-word list recorded whole, in file order (A4)."""
+    listed = list(site_ids)
+    listed_set = set(listed)
+    kept = _kept_takes(rows)
+    for site in kept:
+        if site.split(":", 1)[0] == "mid_word" and site not in listed_set:
+            raise ValueError(f"a kept mid-word take is not on the committed site list: {site}")
+    whole = {
+        site for site, intents in kept.items()
+        if site.split(":", 1)[0] == "mid_word" and {"correct", "drop"} <= intents
+    }
+    for index, site in enumerate(listed):
+        if site in whole:
+            continue
+        if any(later in whole for later in listed[index + 1:]):
+            raise ValueError(
+                f"the take log breaks file order: whole site(s) after unrecorded site {site}")
+        return index
+    return len(listed)
+
+
 # --- X1 (prereg §5.3, §6) --------------------------------------------------------------------
 
 
@@ -121,6 +215,91 @@ def x1_section(discordant: int) -> dict:
         "discordant_base_h448": discordant,
         "k": k,
         "p_pass": p_pass(k),
+    }
+
+
+# --- G3 (prereg §5.2, §6; amendment A6; owner 2026-12-24) ----------------------------------
+
+
+def g3_words_from_sizing(rows) -> list[dict]:
+    """Map the sizing words rows to G3's strict fresh.look gating words (one per key, word)."""
+    words: dict[tuple, dict] = {}
+    for row in rows:
+        if row.get("scoring") != "strict" or not row.get("gating"):
+            continue
+        if row.get("model") not in ("base", "h448"):
+            continue
+        key = (row["key"], row["word"])
+        word = words.setdefault(
+            key, {"surah": row["surah"], "base": None, "h448": None})
+        if row.get("graded"):
+            drops = len(row["drops"])
+            slots = sum(row["drop_slots"].values())
+            word[row["model"]] = (drops, slots)
+    return [words[key] for key in sorted(words)]
+
+
+def g3_section(words, *, look_gating: int, confirm_1_gating: int) -> dict:
+    """G3's own-set gap, both-graded paired SE, projection, margin and power (A6)."""
+    if look_gating <= 0 or confirm_1_gating <= 0:
+        raise ValueError("g3 projection needs positive fresh gating counts")
+    base_drops = base_slots = h448_drops = h448_slots = 0
+    both: dict[int, list[int]] = {}
+    for word in words:
+        base, h448 = word.get("base"), word.get("h448")
+        if base is None and h448 is None:
+            continue
+        if base is not None:
+            base_drops += base[0]
+            base_slots += base[1]
+        if h448 is not None:
+            h448_drops += h448[0]
+            h448_slots += h448[1]
+        if base is not None and h448 is not None:
+            acc = both.setdefault(word["surah"], [0, 0, 0, 0])
+            acc[0] += base[0]
+            acc[1] += base[1]
+            acc[2] += h448[0]
+            acc[3] += h448[1]
+    if base_slots <= 0 or h448_slots <= 0:
+        raise ValueError("g3's own-set gap needs positive graded slots")
+    if len(both) < 2:
+        raise ValueError(f"g3 needs at least two both-graded surah clusters, got {len(both)}")
+    gap_pts = 100.0 * (base_drops / base_slots - h448_drops / h448_slots)
+    both_base_drops = sum(v[0] for v in both.values())
+    both_base_slots = sum(v[1] for v in both.values())
+    both_h448_drops = sum(v[2] for v in both.values())
+    both_h448_slots = sum(v[3] for v in both.values())
+    if both_base_slots <= 0 or both_h448_slots <= 0:
+        raise ValueError("g3's both-graded gap needs positive graded slots")
+    gap_pts_both = 100.0 * (both_base_drops / both_base_slots
+                            - both_h448_drops / both_h448_slots)
+    surahs = sorted(both)
+    bd = np.array([both[s][0] for s in surahs], dtype=float)
+    bs = np.array([both[s][1] for s in surahs], dtype=float)
+    hd = np.array([both[s][2] for s in surahs], dtype=float)
+    hs = np.array([both[s][3] for s in surahs], dtype=float)
+    resample = _resample(surahs)
+    base_rates = resample.ratios(bd, bs)
+    h448_rates = resample.ratios(hd, hs)
+    differences = 100.0 * (base_rates - h448_rates)
+    if np.isnan(differences).any():
+        raise ValueError("g3's bootstrap has an undefined replicate")
+    se3_look = float(np.std(differences, ddof=1))
+    if not math.isfinite(se3_look) or se3_look <= 0:
+        raise ValueError(f"g3's paired SE is not positive: {se3_look}")
+    se3 = se3_look * math.sqrt(look_gating / confirm_1_gating)
+    m3_pts = gap_pts + SIZING_MARGIN_FACTOR * se3
+    return {
+        "gap_pts": gap_pts,
+        "gap_basis": "own_set",
+        "se3_look": se3_look,
+        "se3": se3,
+        "se3_basis": "both_graded",
+        "m3_pts": m3_pts,
+        "p_pass": NORMAL.cdf(m3_pts / se3 - 1.96),
+        "gap_pts_both_graded": gap_pts_both,
+        "m3_pts_both_graded": gap_pts_both + SIZING_MARGIN_FACTOR * se3,
     }
 
 
@@ -190,7 +369,7 @@ def _fresh_meta() -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _validate_sizing(sizing: dict) -> None:
+def _validate_sizing(sizing: dict, fresh_meta=None) -> None:
     for key, expected in (
         ("seed", SIZING_SEED),
         ("replicates", SIZING_REPLICATES),
@@ -208,7 +387,8 @@ def _validate_sizing(sizing: dict) -> None:
         if not ok:
             raise ValueError(
                 f"sizing.{key} is {actual!r}, not the signed {expected!r}")
-    look_gating, confirm_gating = fresh_gating_counts(_fresh_meta())
+    look_gating, confirm_gating = fresh_gating_counts(
+        _fresh_meta() if fresh_meta is None else fresh_meta)
     expected_scale = math.sqrt(look_gating / confirm_gating)
     scale = sizing.get("confirm_scale")
     if (not isinstance(scale, (int, float)) or isinstance(scale, bool)
@@ -218,11 +398,11 @@ def _validate_sizing(sizing: dict) -> None:
             f"= {expected_scale}")
 
 
-def hurdle_section(sizing: dict, bar: str) -> dict:
+def hurdle_section(sizing: dict, bar: str, *, fresh_meta=None) -> dict:
     """G8 or G9's margin and demotion, read from ``docs/substitution-sizing.json`` (§5.2, §6)."""
     if bar not in ("G8", "G9"):
         raise ValueError(f"hurdle_section reads G8 or G9, not {bar}")
-    _validate_sizing(sizing)
+    _validate_sizing(sizing, fresh_meta)
     guard = sizing["populations"]["gating"]["guards"][bar]
     se_look = float(guard["se_look"])
     se_confirm = float(guard["se_confirm"])
@@ -272,9 +452,9 @@ def hurdle_section(sizing: dict, bar: str) -> dict:
     }
 
 
-def planning_closures(sizing: dict) -> dict:
+def planning_closures(sizing: dict, *, fresh_meta=None) -> dict:
     """H4/H5's gap closure for 80% power (prereg §5.2, r26 §5, amendment A6)."""
-    _validate_sizing(sizing)
+    _validate_sizing(sizing, fresh_meta)
     gating = sizing["populations"]["gating"]
     se9 = float(gating["guards"]["G9"]["se_confirm"])
     se8 = float(gating["guards"]["G8"]["se_confirm"])
@@ -446,14 +626,145 @@ def h1_section(items, *, look_gating: int, confirm_1_gating: int) -> dict:
     }
 
 
-def h1_feasibility(se_confirm_1: float) -> dict:
+def h1_feasibility(se_confirm_1: float, *, bar_point=None, bar_upper=None) -> dict:
     """H1's reported feasibility lines from the projected SE (prereg §5.1; r26 §5)."""
     if se_confirm_1 <= 0:
         raise ValueError("h1 feasibility needs a positive projected SE")
+    point = float(_signed("h1.bar_point") if bar_point is None else bar_point)
+    upper = float(_signed("h1.bar_upper") if bar_upper is None else bar_upper)
+    margin = upper - point
     return {
-        "p_upper_below_1_at_0_80": NORMAL.cdf(0.20 / se_confirm_1 - 1.96),
-        "ratio_at_85pct_point": 0.80 - 1.0364 * se_confirm_1,
+        "p_upper_below_1_at_0_80":
+            NORMAL.cdf(margin / se_confirm_1 - 1.96),
+        "ratio_at_85pct_point":
+            point - NORMAL.inv_cdf(0.85) * se_confirm_1,
     }
+
+
+# --- S3 (prereg §5.3; owner 2026-12-24) -----------------------------------------------------
+
+
+def s3_unseen_count(slots, seen_ayat) -> int:
+    """Prescribed sukun slots where base heard no mark and the ayah is not seen (prereg §5.3)."""
+    seen = set(seen_ayat)
+    return sum(
+        1 for slot in slots
+        if slot.get("prescribed") == "sukun"
+        and slot.get("heard") is None
+        and (slot.get("surah"), slot.get("ayah")) not in seen
+    )
+
+
+def s3_section(look_count: int, *, look_gating: int, confirm_1_gating: int,
+               owner_remedy=None) -> dict:
+    """S3's unseen-slot projection to confirm.1, with the 100-400 window rule (prereg §5.3)."""
+    if (isinstance(look_count, bool) or not isinstance(look_count, int) or look_count < 0):
+        raise ValueError(f"s3 look_count must be a non-negative integer, not {look_count!r}")
+    if look_gating <= 0 or confirm_1_gating <= 0:
+        raise ValueError("s3 projection needs positive fresh gating counts")
+    unseen_slots = (look_count * confirm_1_gating) // look_gating
+    if 100 <= unseen_slots <= 400 and not _is_valid_remedy(owner_remedy, bar="S3"):
+        raise ValueError(
+            f"s3 projection of {unseen_slots} unseen slots is in the 100-400 window and "
+            "needs a dated owner remedy for S3")
+    return {
+        "unseen_slots": unseen_slots,
+        "demoted": unseen_slots < 200,
+        "look_count": look_count,
+        "basis": "fresh_look_gating_scaled",
+    }
+
+
+def labelled_sukun_sites(statistics: dict) -> int:
+    """The label manifest's labelled sukun sites: mid_word + waqf_final + wasl_final."""
+    sites = statistics["sites"]
+    return sum(int(sites[name]["labelled"])
+               for name in ("mid_word", "waqf_final", "wasl_final"))
+
+
+_SEEN_AYAH = re.compile(r"^(\d+):(\d+)$")
+
+
+def read_seen_ayat(path, *, label_set_manifest_sha256: str) -> frozenset:
+    """Read the committed seen-ayat list, refusing a list from another label set."""
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    for key in ("label_set_manifest_sha256", "ayat"):
+        if key not in payload:
+            raise ValueError(f"the seen-ayat list is missing {key}")
+    if payload["label_set_manifest_sha256"] != label_set_manifest_sha256:
+        raise ValueError(
+            "the seen-ayat list's label_set_manifest_sha256 does not match the committed "
+            f"label set manifest ({label_set_manifest_sha256})")
+    seen = set()
+    for entry in payload["ayat"]:
+        if not isinstance(entry, str):
+            raise ValueError(f"a seen ayah is not '<surah>:<ayah>': {entry!r}")
+        match = _SEEN_AYAH.fullmatch(entry)
+        if match is None:
+            raise ValueError(f"a seen ayah is not '<surah>:<ayah>': {entry!r}")
+        seen.add((int(match.group(1)), int(match.group(2))))
+    return frozenset(seen)
+
+
+# --- pins (prereg §1, §3, §6; architect r27 B1) ---------------------------------------------
+
+
+def pins_section(sizing: dict, *, harness_binary_sha256: str, quran_db_sha256: str) -> dict:
+    """Prereg §3/§6 pins: the sizing's commits, the signed models, and the two digests."""
+    for key in ("pin_commit", "regression_commit"):
+        if key not in sizing:
+            raise ValueError(f"sizing.{key} is missing")
+    regression = sizing["regression_commit"]
+    if regression != _signed("pins.muraja_regression_commit"):
+        raise ValueError(
+            f"the sizing's regression commit {regression!r} is not the signed regression commit")
+    for argument, digest in (("harness_binary_sha256", harness_binary_sha256),
+                             ("quran_db_sha256", quran_db_sha256)):
+        if not isinstance(digest, str) or not freeze_record._SHA256_HEX.fullmatch(digest):
+            raise ValueError(f"{argument} must be 64 lowercase hex digits, not {digest!r}")
+    return {
+        "muraja_commit": sizing["pin_commit"],
+        "muraja_regression_commit": regression,
+        "harness_binary_sha256": harness_binary_sha256,
+        "quran_db_sha256": quran_db_sha256,
+        "base_model": {
+            "hub_id": _signed("pins.base_model.hub_id"),
+            "revision": _signed("pins.base_model.revision"),
+        },
+        "h448_sha256": _signed("pins.h448_sha256"),
+    }
+
+
+def grader_database_sha256(provenance: dict) -> str:
+    """The byte digest of the grader database the sizing harness opened (r27 B1)."""
+    for entry in provenance.get("data_slices", []):
+        if entry.get("kind") == "grader_database" and isinstance(entry.get("sha256"), str):
+            return entry["sha256"]
+    raise ValueError("the sizing provenance has no grader_database data slice")
+
+
+def collect_pins(sizing: dict, provenance: dict, *, harness_root,
+                 expected_binary_sha256: str | None = None) -> dict:
+    """Find the harness binary and grader database digests and build the pins section."""
+    commit = sizing.get("pin_commit")
+    harness = mp.Harness.locate(root=Path(harness_root), commit=commit) if commit else None
+    if harness is None:
+        raise ValueError(
+            f"no usable harness for commit {commit!r} under {harness_root!r} "
+            f"(build it with `bash {mp.BUILD_SCRIPT} {commit}`)")
+    quran_db_sha256 = grader_database_sha256(provenance)
+    actual_db = sha256_file(harness.quran_db)
+    if actual_db != quran_db_sha256:
+        raise ValueError(
+            f"the harness's quran_db does not hash to the sizing provenance's grader_database "
+            f"digest ({actual_db} != {quran_db_sha256})")
+    binary_sha256 = sha256_file(harness.binary)
+    if expected_binary_sha256 is not None and binary_sha256 != expected_binary_sha256:
+        raise ValueError(
+            f"harness_binary_sha256 cross-check failed: {binary_sha256} != "
+            f"{expected_binary_sha256}")
+    return pins_section(sizing, harness_binary_sha256=binary_sha256,
+                        quran_db_sha256=quran_db_sha256)
 
 
 # --- G6 (prereg §5.2 G6, §6 line 289; principal r12 §4) -------------------------------------

@@ -22,7 +22,7 @@ SECTIONS = (
     ("H1", "h1", "Prereg §5.1 and §6; fresh-slices amendment §6."),
     ("G1", "g1", "Prereg §5.2 and amendment A3."),
     ("G2", "g2", "Prereg §6 and amendment A4."),
-    ("G3", "g3", "Prereg §5.2, §6 and amendment A6."),
+    ("G3", "g3", "Prereg §5.2, §6 and amendment A6; owner approval 2026-12-24."),
     ("G6", "g6",
      "Prereg §5.2 G6 and §6 line 289. The signed text is silent on qdat's cluster; "
      "principal r12 §4 fixes it to the reciter."),
@@ -30,10 +30,12 @@ SECTIONS = (
     ("G9", "g9", "Prereg §5.2 and §6; read from docs/substitution-sizing.json."),
     ("X1", "x1", "Prereg §5.3 and §6."),
     ("S1", "s1", "Prereg §5.3 line 240-248 and §6; the harness engine (principal r12 §5)."),
-    ("S3", "s3", "Prereg §5.3 and §6."),
+    ("S3", "s3", "Prereg §5.3 and §6; owner approval 2026-12-24."),
     ("S4", "s4", "Prereg §5.3 and amendment A4."),
     ("A8", "a8", "Amendment 1 A8."),
     ("G7", "g7", "Prereg §5.2 G7."),
+    ("flag_cause_split", "flag_cause_split", "Prereg §6 and disclosure 5."),
+    ("power", "power", "Prereg §6."),
 )
 
 
@@ -45,6 +47,21 @@ def serialize(record: dict) -> bytes:
 
 def _compact(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _h1_feasibility_line(h1: dict) -> str:
+    from training import freeze_calc
+
+    lines = freeze_calc.h1_feasibility(
+        h1["se_confirm_1_projected"],
+        bar_point=h1["bar_point"],
+        bar_upper=h1["bar_upper"],
+    )
+    return (
+        f"Feasibility (reported only): P(upper < {h1['bar_upper']:.2f} | "
+        f"true ratio {h1['bar_point']:.2f}) = {lines['p_upper_below_1_at_0_80']:.4f}; "
+        f"ratio at 85% power = {lines['ratio_at_85pct_point']:.4f}"
+    )
 
 
 def render_md(record_json: bytes) -> str:
@@ -61,13 +78,30 @@ def render_md(record_json: bytes) -> str:
     ]
     for name, key, citation in SECTIONS:
         lines += [f"## {name}", "", citation, ""]
-        if name == "S1":
+        if name == "H1":
+            lines.append(_h1_feasibility_line(record["h1"]))
+            lines.append("")
+        elif name == "S1":
             lines.append(
                 "S1's population is a word-level upper bound; the readout counts it the same way.")
             if record["s1"]["demoted"]:
                 lines.append("The population is under 20 items: this ceiling is reported-only.")
             else:
                 lines.append("The ceiling is enforced.")
+            lines.append("")
+        elif name == "G3":
+            g3 = record["g3"]
+            lines.append(
+                "The gated values use the own-set gap and the both-graded paired SE "
+                f"({g3['gap_basis']}, {g3['se3_basis']}). Reported both-graded lines, never "
+                f"gated: gap {g3['gap_pts_both_graded']:.4f} pts, "
+                f"m3 {g3['m3_pts_both_graded']:.4f} pts.")
+            lines.append("")
+        elif name == "S3":
+            s3 = record["s3"]
+            lines.append(
+                f"The unseen-slot count is a projection: look_count {s3['look_count']} projects "
+                f"to {s3['unseen_slots']} confirm.1 slots ({s3['basis']}).")
             lines.append("")
         lines += [_compact(record[key]), ""]
     lines += [

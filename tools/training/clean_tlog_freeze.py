@@ -1,8 +1,8 @@
-"""Generate the clean-tlog freeze record and its rendered document (#409, round 1).
+"""Generate the clean-tlog freeze record and its rendered document (#409, round 2).
 
-Round 1 implements the input table, refusal and readiness mode, every section calculator except
-G3 and S3 (open owner questions), the A8 rebuild and the renderer. The end-to-end write refuses
-cleanly, naming G3 and S3, until round 2 adds them; it never invents a value for either.
+Round 2 computes G3, S3, pins, the arm-decode scan and the record assembly. The input-to-
+section collector (``collect_sections``) and the S3 slot extractor are round 3, so the
+write path refuses, naming what is missing, and never invents a value.
 
 Usage (from ``tools/``)::
 
@@ -15,8 +15,20 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from statistics import NormalDist
 
-from training import freeze_inputs
+from training import freeze_calc, freeze_inputs, freeze_record, freeze_scan
+
+REQUIRED_SECTIONS = (
+    "generator", "documents", "pins", "keepers", "inputs", "decode", "preconditions",
+    "h1", "g1", "g2", "g3", "g6", "g8", "g9", "x1", "s1", "s3", "s4",
+    "flag_cause_split", "a8",
+)
+_SIGNED = {dotted: value for dotted, value, _ in freeze_record.SIGNED_CONSTANTS}
+
+
+def _signed(dotted: str):
+    return _SIGNED[dotted]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -38,6 +50,81 @@ def _problems_text(problems) -> str:
                      for problem in problems)
 
 
+def _g1_power(g1: dict) -> float:
+    if g1["margin_pts"] == -10:
+        return g1["p_10"]
+    return g1["p_15"]
+
+
+def _validate_remedies(remedies) -> list:
+    if not isinstance(remedies, (list, tuple)):
+        raise ValueError("remedies must be a list")
+    checked = []
+    for index, remedy in enumerate(remedies):
+        if not isinstance(remedy, dict):
+            raise ValueError(f"remedies.{index}: must be an object")
+        if not freeze_calc.is_iso_date(remedy.get("date")):
+            raise ValueError(
+                f"remedies.{index}.date: must be a real ISO date (YYYY-MM-DD)")
+        checked.append(dict(remedy))
+    return checked
+
+
+def assemble_record(sections: dict, *, frozen_on, h4: float, h5: float, remedies=()) -> dict:
+    """Assemble and validate the complete ``clean-tlog-freeze/1`` record from its sections."""
+    for name in REQUIRED_SECTIONS:
+        if name not in sections:
+            raise ValueError(f"sections is missing {name}")
+    if not freeze_calc.is_iso_date(frozen_on):
+        raise ValueError(f"frozen_on must be a real ISO date (YYYY-MM-DD), not {frozen_on!r}")
+    checked_remedies = _validate_remedies(remedies)
+
+    s3 = sections["s3"]
+    if 100 <= s3["unseen_slots"] <= 400 and not any(
+        remedy.get("kind") == "owner_amendment" and remedy.get("bar") == "S3"
+        for remedy in checked_remedies
+    ):
+        raise ValueError(
+            f"s3.unseen_slots {s3['unseen_slots']} is in the 100-400 projection window and "
+            "needs an owner_amendment remedy for S3")
+
+    g1, g2, g3, g6 = sections["g1"], sections["g2"], sections["g3"], sections["g6"]
+    g6_power = g6.get(
+        "p_pass",
+        NormalDist().cdf(g6["margin_per_1000"] / g6["se_per_1000"] - 1.96),
+    )
+    per_bar = {
+        "G1": _g1_power(g1),
+        "G2": g2["p_pass"],
+        "G3": g3["p_pass"],
+        "G6": g6_power,
+        "G8": sections["g8"]["p_pass"],
+        "G9": sections["g9"]["p_pass"],
+        "X1": sections["x1"]["p_pass"],
+    }
+    demoted = tuple(bar for bar in freeze_record.DEMOTABLE_BARS
+                    if sections[bar.lower()]["demoted"])
+    power = freeze_calc.power_section(per_bar, demoted=demoted, h4=h4, h5=h5)
+
+    record = {name: sections[name] for name in REQUIRED_SECTIONS}
+    record.update({
+        "schema": freeze_record.SCHEMA,
+        "status": "complete",
+        "frozen_on": frozen_on,
+        "statistics": freeze_calc.statistics_section(),
+        "ungradable": {"rule": list(_signed("ungradable.rule"))},
+        "tau": {"values": [2, 4, 8], "no_dial_row": _signed("tau.no_dial_row"),
+                "replaced": False, "owner_decision": None},
+        "tau_s": {"value": _signed("tau_s.value"), "reported": list(_signed("tau_s.reported"))},
+        "g7": {"seed": _signed("g7.seed"), "sample_size": _signed("g7.sample_size"),
+               "excluded_words_from": list(_signed("g7.excluded_words_from"))},
+        "power": power,
+        "remedies": checked_remedies,
+    })
+    freeze_record.validate(record)
+    return record
+
+
 def main(argv=None, *, specs=None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -45,11 +132,17 @@ def main(argv=None, *, specs=None) -> int:
     repo = Path(args.repo)
 
     problems = freeze_inputs.check_inputs(table, repo=repo)
+    hits = freeze_scan.scan_before_freeze(repo)
     if args.check:
         for problem in problems:
             print(f"{problem.name} ({problem.kind}): {problem.path}")
-        if problems:
-            print(f"readiness: {len(problems)} required inputs are not ready")
+        for hit in hits:
+            print(f"scan hit: {hit.path} ({hit.reason})")
+        if not freeze_scan.slice_commit_available(repo):
+            print("note: the sealed-slice check could not run: slice commit "
+                  f"{freeze_scan.SLICE_COMMIT[:8]} is not in this repository")
+        if problems or hits:
+            print(f"readiness: {len(problems)} problem input(s), {len(hits)} scan hit(s)")
             return 1
         print("readiness: every required input is ready")
         return 0
@@ -67,6 +160,20 @@ def main(argv=None, *, specs=None) -> int:
     if problems:
         raise SystemExit(
             f"refusing to write the clean-tlog freeze: {_problems_text(problems)}")
+    if hits:
+        raise SystemExit(
+            "refusing to write the clean-tlog freeze: committed artifact scan hits: "
+            + "; ".join(f"{hit.path} ({hit.reason})" for hit in hits))
+    freeze_inputs.load_inputs(table, repo=repo)
+    if not freeze_scan.slice_commit_available(repo):
+        raise SystemExit(
+            "refusing to write the clean-tlog freeze: the sealed-slice check could not run "
+            f"(slice commit {freeze_scan.SLICE_COMMIT[:8]} is not in this repository), and "
+            "round 3's collect_sections and S3 slot extractor are not implemented")
     raise SystemExit(
-        "refusing to write the clean-tlog freeze: round 1 leaves G3 and S3 undecided "
-        "(open owner questions) and does not invent a value for either")
+        "refusing to write the clean-tlog freeze: round 3's collect_sections "
+        "(input-to-section collector) and S3 slot extractor are not implemented")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

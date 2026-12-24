@@ -114,10 +114,14 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
 
     if not path.is_file():
         return Problem(spec.name, spec.path, "missing"), None
-    if not _is_committed_clean(repo, relative.as_posix()):
-        return Problem(spec.name, spec.path, "uncommitted"), None
 
     if spec.recorded_in is not None:
+        # The sealed manifest's bytes are never opened or hashed, and no worktree status or
+        # diff may name it (git would hash a touched file). Index membership is enough; the
+        # committed provenance records the digest, and the A5 scan covers a re-cut in history.
+        tracked = _git(repo, "ls-files", "--error-unmatch", "--", relative.as_posix())
+        if tracked.returncode != 0:
+            return Problem(spec.name, spec.path, "uncommitted"), None
         provenance_rel = Path(spec.recorded_in)
         if not _is_committed_clean(repo, provenance_rel.as_posix()):
             return Problem(spec.name, spec.path, "uncommitted"), None
@@ -128,6 +132,8 @@ def _inspect(spec: InputSpec, repo: Path) -> tuple[Problem | None, dict | None]:
             return Problem(spec.name, spec.path, "wrong_digest"), None
         return None, {"path": spec.path, "sha256": digest}
 
+    if not _is_committed_clean(repo, relative.as_posix()):
+        return Problem(spec.name, spec.path, "uncommitted"), None
     digest = sha256_file(path)
     if spec.sha256 is not None and digest != spec.sha256:
         return Problem(spec.name, spec.path, "wrong_digest"), None
@@ -225,10 +231,21 @@ INPUT_SPECS: tuple[InputSpec, ...] = (
     _spec("exclusion_verdicts", "tools/tadabur/listening_session/verdicts.jsonl"),
     _spec("exposure_registry", "tools/tadabur/exposure", directory=True),
     _spec("plant_pairs", "tools/tadabur/plant_v2/plants.jsonl"),
-    _spec("arm_log_control", "tools/training/arms/control.json"),
-    _spec("arm_log_labels_sukun", "tools/training/arms/labels_sukun.json"),
+    _spec("arm_log_control", "tools/training/arm_runs/control/completion.json"),
+    _spec("arm_log_labels_sukun", "tools/training/arm_runs/labels_sukun/completion.json"),
+    _spec("keeper_run_config_control",
+          "tools/training/arm_runs/control/run_config.json"),
+    _spec("keeper_run_config_labels_sukun",
+          "tools/training/arm_runs/labels_sukun/run_config.json"),
+    _spec("keeper_provenance_control",
+          "tools/training/arm_runs/control/provenance.json"),
+    _spec("keeper_provenance_labels_sukun",
+          "tools/training/arm_runs/labels_sukun/provenance.json"),
     _spec("arm_file_control", "tools/training/arms/control.json"),
     _spec("arm_file_labels_sukun", "tools/training/arms/labels_sukun.json"),
+    _spec("substitution_sizing_provenance",
+          "tools/tadabur/substitution_sizing/provenance.json"),
+    _spec("quran_db", "data/quran.db"),
     _spec("label_set_manifest",
           "tools/training/label_run/2026-12-07-full-r2/labels.manifest.json"),
     _spec("x2_text_prior_references",

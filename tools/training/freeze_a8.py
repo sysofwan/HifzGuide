@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from tadabur import exclusions, exposure
+from tadabur import exclusions, exposure, onset_guard, waqf_guard
 from tadabur.listening_session import read_verdicts
 from tadabur.staged_audio import load_staged_clips
 from tadabur.tlog_index import read_jsonl
@@ -23,6 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FRESH_DIR = "tools/tadabur/tlog/fresh"
 WORKLIST = "tools/tadabur/ship_a/worklist.jsonl"
 SITES = "tools/tadabur/ship_a/sites.jsonl"
+WAQF_GUARD = "tools/tadabur/ship_a/waqf_guard.jsonl"
+ONSET_GUARD = "tools/tadabur/ship_a/onset_guard.jsonl"
 VERDICTS = "tools/tadabur/listening_session/verdicts.jsonl"
 STAGED = "tools/tadabur/staged_audio/clips.jsonl"
 EXPOSURE_DIR = "tools/tadabur/exposure"
@@ -46,7 +48,13 @@ def a8_section(root=REPO_ROOT, *, verdicts_path=None) -> dict:
     root = Path(root)
     verdicts_file = Path(verdicts_path) if verdicts_path is not None else root / VERDICTS
     verdicts = read_verdicts(verdicts_file)
-    excluded = exclusions.current(verdicts_path=verdicts_file)
+    excluded = exclusions.Exclusions.of(
+        waqf_realized=waqf_guard.realized_ids(
+            guard_path=root / WAQF_GUARD, verdicts_path=verdicts_file),
+        onset_trimmed=onset_guard.trimmed_ids(
+            guard_path=root / ONSET_GUARD, verdicts_path=verdicts_file),
+        not_hafs=exclusions.not_hafs_ids(verdicts_path=verdicts_file),
+    )
     staged = load_staged_clips(root / STAGED)
     registry = exposure.load_registry(root / EXPOSURE_DIR)
     unseen = exposure.unseen_violations(staged, registry)

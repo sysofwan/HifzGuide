@@ -481,10 +481,16 @@ def _check_g2(record: dict) -> None:
 
 
 def _check_g3(record: dict) -> None:
-    keys = ("gap_pts", "se3_look", "se3", "m3_pts", "p_pass")
+    keys = ("gap_pts", "gap_basis", "se3_look", "se3", "se3_basis", "m3_pts", "p_pass",
+            "gap_pts_both_graded", "m3_pts_both_graded")
     section = _object(record["g3"], "g3", keys)
-    for name in keys:
+    for name in ("gap_pts", "se3_look", "se3", "m3_pts", "p_pass",
+                 "gap_pts_both_graded", "m3_pts_both_graded"):
         _number(section[name], f"g3.{name}")
+    if section["gap_basis"] != "own_set":
+        _fail("g3.gap_basis", "must be 'own_set'")
+    if section["se3_basis"] != "both_graded":
+        _fail("g3.se3_basis", "must be 'both_graded'")
 
 
 def _check_g6(record: dict) -> None:
@@ -526,9 +532,13 @@ def _check_s1(record: dict) -> None:
 
 
 def _check_s3(record: dict) -> None:
-    section = _object(record["s3"], "s3", ("unseen_slots", "demoted"))
+    section = _object(record["s3"], "s3",
+                      ("unseen_slots", "demoted", "basis", "look_count"))
     _int(section["unseen_slots"], "s3.unseen_slots")
     _bool(section["demoted"], "s3.demoted")
+    if section["basis"] != "fresh_look_gating_scaled":
+        _fail("s3.basis", "must be 'fresh_look_gating_scaled'")
+    _int(section["look_count"], "s3.look_count")
 
 
 def _check_s4(record: dict) -> None:

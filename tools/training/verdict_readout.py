@@ -1,9 +1,11 @@
-"""The clean-tlog S6 verdict readout (#348, PR 2).
+"""The clean-tlog S6 verdict readout (#348, PR 2 and PR 3a).
 
-Reads committed verdict grade files (``training.verdict_grades``) and the committed freeze pair
-(``docs/clean-tlog-freeze.md`` / ``.json``) through ``training.freeze_guard``.  It never loads a
-model, decodes audio or runs the harness.  PR 2 computes the flag, word and slot rows; the PR 3
-site rows, A8 line and ship rule are listed as ``not_yet_available``.
+Reads committed verdict grade files (``training.verdict_grades``), the optional committed site
+files (``training.verdict_sites``) and the committed freeze pair (``docs/clean-tlog-freeze.md``
+/ ``.json``) through ``training.freeze_guard``.  It never loads a model, decodes audio or runs
+the harness.  PR 2 computes the flag, word and slot rows; PR 3a adds the site rows, A8 and the
+reported lines.  The ship rule and G7 draw wait for PR 3b and are listed as
+``not_yet_available``.
 """
 
 from __future__ import annotations
@@ -19,7 +21,10 @@ import numpy as np
 
 from training import freeze_guard
 from training import verdict_grades
+from training import verdict_lines
 from training import verdict_registry
+from training import verdict_site_rows
+from training import verdict_sites
 from training import verdict_stats
 from training.verdict_grades import GradeKey
 
@@ -44,28 +49,30 @@ CITATIONS = {
     },
 }
 
+#: The one named place for X2's comparator and signed ceiling (owner 2026-12-25).
+X2_COMPARATOR = "base"
+X2_CEILING_PTS = 1.0
+
+#: Rows that still wait, with what they wait for; never silently deferred.
+_NOT_YET_AVAILABLE = {
+    "G7": "PR 3b: the G7 draw and its verdict intake are not in PR 3a",
+    "RESIDUE_TRIGGERS": "PR 3b: residue triggers need the shipping row from the ship rule",
+    "RULE_2": "PR 3b: the ship rule is not in PR 3a",
+    "RULE_3": "PR 3b: the ship rule is not in PR 3a",
+    "RULE_4": "PR 3b: the ship rule is not in PR 3a",
+    "RULE_5": "PR 3b: the ship rule is not in PR 3a",
+    "HARAKA_AGREEMENT": "waits for each keeper's metrics.jsonl (the arm's training log)",
+    "STILL_LEARNING": "waits for each keeper's metrics.jsonl (the arm's training log)",
+}
+
+SITE_ROWS = (
+    "G1", "G2", "X1", "X2", "S1", "S2", "S3", "S4", "A8", "FINAL_WASL",
+    "NONE_STRATUM", "TASHKEEL_CELL", "PER_MARK", "PLANTS", "TAU_S_REPORTED",
+)
+_SITE_ROWS_REASON = "waits for sites.json from #410 (the committed site-level grade files)"
+
 _REASON = re.compile(r"^(\d+):(\d+)(?:-(\d+))?$")
 _AYAH = re.compile(r"^(\d+):(\d+)$")
-
-_NOT_YET_AVAILABLE = {
-    **{
-        row_id: "PR 3 site rows: needs the committed site-level grade files (#340/#341/#381)"
-        for row_id in ("G1", "G2", "G7", "X1", "X2", "S1", "S2", "S3", "S4")
-    },
-    "A8": "PR 3: the A8 Ship A line needs the staged Ship A clip decodes",
-    **{
-        row_id: "PR 3: ship rule 5.4 needs the site rows, A8 and the decoded evaluation sets"
-        for row_id in ("RULE_2", "RULE_3", "RULE_4", "RULE_5")
-    },
-    **{
-        row_id: "PR 3 reported line: needs the site or per-mark grade rows, not part of PR 2"
-        for row_id in (
-            "PER_MARK", "OP_CLASSES", "PER_PAIR", "HARAKA_AGREEMENT",
-            "RESIDUE_TRIGGERS", "STILL_LEARNING", "PLANTS", "TAU_S_REPORTED",
-            "FINAL_WASL", "NONE_STRATUM", "CONFIRM_1_FRAME", "TASHKEEL_CELL",
-        )
-    },
-}
 
 _FORMULA_GAP_CLOSED = (
     "(h448 - candidate) / (h448 - base) on G9's measure (wrong vowels per 1,000 slots); "
@@ -444,7 +451,7 @@ def _qdat_universe(grades) -> list[int]:
     return sorted({row["cluster"] for row in rows})
 
 
-def _compute_rows(grades, record: dict) -> dict:
+def _compute_rows(grades, record: dict, sites=None):
     draws = {
         CONFIRM_1: verdict_stats.SetDraw(_confirm_universe(grades)),
         QDAT: verdict_stats.SetDraw(_qdat_universe(grades)),
@@ -821,10 +828,22 @@ def _compute_rows(grades, record: dict) -> dict:
             drop_rates[model][scoring] = entry
     values["DROP_RATES"] = drop_rates
 
-    return values
+    values.update(verdict_lines.reported_lines(grades, draw))
+
+    unavailable = {}
+    if sites is not None:
+        site_values, site_unavailable = verdict_site_rows.compute(
+            grades, record, sites, draw,
+            lambda name: _load_frozen_input(record, name),
+            x2_comparator=X2_COMPARATOR,
+            x2_ceiling_pts=X2_CEILING_PTS,
+        )
+        values.update(site_values)
+        unavailable.update(site_unavailable)
+    return values, unavailable
 
 
-def _readout_rows(values: dict[str, dict]) -> dict:
+def _readout_rows(values: dict[str, dict], unavailable: dict) -> dict:
     rows = {}
     for row_id, value in values.items():
         rows[row_id] = {
@@ -832,7 +851,7 @@ def _readout_rows(values: dict[str, dict]) -> dict:
             "status": "computed",
             "value": value,
         }
-    for row_id, reason in _NOT_YET_AVAILABLE.items():
+    for row_id, reason in {**_NOT_YET_AVAILABLE, **unavailable}.items():
         rows[row_id] = {
             "role": verdict_registry.ROWS[row_id].role,
             "status": "not_yet_available",
@@ -841,10 +860,13 @@ def _readout_rows(values: dict[str, dict]) -> dict:
     return rows
 
 
+_SITE_VERDICT_ROWS = ("G1", "G2", "X1", "X2", "S1", "S3", "S4")
+
+
 def _verdicts(values: dict[str, dict]) -> dict:
     verdicts = {}
     for arm in ARMS:
-        verdicts[arm] = {
+        entry = {
             "H1": values["H1"]["candidates"][arm]["verdict"],
             "G3": values["G3"]["candidates"][arm]["verdict"],
             "G4": values["G4"]["candidates"][arm]["verdict"],
@@ -853,11 +875,15 @@ def _verdicts(values: dict[str, dict]) -> dict:
             "G8": values["G8"]["candidates"][arm]["verdict"],
             "G9": values["G9"]["candidates"][arm]["verdict"],
         }
+        for row_id in _SITE_VERDICT_ROWS:
+            if row_id in values:
+                entry[row_id] = values[row_id]["candidates"][arm]["verdict"]
+        verdicts[arm] = entry
     return verdicts
 
 
 def run(run_dir) -> dict:
-    """Run the PR 2 verdict readout over ``run_dir`` and the committed freeze."""
+    """Run the verdict readout over ``run_dir`` and the committed freeze."""
     record = freeze_guard._validated_freeze()
     record_sha256 = hashlib.sha256(
         Path(freeze_guard.FREEZE_RECORD).read_bytes()
@@ -866,8 +892,16 @@ def run(run_dir) -> dict:
     grades = verdict_grades.read_run(run_dir, record, record_sha256)
     expected = _expected_universe(record)
     _check_universe(grades, expected, record)
-    values = _compute_rows(grades, record)
-    rows = _readout_rows(values)
+    sites = None
+    if (Path(run_dir) / verdict_sites.SITES_FILE).is_file():
+        sites = verdict_sites.read_sites(run_dir, record, record_sha256)
+    values, unavailable = _compute_rows(grades, record, sites)
+    if sites is None:
+        unavailable = {
+            **{row_id: _SITE_ROWS_REASON for row_id in SITE_ROWS},
+            **unavailable,
+        }
+    rows = _readout_rows(values, unavailable)
     verdict_registry.check_complete(rows)
     verdict_registry.check_sublines(rows)
     return {

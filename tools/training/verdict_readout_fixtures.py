@@ -123,7 +123,12 @@ def make_rows(set_name: str, model: str, scoring: str, flag: str, stream: str) -
                 "margin": float((i * 7 + cluster * 3) % 13 - 2),
             }
             if graded:
-                flagged = (i * 3 + cluster) % 20 < flags_per_20 or not row["gating"]
+                residue = (i * 3 + cluster) % 20
+                flagged = residue < flags_per_20 or not row["gating"]
+                if (set_name == CONFIRM_1 and scoring == "strict" and row["gating"]
+                        and model in ("control", "labels_sukun") and residue == 19):
+                    # An arm flag h448 does not carry, so OP_CLASSES sees added and removed.
+                    flagged = True
                 row.update({
                     "flagged": flagged,
                     "causes": ["other_consonant"] if flagged else [],

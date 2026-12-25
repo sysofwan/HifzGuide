@@ -1,0 +1,32 @@
+{
+ "data_slices": [
+  {
+   "input": "sites",
+   "sha256": "a60d315c428d1f29f1a83ab10b0a32a802f618f42371d871966a427df5ac69e5"
+  },
+  {
+   "input": "takes",
+   "kept_takes": 350,
+   "sha256": "6798261eed993558ec05fcca05b99ff6e688c89b892f35c6d8abf78e4da80b47"
+  },
+  {
+   "input": "references",
+   "sha256": "19fc5831f540adeec32d9ee1af3ef46b81131752610d9d4ff06e3ce984b5904f"
+  }
+ ],
+ "kind": "eval",
+ "label_files": [
+  {
+   "path": "tools/tadabur/deliberate_takes/decodes/base/manifest.json.gz",
+   "sha256": "d68350f3b9d4dca7746b687dd9b4e8ebfd71b0afe1ff8efa29aca57ffd1d4b13"
+  }
+ ],
+ "parents": [
+  {
+   "hub_revision": "01a1ef9fbe40d144ef845101e89ff924aed3fef5",
+   "name": "muaalem-base",
+   "path": "obadx/muaalem-model-v3_2"
+  }
+ ],
+ "source": "deliberate_takes"
+}

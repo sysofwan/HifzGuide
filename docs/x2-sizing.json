@@ -1,0 +1,147 @@
+{
+ "artifact": {
+  "ambiguous_skeletons": 1954,
+  "labelled_rows": 244937,
+  "mushaf_ambiguous_skeletons": 1954,
+  "rows": 378540,
+  "unlabelled_rows": 133603,
+  "unphraseable_ayat": [
+   "106:1",
+   "106:2",
+   "106:3",
+   "106:4",
+   "55:17",
+   "90:10",
+   "90:8",
+   "90:9"
+  ]
+ },
+ "gap": {
+  "artifact_set": {
+   "base_accuracy": 0.635210076134975,
+   "both_reached": {
+    "base_accuracy": 0.6734900689096068,
+    "gap_pts": 1.783542764491286,
+    "h448_accuracy": 0.655654641264694,
+    "words": 9868
+   },
+   "coverage": {
+    "base": 0.947739449196353,
+    "both": 0.9275307829683241,
+    "h448": 0.9547889839270608
+   },
+   "gap_pts": 1.6730895760879716,
+   "h448_accuracy": 0.6184791803740953,
+   "lower_pts": 0.5620034499269239,
+   "own_reached": {
+    "base_accuracy": 0.6702370326291778,
+    "base_words": 10083,
+    "gap_pts": 2.2471724497655776,
+    "h448_accuracy": 0.647765308131522,
+    "h448_words": 10158
+   },
+   "se_pts": 0.656995236053238,
+   "text_prior": {
+    "context_accuracy": 0.9906006203590563,
+    "strongest_accuracy": 0.9906006203590563,
+    "unigram_accuracy": 0.7238462261490741
+   },
+   "upper_pts": 3.1191156509516267,
+   "words": 10639
+  },
+  "mushaf_set": {
+   "base_accuracy": 0.635210076134975,
+   "both_reached": {
+    "base_accuracy": 0.6734900689096068,
+    "gap_pts": 1.783542764491286,
+    "h448_accuracy": 0.655654641264694,
+    "words": 9868
+   },
+   "coverage": {
+    "base": 0.947739449196353,
+    "both": 0.9275307829683241,
+    "h448": 0.9547889839270608
+   },
+   "gap_pts": 1.6730895760879716,
+   "h448_accuracy": 0.6184791803740953,
+   "lower_pts": 0.5620034499269239,
+   "own_reached": {
+    "base_accuracy": 0.6702370326291778,
+    "base_words": 10083,
+    "gap_pts": 2.2471724497655776,
+    "h448_accuracy": 0.647765308131522,
+    "h448_words": 10158
+   },
+   "se_pts": 0.656995236053238,
+   "text_prior": {
+    "context_accuracy": 0.9906006203590563,
+    "strongest_accuracy": 0.9906006203590563,
+    "unigram_accuracy": 0.7238462261490741
+   },
+   "upper_pts": 3.1191156509516267,
+   "words": 10639
+  }
+ },
+ "inputs": {
+  "dial_manifest_base_look": {
+   "path": "tools/tadabur/confidence_dial/base/manifest.json.gz",
+   "sha256": "99667a7d6b3046f98ef7250e45b5044338308cce69f36740f5023bcd9627b906"
+  },
+  "dial_manifest_h448_look": {
+   "path": "tools/tadabur/confidence_dial/h448/manifest.json.gz",
+   "sha256": "5c4dcd4379fbe468b99f1c6ff35aaa434b7e40cc4eeb6fc24158cea95b167ddb"
+  },
+  "fresh_meta": {
+   "path": "tools/tadabur/tlog/fresh/meta.json",
+   "sha256": "37c87c4b3f4a9291764f21ee69be11c4198d303b284adc67cf9a43208a0c2ffc"
+  },
+  "text_prior_artifact": {
+   "path": "tools/training/x2/text_prior.json.gz",
+   "rows_sha256": "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94",
+   "sha256": "c27d487326e95c0b145204a043b6e677cbfff3815078f1e98e2162ac055bbc35"
+  }
+ },
+ "projection": {
+  "assumptions": [
+   "The candidate's true candidate-minus-h448 gap on fresh.confirm.1 equals the fresh.look gap point (plug-in column); the with_look_uncertainty column adds the look gap's own sampling uncertainty scaled by f^2.",
+   "One candidate-minus-h448 paired SE is used for every closure share f: the base-h448 paired SE, scaled from fresh.look's registered gating rows to fresh.confirm.1's by sqrt(look / confirm); it is conservative for f < 1 and exact at f = 1.",
+   "A candidate closing fraction f of the gap sits f * gap above h448, and X2 breaches when candidate - h448 exceeds +1.0 pt on the point (pre-registration 5.3).",
+   "The ratio statistic is approximated by a normal distribution; the bootstrap check at full closure re-centres the look replicates and shrinks them by the SE scale.",
+   "fresh.confirm.1's own file is sealed and never read; only its registered gating-row count in tools/tadabur/tlog/fresh/meta.json enters the projection.",
+   "The text prior is built from the whole-ayah references of the labelled tlog.training.v2 rows; ayah labels are not the trained windows' word spans, and unlabelled rows and unphraseable ayat add nothing."
+  ],
+  "bootstrap_at_full": 0.9453,
+  "ceiling_pts": 1.0,
+  "chances": [
+   {
+    "fraction": 0.0,
+    "plug_in": 0.01748457176113405,
+    "with_look_uncertainty": 0.01748457176113405
+   },
+   {
+    "fraction": 0.25,
+    "plug_in": 0.10996805290838663,
+    "with_look_uncertainty": 0.1231993945008627
+   },
+   {
+    "fraction": 0.5,
+    "plug_in": 0.365167273256765,
+    "with_look_uncertainty": 0.3884578958472149
+   },
+   {
+    "fraction": 0.75,
+    "plug_in": 0.7044825564176157,
+    "with_look_uncertainty": 0.6452797034080497
+   },
+   {
+    "fraction": 1.0,
+    "plug_in": 0.92210214633028,
+    "with_look_uncertainty": 0.7969292535271826
+   }
+  ],
+  "confirm_gating_rows": 5428,
+  "look_gating_rows": 2828,
+  "scale": 0.7218048287168958,
+  "se_confirm_pts": 0.47422233382722395
+ }
+}

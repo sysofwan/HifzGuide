@@ -306,16 +306,31 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
         raise ValueError(
             f"{model} take decode manifest frame.takes is {frame.get('takes')!r}, not {len(items)}")
 
-    site_by_id = {site["site_id"]: site for site in sites}
+    site_by_id = {}
+    for site in sites:
+        site_id = site.get("site_id")
+        if site_id in site_by_id:
+            raise ValueError(f"the site list repeats site {site_id}")
+        site_by_id[site_id] = site
+    seen_references: set = set()
+    for reference in references:
+        site_id = reference.get("site_id")
+        if site_id in seen_references:
+            raise ValueError(f"the take references repeat site {site_id}")
+        seen_references.add(site_id)
+        if site_id not in site_by_id:
+            raise ValueError(
+                f"the take references name a site not in the site list: {site_id}")
+    for site_id in site_by_id:
+        if site_id not in seen_references:
+            raise ValueError(f"the site list has no take reference for {site_id}")
     for reference in references:
         site_id = reference.get("site_id")
         if reference.get("rule") not in ("plain", "next_word_cut"):
             raise ValueError(
                 f"{site_id}: reference rule is {reference.get('rule')!r}, "
                 "not 'plain' or 'next_word_cut'")
-        site = site_by_id.get(site_id)
-        if site is None:
-            continue
+        site = site_by_id[site_id]
         text = reference.get("reference")
         index = reference.get("reference_index")
         prescribed = reference.get("prescribed")

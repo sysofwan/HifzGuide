@@ -1,0 +1,23 @@
+{
+ "data_slices": [
+  {
+   "input": "quran-transcript Uthmani words and Hafs phonetizer"
+  },
+  {
+   "rule": "plain, except next_word_cut for the two leen windows (principal r13 §3)"
+  }
+ ],
+ "kind": "deliberate-takes-references",
+ "label_files": [
+  {
+   "path": "tools/tadabur/deliberate_takes/references.jsonl",
+   "sha256": "19fc5831f540adeec32d9ee1af3ef46b81131752610d9d4ff06e3ce984b5904f"
+  },
+  {
+   "path": "tools/tadabur/deliberate_takes/sites.jsonl",
+   "sha256": "a60d315c428d1f29f1a83ab10b0a32a802f618f42371d871966a427df5ac69e5"
+  }
+ ],
+ "parents": [],
+ "source": ""
+}

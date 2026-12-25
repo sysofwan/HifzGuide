@@ -68,6 +68,21 @@ MANIFEST_INPUTS = {
     ("look_words", "h448"): "dial_manifest_h448_look",
 }
 PRIORS_SHA256 = "5" * 64
+#: Where the real freeze record keeps the inputs the A8 and #341 populations are derived from;
+#: the synthetic checkout uses the same layout, so a reader may go by record name or by path.
+REAL_PATHS = {
+    "deliberate_sites": "tools/tadabur/deliberate_takes/sites.jsonl",
+    "deliberate_take_log": "tools/tadabur/deliberate_takes/takes.jsonl",
+    "ship_a_worklist": "tools/tadabur/ship_a/worklist.jsonl",
+    "ship_a_sites": "tools/tadabur/ship_a/sites.jsonl",
+    "ship_a_waqf_guard": "tools/tadabur/ship_a/waqf_guard.jsonl",
+    "ship_a_onset_guard": "tools/tadabur/ship_a/onset_guard.jsonl",
+    "listening_verdicts": "tools/tadabur/listening_session/verdicts.jsonl",
+    "exclusion_verdicts": "tools/tadabur/listening_session/verdicts.jsonl",
+    "staged_audio_clips": "tools/tadabur/staged_audio/clips.jsonl",
+}
+#: The one exposure-registry file the synthetic registry holds: a barred use (unseen violations).
+REGISTRY_FILE = "tools/tadabur/exposure/decode_evalset.dev.jsonl"
 S3_CASES = ("mid_word", "wasl_final", "sakt")
 CASES = ("mid_word", "wasl_final", "sakt", "waqf_final", "geminate")
 
@@ -87,8 +102,23 @@ KNOBS = {
     "seen_every": 10,       # labels_sukun commits sukun on seen slots when n % seen_every == 0
     "unaligned_every": 17,  # drop takes whose carrier is unaligned
     "x2_thresholds": X2_THRESHOLD,  # per-model X2 accuracy; see X2_THRESHOLD
+    "untidy": (),           # which parts of the committed inputs' mess to add: see UNTIDY
+    "panel_word_items": 0,  # set by ``untidy``: panel items with no prescribed mark
 }
 
+#: What the real committed inputs have that the tidy fixtures do not (selfcheck r1, S1.1-S1.4).
+#: ``knobs["untidy"]`` names the parts to add (``ALL_UNTIDY`` for every one). Each part adds ONLY
+#: rows the registered populations must leave out, so the readout of an untidy run must equal the
+#: readout of the tidy run on every row the extras must not move.
+UNTIDY = {
+    "extension_mid_sites": 15,   # deliberate_sites lists mid-word sites past g2.n_mid_word
+    "a8_foreign_verdicts": 3,    # owner verdicts on sites that are not on the worklist
+    "a8_other_sites": 40,        # ship_a/sites.jsonl rows that are not A8 sites at all
+    "panel_word_items": 4,       # panel draw items of kind "word" with no prescribed mark
+}
+#: The four ways a worklist site leaves amendment A8's lists, as extra worklist sites a8:20-23.
+A8_DROPPED = {"unanswered": 20, "unclear": 21, "not_hafs": 22, "unseen": 23}
+ALL_UNTIDY = (*A8_DROPPED, "foreign_verdicts", "ship_a_sites_rows", "extension", "word_items")
 REMADE = ("mid_word:84:5:4", "mid_word:75:38:28")
 
 
@@ -159,14 +189,43 @@ N_MID = 100
 N_FINAL = 10
 
 
-def take_sites() -> list[dict]:
+def take_sites(extension: int = 0) -> list[dict]:
+    """The committed site list: ``N_MID`` mid-word sites, then ``extension`` more mid-word sites
+    nobody recorded (the real file lists 200 and recording stopped at 165), then the final-wasl
+    sites. The recorded sites are ``recorded_sites``."""
     mid = [f"mid_word:{3 + i % 50}:{i}:{i + 1}" for i in range(N_MID - len(REMADE))]
     mid[10:10] = list(REMADE)
     sites = [{"site_id": site_id, "stratum": "mid_word", "position": i % 2}
              for i, site_id in enumerate(mid)]
+    sites += [{"site_id": f"mid_word:{60 + k}:{500 + k}:{700 + k}", "stratum": "mid_word",
+               "position": k % 2} for k in range(extension)]
     sites += [{"site_id": f"final_wasl:{k}:1:1", "stratum": "final_wasl", "position": 0}
               for k in range(N_FINAL)]
     return sites
+
+
+def recorded_sites(sites: list[dict]) -> list[dict]:
+    """The registered #341 sites: the first ``N_MID`` mid-word sites and every final-wasl site."""
+    mid = [site for site in sites if site["stratum"] == "mid_word"][:N_MID]
+    return mid + [site for site in sites if site["stratum"] == "final_wasl"]
+
+
+def take_log(sites: list[dict]) -> list[dict]:
+    """The owner's take log of the recorded sites: a kept take per intent, and for every fifth
+    site an earlier take the owner discarded (the real log has retakes)."""
+    rows = []
+    for i, site in enumerate(recorded_sites(sites)):
+        for order, intent in enumerate(("correct", "drop"), 1):
+            name = site["site_id"].replace(":", "_")
+            stamp = f"2026-12-07T15:{i % 60:02d}:{order:02d}.000000+00:00"
+            takes = [(1, i % 5 != 0)] if i % 5 else [(1, False), (2, True)]
+            for take_n, kept in takes:
+                rows.append({"site_id": site["site_id"], "intent": intent, "order": order,
+                             "take_n": take_n, "device": "Synthetic mic",
+                             "sha256": _sha(f"{name}:{intent}:{take_n}"), "duration": 5.0,
+                             "kept": kept, "audio_filename": f"{name}_{intent}_t{take_n:02d}.wav",
+                             "recorded_at": stamp})
+    return rows
 
 
 def take_row(model: str, site: dict, intent: str, i: int, knobs: dict) -> dict:
@@ -200,22 +259,32 @@ def take_row(model: str, site: dict, intent: str, i: int, knobs: dict) -> dict:
 N_PANEL = 120
 
 
-def panel_items() -> list[dict]:
+def panel_items(word_items: int = 0) -> list[dict]:
+    """The panel draw's items. The real draw also holds ``kind == "word"`` items with no
+    ``prescribed`` mark (the last ``word_items`` here) and some whose prescribed mark is a sukun."""
     names = ("random", "teacher_flagged", "teacher_passed")
-    return [{"item_id": f"p{i:03d}", "prescribed": HARAKAS[i % 3], "strata": [names[i % 3]],
-             "question": "tashkeel", "kind": "site"} for i in range(N_PANEL)]
+    items = [{"item_id": f"p{i:03d}", "prescribed": HARAKAS[i % 3], "strata": [names[i % 3]],
+              "question": "tashkeel", "kind": "site"} for i in range(N_PANEL)]
+    for item in items[N_PANEL - word_items:]:
+        item.update(kind="word", question="word")
+        del item["prescribed"]
+    return items
 
 
-def panel_draw() -> dict:
-    return {"items": panel_items(), "strata": {
+def panel_draw(word_items: int = 0) -> dict:
+    return {"items": panel_items(word_items), "strata": {
         "random": {"drawn": 40, "population": 4000, "weight": 100.0},
         "teacher_flagged": {"drawn": 40, "population": 12000, "weight": 300.0},
         "teacher_passed": {"drawn": 40, "population": 80000, "weight": 2000.0}}}
 
 
-def panel_verdicts() -> list[dict]:
+def panel_verdicts(word_items: int = 0) -> list[dict]:
     rows = []
-    for i, item in enumerate(panel_items()):
+    for i, item in enumerate(panel_items(word_items)):
+        if item["kind"] == "word":
+            rows.append({"heard": "unclear" if i % 2 else "correct", "note": "",
+                         "site_id": item["item_id"]})
+            continue
         heard = item["prescribed"]
         if i % 5 == 0:
             heard = HARAKAS[(i + 1) % 3]
@@ -237,16 +306,18 @@ def panel_dropped(model: str, i: int, knobs: dict) -> bool:
 
 def panel_population(knobs: dict) -> list[str]:
     """The S1 population by the registered rule, from the synthetic inputs."""
-    heard = {row["site_id"]: row["heard"] for row in panel_verdicts()}
-    return [item["item_id"] for i, item in enumerate(panel_items())
+    words = knobs["panel_word_items"]
+    heard = {row["site_id"]: row["heard"] for row in panel_verdicts(words)}
+    return [item["item_id"] for i, item in enumerate(panel_items(words))
             if heard[item["item_id"]] in HARAKAS
             and (panel_dropped("base", i, knobs) or panel_dropped("h448", i, knobs))]
 
 
 def panel_row(model: str, i: int, item: dict, knobs: dict, hits: set) -> dict:
     sukun = model == "labels_sukun" and item["item_id"] in hits
-    return {"site_id": item["item_id"], "prescribed": item["prescribed"],
-            "committed": "sukun" if sukun else (item["prescribed"] if i % 3 else None),
+    prescribed = item.get("prescribed")
+    return {"site_id": item["item_id"], "prescribed": prescribed,
+            "committed": "sukun" if sukun else (prescribed if i % 3 else None),
             "carrier_aligned": i % 10 != 9,
             "harness_heard_at_site": "sukun" if sukun else None,
             "harness_dropped": panel_dropped(model, i, knobs)}
@@ -336,7 +407,20 @@ def a8_list_of(i: int) -> str:
     return next(name for name, ids in A8_LISTS.items() if i in ids)
 
 
-def a8_worklist() -> list[dict]:
+_DROPPED_WORK = {20: ("new_audit", "ship_a:h448_partner"),
+                 21: ("new_audit", "new_audit:ط→ق:base_partner"),
+                 22: ("p35_fixture", "p35_fixture:ط→ق"), 23: ("new_audit", "ship_a:h448_partner")}
+
+
+def a8_dropped_ids(untidy) -> list[int]:
+    return sorted(A8_DROPPED[name] for name in A8_DROPPED if name in untidy)
+
+
+def a8_clip(i: int) -> str:
+    return f"clipx{i}.wav" if i >= 20 else f"clip{i // 2}.wav"
+
+
+def a8_worklist(untidy=()) -> list[dict]:
     rows = []
     for i in range(20):
         shaddah = a8_list_of(i).startswith("shaddah")
@@ -350,12 +434,18 @@ def a8_worklist() -> list[dict]:
             "site_id": a8_site_id(i), "source": source, "stratum": stratum,
             "mark": "shaddah" if shaddah else "ط↔ق",
             "prescribed": "held" if shaddah else "ط", "heard": "pending",
-            "shard": i * 2, "audio_filename": f"clip{i // 2}.wav",
-            "audio_sha256": _sha(f"clip{i // 2}.wav")})
+            "shard": i * 2, "audio_filename": a8_clip(i),
+            "audio_sha256": _sha(a8_clip(i))})
+    for i in a8_dropped_ids(untidy):
+        source, stratum = _DROPPED_WORK[i]
+        rows.append({"site_id": a8_site_id(i), "source": source, "stratum": stratum,
+                     "mark": "ط↔ق", "prescribed": "ط", "heard": "pending",
+                     "shard": i - 15, "audio_filename": a8_clip(i),
+                     "audio_sha256": _sha(a8_clip(i))})
     return rows
 
 
-def a8_verdicts() -> list[dict]:
+def a8_verdicts(untidy=()) -> list[dict]:
     rows = []
     for i in range(20):
         name = a8_list_of(i)
@@ -368,6 +458,16 @@ def a8_verdicts() -> list[dict]:
         else:
             heard = "held"
         rows.append({"heard": heard, "note": "", "site_id": a8_site_id(i)})
+    # a8:20 is unanswered (no row); the others are answered and still removed.
+    if "unclear" in untidy:
+        rows.append({"heard": "unclear", "note": "", "site_id": a8_site_id(21)})
+    if "not_hafs" in untidy:
+        rows.append({"heard": "ق", "note": "Not hafs", "site_id": a8_site_id(22)})
+    if "unseen" in untidy:
+        rows.append({"heard": "ق", "note": "", "site_id": a8_site_id(23)})
+    if "foreign_verdicts" in untidy:
+        rows += [{"heard": "ط", "note": "", "site_id": f"foreign:{k}"}
+                 for k in range(UNTIDY["a8_foreign_verdicts"])]
     return rows
 
 
@@ -382,9 +482,46 @@ def a8_committed(model: str, i: int) -> str | None:
         "ق" if work["mark"] != "shaddah" else "not_held")
 
 
-def a8_sites_input() -> list[dict]:
-    return [{"site_id": a8_site_id(i), "h448_committed": a8_committed("h448", i)}
+def a8_sites_input(untidy=()) -> list[dict]:
+    """``ship_a/sites.jsonl``: the kept A8 sites with an h448 result (the check sites). The
+    real file has thousands more rows (every Ship A site), and a null ``h448_committed`` for
+    the kept sites h448 never decoded."""
+    rows = [{"site_id": a8_site_id(i), "h448_committed": a8_committed("h448", i)}
             for i in range(20) if i not in P35 + BASE_ONLY]
+    if "ship_a_sites_rows" in untidy:
+        rows += [{"site_id": a8_site_id(i), "h448_committed": None} for i in P35]
+        rows += [{"site_id": a8_site_id(i), "h448_committed": "ط"}
+                 for i in a8_dropped_ids(untidy)]
+        rows += [{"site_id": f"other:{k}", "h448_committed": "ق" if k % 2 else None}
+                 for k in range(UNTIDY["a8_other_sites"])]
+    return rows
+
+
+def staged_clips(worklist: list[dict]) -> list[dict]:
+    """``staged_audio/clips.jsonl`` for the worklist's clips: one row per recording."""
+    rows, seen = [], set()
+    for row in worklist:
+        name = row["audio_filename"]
+        if name in seen:
+            continue
+        seen.add(name)
+        index = len(rows)
+        rows.append({"audio_filename": name, "audio_sha256": row["audio_sha256"],
+                     "num_samples": 16000, "reciter_id": 0, "row_index": index,
+                     "shard": index % 7, "surah_ayah": "1:1", "uses": ["ship_a_mining"]})
+    return rows
+
+
+def exposure_registry_rows(untidy) -> list[dict]:
+    """The barred-use file the synthetic registry holds. Untidy runs name a8:23's clip, so the
+    clip is an ``exposure.unseen_violations`` one; tidy runs name a clip nobody staged."""
+    unseen = "unseen" in untidy
+    name = a8_clip(23) if unseen else "elsewhere.wav"
+    staged = {row["audio_filename"]: row for row in staged_clips(a8_worklist(untidy))}
+    shard, row_index = ((staged[name]["shard"], staged[name]["row_index"]) if unseen
+                        else (10, 1000))
+    return [{"audio_filename": name, "audio_sha256": _sha(name), "end_sample": None,
+             "reciter_id": 0, "row_index": row_index, "shard": shard, "start_sample": None}]
 
 
 def a8_digest(ids) -> str:
@@ -424,6 +561,11 @@ class Data:
 
     def __init__(self, knobs: dict | None = None):
         self.knobs = {**KNOBS, **(knobs or {})}
+        if self.knobs["untidy"] is True:
+            self.knobs["untidy"] = ALL_UNTIDY
+        if "word_items" in self.knobs["untidy"] and not (knobs or {}).get("panel_word_items"):
+            self.knobs["panel_word_items"] = UNTIDY["panel_word_items"]
+        self.extra_files: dict[str, bytes] = {}
         self.files: dict[tuple, dict] = {}
         self.inputs: dict[str, bytes] = {}
         self.signed: dict = {}
@@ -439,9 +581,12 @@ class Data:
 
     def _build(self) -> None:
         knobs = self.knobs
+        untidy = frozenset(knobs["untidy"])
+        words = knobs["panel_word_items"]
         key_rows = look_key()
-        sites = take_sites()
-        correct_ids = [site["site_id"] for site in sites if site["stratum"] == "mid_word"]
+        sites = take_sites(UNTIDY["extension_mid_sites"] if "extension" in untidy else 0)
+        recorded = recorded_sites(sites)
+        correct_ids = [site["site_id"] for site in recorded if site["stratum"] == "mid_word"]
         hits_ids = set(range(0, knobs["s4_hits"] * 11, 11)) if knobs["s4_hits"] else set()
         s1_pop = panel_population(knobs)
         ceiling = (len(s1_pop) * 10) // 100
@@ -454,7 +599,7 @@ class Data:
                            "graded": True, "flagged": True, "flagged_balanced": True,
                            "causes": [], "margin": 1.0}])
             takes = []
-            for i, site in enumerate(sites):
+            for i, site in enumerate(recorded):
                 for intent in ("correct", "drop"):
                     takes.append(take_row(model, site, intent, i, knobs))
             if model == "labels_sukun":
@@ -465,7 +610,7 @@ class Data:
             self._file("takes", model, "", takes)
             self._file("panel", model, "",
                        [panel_row(model, i, item, knobs, s1_hits)
-                        for i, item in enumerate(panel_items())])
+                        for i, item in enumerate(panel_items(words))])
             self._file("sukun_slots", model, "", slot_rows(model, knobs))
             self._file("x2", model, "", x2_rows(model, knobs["x2_thresholds"]))
             self._file("ship_a", model, "", [
@@ -484,21 +629,29 @@ class Data:
             panel_hits = set(s1_pop[:extra])
             self._file("panel", "labels_sukun", variant,
                        [panel_row("labels_sukun", i, item, knobs, panel_hits)
-                        for i, item in enumerate(panel_items())])
+                        for i, item in enumerate(panel_items(words))])
             self._file("sukun_slots", "labels_sukun", variant,
                        slot_rows("labels_sukun", v_knobs))
             self._file("tau_s_words", "labels_sukun", variant, tau_s_word_rows(variant))
 
+        worklist = a8_worklist(untidy)
+        verdicts = _jsonl(a8_verdicts(untidy))
         self.inputs = {
             "look_mistake_key": _jsonl(key_rows),
             "look_mistake_verdicts": _jsonl(look_verdicts()),
             "deliberate_sites": _jsonl(sites),
-            "truth_panel_draw": json.dumps(panel_draw(), sort_keys=True).encode("utf-8"),
-            "truth_panel_verdicts": _jsonl(panel_verdicts()),
-            "ship_a_worklist": _jsonl(a8_worklist()),
-            "listening_verdicts": _jsonl(a8_verdicts()),
-            "ship_a_sites": _jsonl(a8_sites_input()),
+            "deliberate_take_log": _jsonl(take_log(sites)),
+            "truth_panel_draw": json.dumps(panel_draw(words), sort_keys=True).encode("utf-8"),
+            "truth_panel_verdicts": _jsonl(panel_verdicts(words)),
+            "ship_a_worklist": _jsonl(worklist),
+            "listening_verdicts": verdicts,
+            "exclusion_verdicts": verdicts,
+            "ship_a_sites": _jsonl(a8_sites_input(untidy)),
+            "ship_a_waqf_guard": b"",
+            "ship_a_onset_guard": b"",
+            "staged_audio_clips": _jsonl(staged_clips(worklist)),
         }
+        self.extra_files = {REGISTRY_FILE: _jsonl(exposure_registry_rows(untidy))}
         signed_inputs = ("look_mistake_key", "truth_panel_verdicts", "deliberate_sites",
                          "ship_a_worklist", "listening_verdicts")
         self.signed = {f"inputs.{name}.sha256": _sha(self.inputs[name]) for name in signed_inputs}
@@ -519,7 +672,13 @@ def signed(overrides: dict):
 def record(data: Data, *, rec_edit=None) -> dict:
     rec = fx.record()
     for name, payload in data.inputs.items():
-        rec["inputs"][name] = {"path": f"data/{name}.json", "sha256": _sha(payload)}
+        rec["inputs"][name] = {"path": REAL_PATHS.get(name, f"data/{name}.json"),
+                               "sha256": _sha(payload)}
+    rec["inputs"]["exposure_registry"] = {
+        "path": "tools/tadabur/exposure",
+        "sha256": _sha("".join(_sha(payload) for payload in data.extra_files.values())),
+        "files": [{"path": path, "sha256": _sha(payload)}
+                  for path, payload in data.extra_files.items()]}
     rec["a8"] = {"lists": {name: {"sha256": data.signed[f"a8.lists.{name}.sha256"],
                                   "sites": len(ids),
                                   "clips": len({i // 2 for i in ids})}
@@ -581,10 +740,15 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
         for name in data.inputs:
             if f"inputs.{name}.sha256" in data.signed:
                 data.signed[f"inputs.{name}.sha256"] = _sha(data.inputs[name])
+        data.inputs["exclusion_verdicts"] = data.inputs["listening_verdicts"]
     if signed_edit is not None:
         signed_edit(data.signed)
     rec = record(data, rec_edit=rec_edit)
     inputs = {**fx.default_inputs(), **data.inputs}
+    for path, payload in data.extra_files.items():  # the exposure registry, before the commit
+        target = tmp_path / "checkout" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
     with signed(data.signed), fx.checkout(tmp_path, rec=rec, inputs=inputs) as (root, sha):
         run_dir = fx.write(tmp_path / "run", rec, sha, edit=grade_edit)
         if sites:

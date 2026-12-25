@@ -33,7 +33,11 @@ DIAL_MODELS = ("h448", "control", "labels_sukun")
 TAUS = fx.TAUS
 INDEX = {model: i for i, model in enumerate(MODELS)}
 KINDS = ("look_words", "takes", "panel", "sukun_slots", "x2", "ship_a", "plants")
-VARIANT_KINDS = ("takes", "panel", "sukun_slots")
+#: Kinds that also exist as labels_sukun's reported tau_s variant files.
+VARIANT_KINDS = ("takes", "panel", "sukun_slots", "tau_s_words")
+#: ``tau_s_words`` exists only as labels_sukun's reported-tau_s variant files.
+VARIANT_ONLY_KINDS = ("tau_s_words",)
+ALL_KINDS = KINDS + VARIANT_ONLY_KINDS
 VARIANTS = ("tau_s=0.1", "tau_s=0.9")
 HARAKAS = ("fatha", "damma", "kasra")
 
@@ -51,10 +55,12 @@ FIELDS = {
            "priors_sha256"),
     "ship_a": ("site_id", "committed", "carrier_aligned", "clip_sha256"),
     "plants": ("pair_id", "role", "graded", "flagged", "margin"),
+    "tau_s_words": ("key", "word", "surah", "graded", "flagged"),
 }
 #: The record's decode fingerprint each kind is bound to; ``ship_a`` and ``plants`` use their own.
 DECODE_OF = {"look_words": "fresh_look", "panel": "fresh_look", "sukun_slots": "fresh_look",
-             "x2": "fresh_look", "takes": "deliberate_takes"}
+             "x2": "fresh_look", "takes": "deliberate_takes",
+             "tau_s_words": "fresh_look"}
 #: Frozen inputs whose SHA-256 base and h448 site files must name as their decode manifest.
 MANIFEST_INPUTS = {
     ("takes", "base"): "deliberate_decodes_base", ("takes", "h448"): "deliberate_decodes_h448",
@@ -65,12 +71,22 @@ PRIORS_SHA256 = "5" * 64
 S3_CASES = ("mid_word", "wasl_final", "sakt")
 CASES = ("mid_word", "wasl_final", "sakt", "waqf_final", "geminate")
 
+#: A word is right when ``(i * 5 + word) % 7`` exceeds the model's threshold: a lower threshold is
+#: a more accurate model. Here base is more accurate than h448, so control (as accurate as base)
+#: passes against base and would fail against h448; labels_sukun fails against both.
+X2_THRESHOLD = {"base": 1, "h448": 2, "control": 1, "labels_sukun": 0}
+#: The mirror: h448 is more accurate than base, so control passes against h448 and fails against
+#: base, and h448 itself is over the +1.0 ceiling against base.
+X2_H448_ABOVE_BASE = {"base": 3, "h448": 1, "control": 2, "labels_sukun": 0}
+
+
 KNOBS = {
     "s4_hits": 5,           # correct takes where labels_sukun's harness heard a sukun (<= 9)
     "s1_extra_hits": 0,     # S1 hits above the ceiling (0 = exactly at the ceiling)
     "panel_dense": True,    # enough dropped panel slots for a population of 20 or more
     "seen_every": 10,       # labels_sukun commits sukun on seen slots when n % seen_every == 0
     "unaligned_every": 17,  # drop takes whose carrier is unaligned
+    "x2_thresholds": X2_THRESHOLD,  # per-model X2 accuracy; see X2_THRESHOLD
 }
 
 REMADE = ("mid_word:84:5:4", "mid_word:75:38:28")
@@ -272,10 +288,7 @@ def slot_rows(model: str, knobs: dict, *, seen_every=None, unseen_every=4) -> li
     return rows
 
 
-X2_THRESHOLD = {"base": 2, "h448": 2, "control": 2, "labels_sukun": 0}
-
-
-def x2_rows(model: str) -> list[dict]:
+def x2_rows(model: str, thresholds: dict) -> list[dict]:
     m = INDEX[model]
     rows = []
     for i, item in enumerate(gating_items()):
@@ -283,12 +296,27 @@ def x2_rows(model: str) -> list[dict]:
             if (i + word) % 2:
                 continue
             reached = (i * 3 + word + m) % 11 != 0
-            good = (i * 5 + word) % 7 > X2_THRESHOLD[model]
+            good = (i * 5 + word) % 7 > thresholds[model]
             rows.append({"key": item["key"], "word": word, "surah": item["cluster"],
                          "skeleton": f"sk{(i + word) % 7}", "reached": reached,
                          "correct": bool(reached and good),
                          "context_prior_correct": (i + 2 * word) % 3 != 0,
                          "priors_sha256": PRIORS_SHA256})
+    return rows
+
+
+def tau_s_word_rows(variant: str) -> list[dict]:
+    """labels_sukun's strict, flag-on confirm.1 gating words decoded at a reported tau_s: the same
+    (key, word) set as its grade rows, graded as there, flagged differently per variant."""
+    grade_rows = fx.make_rows(fx.CONFIRM_1, "labels_sukun", "strict", "on", "checks")
+    drop_every = {"tau_s=0.1": 5, "tau_s=0.9": 4}[variant]
+    rows = []
+    for i, row in enumerate(r for r in grade_rows if r["gating"]):
+        flagged = row["flagged"] and i % drop_every != 0
+        if variant == "tau_s=0.9" and row["graded"] and i % 6 == 1:
+            flagged = True
+        rows.append({"key": row["key"], "word": row["word"], "surah": row["cluster"],
+                     "graded": row["graded"], "flagged": bool(row["graded"] and flagged)})
     return rows
 
 
@@ -439,7 +467,7 @@ class Data:
                        [panel_row(model, i, item, knobs, s1_hits)
                         for i, item in enumerate(panel_items())])
             self._file("sukun_slots", model, "", slot_rows(model, knobs))
-            self._file("x2", model, "", x2_rows(model))
+            self._file("x2", model, "", x2_rows(model, knobs["x2_thresholds"]))
             self._file("ship_a", model, "", [
                 {"site_id": a8_site_id(i), "committed": a8_committed(model, i),
                  "carrier_aligned": True, "clip_sha256": _sha(f"clip{i // 2}.wav")}
@@ -459,6 +487,7 @@ class Data:
                         for i, item in enumerate(panel_items())])
             self._file("sukun_slots", "labels_sukun", variant,
                        slot_rows("labels_sukun", v_knobs))
+            self._file("tau_s_words", "labels_sukun", variant, tau_s_word_rows(variant))
 
         self.inputs = {
             "look_mistake_key": _jsonl(key_rows),

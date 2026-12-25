@@ -31,10 +31,14 @@ mushaf-sukun-bearing slot of confirm.1 gating, identical keys in every model).
   value: None}`` (a correct sukun gives the harness no error to read); ``decode_level`` =
   ``{p_sukun_given_base_haraka, p_sukun_given_base_none, ratio}`` over the ``s3_slot`` rows (base
   heard a haraka vs nothing), ratio = the first over the second.
-* **TAU_S_REPORTED**: ``tau_s["0.1"]`` and ``["0.9"]`` = ``{S1: {count}, S3: {point}, S4:
-  {count}}`` computed exactly like the registered rows from the variant files (``panel``,
-  ``sukun_slots``, ``takes`` at ``tau_s=0.1`` / ``tau_s=0.9``); ``not_reported`` names what is not
-  read at τ_s (``H1``) and why. Reported only, no verdict.
+* **TAU_S_REPORTED**: ``tau_s["0.1"]`` and ``["0.9"]`` = ``{H1: {point, lower, upper}, S1: {count},
+  S3: {point}, S4: {count}}`` computed exactly like the registered rows from the variant files
+  (``tau_s_words``, ``panel``, ``sukun_slots``, ``takes`` at ``tau_s=0.1`` / ``tau_s=0.9``).
+  H1 at τ_s is the registered H1's own ratio (strict flags, graded words, per-surah sums on one
+  ``SetDraw`` over the confirm.1 surahs) of labels_sukun's ``tau_s_words`` over h448's ordinary
+  strict grade rows (flag off, ``checks``). The ``tau_s_words`` rows must be exactly labels_sukun's
+  strict flag-on confirm.1 gating grade words (``ValueError`` naming ``tau_s_words`` otherwise).
+  Reported only: no verdict anywhere in the value, and no H1 line under ``not_reported``.
 * ``verdicts[arm]`` carries S1 and S3 (``not_applicable`` for control).
 """
 
@@ -45,6 +49,7 @@ import json
 import pytest
 
 from training import counterfactual_eval
+from training import verdict_readout_fixtures as fx
 from training import verdict_readout_oracle as o
 from training import verdict_readout_site_fixtures as sfx
 from training import verdict_sites
@@ -243,10 +248,46 @@ def test_tau_s_rows_repeat_the_sukun_lines_on_the_variant_decodes(readout, varia
     assert "verdict" not in json.dumps(got)
 
 
+H448_STRICT = o.gating(fx.make_rows(fx.CONFIRM_1, "h448", "strict", "off", "checks"))
+
+
+@pytest.mark.parametrize("variant", sfx.VARIANTS)
+def test_tau_s_h1_is_the_registered_flag_ratio_on_the_variants_words(readout, variant):
+    words = [{"cluster": r["surah"], "graded": r["graded"], "flagged": r["flagged"]}
+             for r in DATA.rows("tau_s_words", "labels_sukun", variant)]
+    point, lower, upper = o.flag_ratio(o.universe_of(H448_STRICT), words, H448_STRICT)
+    got = readout["rows"]["TAU_S_REPORTED"]["value"]["tau_s"][variant.split("=")[1]]["H1"]
+    assert (got["point"], got["lower"], got["upper"]) == pytest.approx(
+        (point, lower, upper), abs=1e-9)
+    assert "verdict" not in got
+
+
+def test_the_two_tau_s_h1_values_differ_and_h1_is_no_longer_withheld(readout):
+    value = readout["rows"]["TAU_S_REPORTED"]["value"]
+    assert value["tau_s"]["0.1"]["H1"]["point"] != value["tau_s"]["0.9"]["H1"]["point"]
+    assert "H1" not in value.get("not_reported", {})
+
+
+def test_tau_s_words_that_are_not_the_strict_flag_on_gating_words_are_refused(tmp_path):
+    key = verdict_sites.SiteKey("tau_s_words", "labels_sukun", "tau_s=0.1")
+
+    def lost(files):
+        files[key].rows.pop()
+
+    with pytest.raises(ValueError, match="tau_s_words"):
+        sfx.readout(tmp_path, files_edit=lost)
+
+    def renamed(files):
+        files[key].rows[0]["word"] += 100
+
+    with pytest.raises(ValueError, match="tau_s_words"):
+        sfx.readout(tmp_path / "b", files_edit=renamed)
+
+
 def test_tau_s_rows_differ_from_the_registered_decode_and_name_what_they_skip(readout):
     row = readout["rows"]["TAU_S_REPORTED"]
     assert row["status"] == "computed" and row["role"] == "reported"
     value = row["value"]
     assert set(value["tau_s"]) == {"0.1", "0.9"}
     assert value["tau_s"]["0.1"]["S1"] != value["tau_s"]["0.9"]["S1"]
-    assert value["not_reported"]["H1"].strip()
+    assert set(value["tau_s"]["0.1"]) == {"H1", "S1", "S3", "S4"}

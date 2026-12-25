@@ -4,18 +4,23 @@ Locked: later turns may add tests but never weaken or rewrite these.
 
 Contract this file pins
 -----------------------
-* **X2** (prereg §5.3; principal r15 §1): ``x2`` files hold every ambiguous-skeleton reference word
-  of confirm.1 gating, the SAME ``(key, word)`` set for every model (``ValueError`` naming ``x2``
-  otherwise); a word the model never ``reached`` scores wrong (``correct`` true on an unreached
-  word is a ``ValueError`` naming ``reached``). Accuracy = Σcorrect ÷ all words, in points;
-  ``candidates[arm]`` = ``{point, lower, upper, ceiling_pts, both_reached_diff_pts, verdict}``:
-  candidate − h448 on one ``SetDraw`` over the confirm.1 surahs; ``pass`` iff ``point <=
-  verdict_readout.X2_CEILING_PTS`` (the signed +1.0, read from that one named place at run time).
-  ``both_reached_diff_pts`` is the same difference over the words both models reached (reported).
+* **X2** (prereg §5.3; principal r15 §1; OWNER 2026-12-25: the comparator is BASE, not h448):
+  ``x2`` files hold every ambiguous-skeleton reference word of confirm.1 gating, the SAME
+  ``(key, word)`` set for every model (``ValueError`` naming ``x2`` otherwise); a word the model
+  never ``reached`` scores wrong (``correct`` true on an unreached word is a ``ValueError`` naming
+  ``reached``). Accuracy = Σcorrect ÷ all words, in points. The decision is candidate − BASE:
+  ``verdict_readout.X2_COMPARATOR`` (``"base"``) and ``verdict_readout.X2_CEILING_PTS`` (``1.0``)
+  are the one named place for the comparator and the signed ceiling, read at run time.
+  ``candidates[arm]`` = ``{comparator, point, lower, upper, ceiling_pts, both_reached_diff_pts,
+  verdict, vs_base, vs_h448}``: the first six are candidate − comparator on one ``SetDraw`` over
+  the confirm.1 surahs (``both_reached_diff_pts`` over the words both reached, reported), ``pass``
+  iff ``point <= ceiling``; ``vs_base`` and ``vs_h448`` are each ``{point, lower, upper,
+  both_reached_diff_pts}`` and carry NO verdict (the candidate − h448 difference is reported only).
   ``models[m]`` = ``{words, accuracy_pts, coverage_pts, own_reached_accuracy_pts}``;
-  ``context_prior_accuracy_pts`` = the text-only prior's accuracy on the same words; ``priors_sha256``
-  (one value for the whole run, else a ``ValueError`` naming ``priors_sha256``); ``h448_dial[tau]`` =
-  h448 against itself, computed (point 0.0, ``pass``); ``invariant_across_dial`` true.
+  ``context_prior_accuracy_pts``; ``priors_sha256`` (one value for the whole run, else a
+  ``ValueError`` naming ``priors_sha256``); ``h448_dial[tau]`` = h448 against the comparator,
+  computed (``{point, lower, upper, ceiling_pts, verdict}``, never hardcoded: base as comparator
+  gives h448 its own difference, h448 as comparator gives 0.0); ``invariant_across_dial`` true.
 * **A8** (amendment A8; reported, never a decision). Inputs: the frozen ``ship_a_worklist`` (site,
   ``source``, ``stratum``, ``prescribed``, ``shard``, ``audio_sha256``), ``listening_verdicts``
   (``site_id``, ``heard``) and ``ship_a_sites`` (``h448_committed``). The lists come from the
@@ -53,11 +58,19 @@ from training import verdict_sites
 DATA = sfx.Data()
 UNIVERSE = sorted({item["cluster"] for item in sfx.gating_items()})
 X2 = {m: DATA.rows("x2", m) for m in sfx.MODELS}
+#: The mirror fixture: h448 is the more accurate of the two baselines.
+H448_HIGH = {"x2_thresholds": sfx.X2_H448_ABOVE_BASE}
+X2_HIGH = {m: sfx.Data(H448_HIGH).rows("x2", m) for m in sfx.MODELS}
 
 
 @pytest.fixture(scope="module")
 def readout(tmp_path_factory):
     return sfx.readout(tmp_path_factory.mktemp("x2a8"))
+
+
+@pytest.fixture(scope="module")
+def readout_h448_high(tmp_path_factory):
+    return sfx.readout(tmp_path_factory.mktemp("x2high"), knobs=H448_HIGH)
 
 
 def by_cluster(rows, value):
@@ -67,36 +80,87 @@ def by_cluster(rows, value):
     return out
 
 
-def accuracy_difference(cand, base):
+def accuracy_difference(cand, ref):
     num_c, den_c = by_cluster(cand, lambda r: float(r["correct"])), by_cluster(cand, lambda r: 1.0)
-    num_h, den_h = by_cluster(base, lambda r: float(r["correct"])), by_cluster(base, lambda r: 1.0)
-    point = 100 * (sum(num_c.values()) / len(cand) - sum(num_h.values()) / len(base))
+    num_h, den_h = by_cluster(ref, lambda r: float(r["correct"])), by_cluster(ref, lambda r: 1.0)
+    point = 100 * (sum(num_c.values()) / len(cand) - sum(num_h.values()) / len(ref))
     reps = 100 * (o.ratio_replicates(UNIVERSE, num_c, den_c) - o.ratio_replicates(UNIVERSE, num_h, den_h))
     return (point, *o.bounds(reps))
 
 
+def both_reached_difference(cand, ref):
+    both = [(c, h) for c, h in zip(cand, ref) if c["reached"] and h["reached"]]
+    return 100 * (sum(c["correct"] for c, _ in both) / len(both)
+                  - sum(h["correct"] for _, h in both) / len(both))
+
+
+def x2_value(out):
+    return out["rows"]["X2"]["value"]
+
+
+def interval(got):
+    return (got["point"], got["lower"], got["upper"])
+
+
 @pytest.mark.parametrize("arm", sfx.ARMS)
-def test_x2_is_the_accuracy_difference_on_every_ambiguous_word(readout, arm):
-    got = readout["rows"]["X2"]["value"]["candidates"][arm]
-    point, lower, upper = accuracy_difference(X2[arm], X2["h448"])
-    assert (got["point"], got["lower"], got["upper"]) == pytest.approx((point, lower, upper), abs=1e-9)
+def test_x2_is_the_candidate_minus_base_accuracy_on_every_ambiguous_word(readout, arm):
+    got = x2_value(readout)["candidates"][arm]
+    expected = accuracy_difference(X2[arm], X2["base"])
+    assert interval(got) == pytest.approx(expected, abs=1e-9)
+    assert interval(got["vs_base"]) == pytest.approx(expected, abs=1e-9)
+    assert got["comparator"] == verdict_readout.X2_COMPARATOR == "base"
     assert got["ceiling_pts"] == verdict_readout.X2_CEILING_PTS == 1.0
-    assert got["verdict"] == ("pass" if point <= 1.0 else "fail")
+    assert got["both_reached_diff_pts"] == pytest.approx(both_reached_difference(X2[arm], X2["base"]))
+    assert got["verdict"] == ("pass" if expected[0] <= 1.0 else "fail")
     assert readout["verdicts"][arm]["X2"] == got["verdict"]
 
 
-def test_the_arms_split_on_x2_and_the_ceiling_is_read_from_its_one_named_place(
+@pytest.mark.parametrize("arm", sfx.ARMS)
+def test_the_h448_difference_is_reported_beside_the_verdict_and_decides_nothing(readout, arm):
+    got = x2_value(readout)["candidates"][arm]["vs_h448"]
+    assert interval(got) == pytest.approx(accuracy_difference(X2[arm], X2["h448"]), abs=1e-9)
+    assert got["both_reached_diff_pts"] == pytest.approx(
+        both_reached_difference(X2[arm], X2["h448"]))
+    assert "verdict" not in got
+    assert "ceiling_pts" not in got
+
+
+def test_the_two_comparators_give_opposite_verdicts_and_only_base_decides(
+        readout, readout_h448_high):
+    # base more accurate than h448: control is level with base (pass) yet 13.9 pts over h448.
+    control = x2_value(readout)["candidates"]["control"]
+    assert control["verdict"] == "pass" and control["vs_h448"]["point"] > 1.0
+    assert readout["verdicts"]["control"]["X2"] == "pass"
+    # h448 more accurate than base: control is 5.6 pts over base (fail) yet under h448.
+    control = x2_value(readout_h448_high)["candidates"]["control"]
+    assert control["verdict"] == "fail" and control["vs_h448"]["point"] <= 1.0
+    assert readout_h448_high["verdicts"]["control"]["X2"] == "fail"
+    # labels_sukun memorises beyond both baselines either way.
+    assert readout["verdicts"]["labels_sukun"]["X2"] == "fail"
+    assert readout_h448_high["verdicts"]["labels_sukun"]["X2"] == "fail"
+
+
+def test_the_comparator_and_the_ceiling_are_each_read_from_their_one_named_place(
         readout, tmp_path, monkeypatch):
     assert readout["verdicts"]["control"]["X2"] == "pass"
     assert readout["verdicts"]["labels_sukun"]["X2"] == "fail"
     monkeypatch.setattr(verdict_readout, "X2_CEILING_PTS", 100.0)
-    owner_amended = sfx.readout(tmp_path)
+    owner_amended = sfx.readout(tmp_path / "ceiling")
     assert owner_amended["verdicts"]["labels_sukun"]["X2"] == "pass"
-    assert owner_amended["rows"]["X2"]["value"]["candidates"]["labels_sukun"]["ceiling_pts"] == 100.0
+    assert x2_value(owner_amended)["candidates"]["labels_sukun"]["ceiling_pts"] == 100.0
+    monkeypatch.setattr(verdict_readout, "X2_CEILING_PTS", 1.0)
+    monkeypatch.setattr(verdict_readout, "X2_COMPARATOR", "h448")
+    old_comparator = sfx.readout(tmp_path / "comparator")
+    value = x2_value(old_comparator)
+    assert value["candidates"]["control"]["comparator"] == "h448"
+    assert interval(value["candidates"]["control"]) == pytest.approx(
+        accuracy_difference(X2["control"], X2["h448"]), abs=1e-9)
+    assert old_comparator["verdicts"]["control"]["X2"] == "fail"
+    assert interval(value["h448_dial"]["2"]) == (0.0, 0.0, 0.0)
 
 
 def test_x2_reports_each_models_own_accuracy_coverage_and_the_prior(readout):
-    value = readout["rows"]["X2"]["value"]
+    value = x2_value(readout)
     for model in sfx.MODELS:
         rows = X2[model]
         reached = [r for r in rows if r["reached"]]
@@ -108,11 +172,6 @@ def test_x2_reports_each_models_own_accuracy_coverage_and_the_prior(readout):
     assert value["context_prior_accuracy_pts"] == pytest.approx(
         100 * sum(r["context_prior_correct"] for r in X2["h448"]) / len(X2["h448"]))
     assert value["priors_sha256"] == sfx.PRIORS_SHA256
-    for arm in sfx.ARMS:
-        both = [(c, h) for c, h in zip(X2[arm], X2["h448"]) if c["reached"] and h["reached"]]
-        expected = 100 * (sum(c["correct"] for c, _ in both) / len(both)
-                          - sum(h["correct"] for _, h in both) / len(both))
-        assert value["candidates"][arm]["both_reached_diff_pts"] == pytest.approx(expected)
 
 
 def test_a_word_a_model_never_reached_scores_wrong_even_when_it_is_the_only_miss(tmp_path):
@@ -126,18 +185,23 @@ def test_a_word_a_model_never_reached_scores_wrong_even_when_it_is_the_only_miss
     out = sfx.readout(tmp_path, files_edit=abstain)
     edited = [dict(r, reached=False, correct=False) if (r["key"], r["word"]) == (
         victim["key"], victim["word"]) else r for r in X2["control"]]
-    got = out["rows"]["X2"]["value"]["candidates"]["control"]
-    assert got["point"] == pytest.approx(accuracy_difference(edited, X2["h448"])[0])
-    assert out["rows"]["X2"]["value"]["models"]["control"]["words"] == len(X2["control"])
+    got = x2_value(out)["candidates"]["control"]
+    assert got["point"] == pytest.approx(accuracy_difference(edited, X2["base"])[0])
+    assert got["vs_h448"]["point"] == pytest.approx(accuracy_difference(edited, X2["h448"])[0])
+    assert x2_value(out)["models"]["control"]["words"] == len(X2["control"])
 
 
-def test_x2_h448_dial_rows_are_computed_self_comparisons(readout):
-    value = readout["rows"]["X2"]["value"]
-    assert value["invariant_across_dial"] is True
-    for tau in sfx.TAUS:
-        got = value["h448_dial"][str(tau)]
-        assert got["point"] == got["lower"] == got["upper"] == 0.0
-        assert got["verdict"] == "pass"
+def test_x2_h448_dial_rows_are_h448_against_base_computed_never_hardcoded(
+        readout, readout_h448_high):
+    for out, rows, verdict in ((readout, X2, "pass"), (readout_h448_high, X2_HIGH, "fail")):
+        value = x2_value(out)
+        assert value["invariant_across_dial"] is True
+        expected = accuracy_difference(rows["h448"], rows["base"])
+        for tau in sfx.TAUS:
+            got = value["h448_dial"][str(tau)]
+            assert interval(got) == pytest.approx(expected, abs=1e-9)
+            assert got["ceiling_pts"] == 1.0
+            assert got["verdict"] == verdict
 
 
 def test_x2_refuses_inconsistent_inputs(tmp_path):

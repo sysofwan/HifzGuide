@@ -9,12 +9,15 @@ Site rows are the per-site facts the grade files (``verdict_grades``, whose set 
 stay as PR 2 locked them) do not hold. A run directory holds ``run.json`` (grades) and, optionally,
 ``sites.json`` with one gzipped JSONL file per site file under ``site_files/``.
 
-* ``SCHEMA = "clean-tlog-verdict-sites/1"``; ``KINDS`` and ``FIELDS[kind]`` (the exact row fields,
-  in ``verdict_readout_site_fixtures.FIELDS``); ``SiteKey(kind, model, variant)`` and
+* ``SCHEMA = "clean-tlog-verdict-sites/1"``; ``KINDS`` (the seven per-model kinds, then
+  ``tau_s_words``) and ``FIELDS[kind]`` (the exact row fields, in
+  ``verdict_readout_site_fixtures.FIELDS``); ``SiteKey(kind, model, variant)`` and
   ``SiteFile(rows, decode_manifest_sha256, fingerprint)`` namedtuples; ``SITES_FILE = "sites.json"``.
-* Expected files: every kind x every model (base, h448, control, labels_sukun) with variant
-  ``""``, plus labels_sukun's ``takes``, ``panel`` and ``sukun_slots`` at the variants
-  ``tau_s=0.1`` and ``tau_s=0.9`` (the registered reported decodes). Nothing else.
+* Expected files: every per-model kind x every model (base, h448, control, labels_sukun) with
+  variant ``""``, plus labels_sukun's ``takes``, ``panel``, ``sukun_slots`` and ``tau_s_words`` at
+  the variants ``tau_s=0.1`` and ``tau_s=0.9`` (the registered reported decodes). ``tau_s_words``
+  is the per-word strict, flag-on confirm.1 gating grade at the reported tau_s (what H1 needs;
+  the PR 2 grade format stays locked) and exists only as those two variant files. Nothing else.
 * ``write_sites(run_dir, *, header, files)`` writes ``sites.json`` (the header, then every file's
   kind, model, variant, path, ``sha256``, ``decode_manifest_sha256`` and ``fingerprint``) and the
   files: deterministic bytes (rows sorted by identity, sorted keys, no gzip timestamp), strict
@@ -22,7 +25,7 @@ stay as PR 2 locked them) do not hold. A run directory holds ``run.json`` (grade
   ``rows(SiteKey)`` (sorted like the writer) and ``decode_manifest_sha256(SiteKey)``.
 * The row identity (what must not repeat, and the sort key): ``look_words`` (key, word), ``takes``
   (site_id, intent), ``panel`` site_id, ``sukun_slots`` (key, word), ``x2`` (key, word),
-  ``ship_a`` site_id, ``plants`` (pair_id, role).
+  ``ship_a`` site_id, ``plants`` (pair_id, role), ``tau_s_words`` (key, word).
 * ``ValueError`` on every binding failure, naming what failed: the header's schema, its
   ``freeze_record_sha256``, a model ``identity`` that is not the freeze's (base revision, h448
   sha, the arms' EMA keepers), a file's ``sha256``, a missing file, a file the run does not hold
@@ -31,7 +34,7 @@ stay as PR 2 locked them) do not hold. A run directory holds ``run.json`` (grade
   decode manifest's SHA-256 (``takes``: ``deliberate_decodes_base`` / ``_h448``; ``look_words``:
   ``dial_manifest_base_look`` / ``dial_manifest_h448_look``), and a ``fingerprint`` that is not the
   freeze's for the kind's decode (``takes`` -> ``decode.deliberate_takes``; ``look_words``,
-  ``panel``, ``sukun_slots``, ``x2`` -> ``decode.fresh_look``) plus, for labels_sukun, ``tau_s`` (the
+  ``panel``, ``sukun_slots``, ``x2``, ``tau_s_words`` -> ``decode.fresh_look``) plus, for labels_sukun, ``tau_s`` (the
   record's value, or the variant's) and ``reported_tau_s`` (the record's list). ``ship_a`` and
   ``plants`` fingerprints must be objects; the readout does not bind them to the record.
 """
@@ -48,7 +51,7 @@ from training import verdict_sites
 
 def test_the_format_names_its_schema_kinds_and_fields():
     assert verdict_sites.SCHEMA == "clean-tlog-verdict-sites/1"
-    assert tuple(verdict_sites.KINDS) == sfx.KINDS
+    assert tuple(verdict_sites.KINDS) == sfx.ALL_KINDS
     assert {kind: tuple(fields) for kind, fields in verdict_sites.FIELDS.items()} == sfx.FIELDS
     assert verdict_sites.SITES_FILE == "sites.json"
 
@@ -58,7 +61,8 @@ def test_a_written_run_reads_back_row_for_row_in_the_writers_order(tmp_path):
     sites = verdict_sites.read_sites(run_dir, rec, sha)
     sort_key = {"look_words": ("key", "word"), "takes": ("site_id", "intent"),
                 "panel": ("site_id",), "sukun_slots": ("key", "word"), "x2": ("key", "word"),
-                "ship_a": ("site_id",), "plants": ("pair_id", "role")}
+                "ship_a": ("site_id",), "plants": ("pair_id", "role"),
+                "tau_s_words": ("key", "word")}
     for (kind, model, variant), entry in data.files.items():
         key = verdict_sites.SiteKey(kind, model, variant)
         expected = sorted(entry["rows"], key=lambda row: tuple(row[f] for f in sort_key[kind]))
@@ -87,7 +91,7 @@ def test_writing_is_deterministic_and_independent_of_row_order(tmp_path):
     names = sorted(path.relative_to(first).as_posix() for path in first.rglob("*") if path.is_file())
     assert names == sorted(path.relative_to(second).as_posix()
                            for path in second.rglob("*") if path.is_file())
-    assert len(names) == 1 + len(sfx.KINDS) * len(sfx.MODELS) + 3 * 2
+    assert len(names) == 1 + len(sfx.KINDS) * len(sfx.MODELS) + len(sfx.VARIANT_KINDS) * 2
     for name in names:
         assert (first / name).read_bytes() == (second / name).read_bytes(), name
 
@@ -132,10 +136,13 @@ def test_a_missing_file_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("key", [("takes", "base", "tau_s=0.1"), ("x2", "base", "tau_s=0.9"),
-                                 ("panel", "control", "tau_s=0.1")])
+                                 ("panel", "control", "tau_s=0.1"), ("tau_s_words", "base", ""),
+                                 ("tau_s_words", "labels_sukun", ""),
+                                 ("tau_s_words", "control", "tau_s=0.1")])
 def test_a_file_the_run_does_not_hold_is_refused(tmp_path, key):
     def extra(files):
-        files[verdict_sites.SiteKey(*key)] = files[verdict_sites.SiteKey(key[0], "labels_sukun", "")]
+        donor = ("tau_s=0.1" if key[0] == "tau_s_words" else "")
+        files[verdict_sites.SiteKey(*key)] = files[verdict_sites.SiteKey(key[0], "labels_sukun", donor)]
 
     refuse(tmp_path, "not a site file", files_edit=extra)
 
@@ -152,6 +159,16 @@ def test_rows_must_have_exactly_the_fields(tmp_path):
     ("look_words", ("key", "word")), ("sukun_slots", ("key", "word"))])
 def test_a_repeated_row_identity_is_refused(tmp_path, kind, identity):
     key = verdict_sites.SiteKey(kind, "control", "")
+
+    def repeat(files):
+        files[key].rows.append(dict(files[key].rows[0]))
+
+    refuse(tmp_path, "duplicate", files_edit=repeat)
+
+
+@pytest.mark.parametrize("variant", sfx.VARIANTS)
+def test_a_repeated_tau_s_word_is_refused(tmp_path, variant):
+    key = verdict_sites.SiteKey("tau_s_words", "labels_sukun", variant)
 
     def repeat(files):
         files[key].rows.append(dict(files[key].rows[0]))
@@ -203,6 +220,12 @@ def test_labels_sukun_files_carry_the_tau_s_of_their_variant(tmp_path):
         files[key] = files[key]._replace(fingerprint={**files[key].fingerprint, "tau_s": 0.1})
 
     refuse(tmp_path / "b", "tau_s", files_edit=stray)
+    key = verdict_sites.SiteKey("tau_s_words", "labels_sukun", "tau_s=0.9")
+
+    def other_variant(files):
+        files[key] = files[key]._replace(fingerprint={**files[key].fingerprint, "tau_s": 0.1})
+
+    refuse(tmp_path / "c", "tau_s", files_edit=other_variant)
 
 
 def test_only_labels_sukun_may_carry_tau_s(tmp_path):

@@ -160,14 +160,15 @@ before anything reaches the box:
 
 ```bash
 AUDIO_DIR=~/HifzGuide-backups/deliberate-takes scripts/issue-409-take-decode.sh launch
-scripts/issue-409-take-decode.sh check [RUN_ID]
-scripts/issue-409-take-decode.sh fetch <destination> [RUN_ID]
+scripts/issue-409-take-decode.sh check
+scripts/issue-409-take-decode.sh fetch <destination>
 ```
 
-Each launch stages a new immutable run directory `$ISSUE_ROOT/runs/<run_id>/` (repo, audio,
-logs) and never deletes a previous run; launch refuses while the latest run is active. `check`
-and `fetch` default to the latest run and take an explicit run id otherwise. `fetch` verifies
-each file's digest against the box and publishes it by rename only after the digests agree.
+One `ISSUE_ROOT` is one run: launch claims it on the box with one atomic `mkdir` before
+staging anything and refuses when the claim exists, whatever state that run is in (name a new
+`ISSUE_ROOT` to try again); nothing on the box is ever deleted. `fetch` refuses a destination
+that already holds any of the four output files, verifies all four in a staging directory
+beside it, and publishes them only when every digest agrees.
 
 `training.take_decode` decodes only kept takes, checks each WAV's digest against the take log
 before any model loads, decodes the whole WAV untrimmed, and refuses to overwrite an existing

@@ -75,8 +75,8 @@ class World:
         directory.mkdir(parents=True)
         self.sites = [
             {"site_id": site_id, "stratum": "mid_word", "surah": 1, "ayah": number,
-             "c1_index": 0, "word_index": 0, "window_start": 0,
-             "window_end": 1, "words": [REFERENCE], "site_word": REFERENCE,
+             "c1_index": 0, "word_index": number - 1, "window_start": number - 1,
+             "window_end": number, "words": [REFERENCE], "site_word": REFERENCE,
              "site_index": 0, "position": number - 1, "first_intent": "correct"}
             for number, site_id in enumerate(SITES, start=1)]
         self.references = [
@@ -377,7 +377,13 @@ class LauncherBox:
         bindir = tmp_path / "bin"
         bindir.mkdir()
         shims = {
-            "ssh": 'if [ "${1:-}" = "-n" ]; then shift; fi\nshift\nexec bash -c "$*"\n',
+            "ssh": ('if [ "${1:-}" = "-n" ]; then shift; fi\n'
+                    'shift\n'
+                    'if [ -n "${SHIM_PAUSE_MATCH:-}" ] && [[ "$*" == *"$SHIM_PAUSE_MATCH"* ]]; then\n'
+                    '  touch "$SHIM_PAUSE_MARKER"\n'
+                    '  while [ ! -f "$SHIM_PAUSE_RELEASE" ]; do sleep 0.05; done\n'
+                    'fi\n'
+                    'exec bash -c "$*"\n'),
             "flock": 'echo "flock $1" >> "$SHIM_LOG"\nshift\nexec "$@"\n',
             "setsid": 'exec "$@"\n',
             "timeout": 'shift\nexec "$@"\n',
@@ -400,19 +406,36 @@ class LauncherBox:
         return subprocess.run(["bash", str(LAUNCHER), *args], capture_output=True, text=True,
                               env=self.env, timeout=60)
 
-    def runs(self) -> list[Path]:
-        directory = self.root / "runs"
-        return sorted(directory.iterdir()) if directory.is_dir() else []
-
-    def plant_outputs(self, run: Path) -> dict[Path, bytes]:
+    def plant_outputs(self) -> dict[Path, bytes]:
         planted = {}
         for model in ("base", "h448"):
             for name in OUTPUTS:
-                path = run / "repo" / DECODES / model / name
+                path = self.root / "repo" / DECODES / model / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 planted[path] = f"{model} {name}".encode()
                 path.write_bytes(planted[path])
         return planted
+
+
+def test_a_second_launch_during_staging_is_refused_and_leaves_the_first_intact(tmp_path):
+    marker, release = tmp_path / "stage-started", tmp_path / "stage-release"
+    box = LauncherBox(tmp_path)
+    box.env.update(SHIM_PAUSE_MATCH="git clone", SHIM_PAUSE_MARKER=str(marker),
+                   SHIM_PAUSE_RELEASE=str(release))
+    first = subprocess.Popen(["bash", str(LAUNCHER), "launch"], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=box.env)
+    _wait(marker.exists)
+
+    second = box.run("launch")
+
+    assert second.returncode != 0 and "ISSUE_ROOT" in second.stderr
+    release.write_bytes(b"")
+    _, err = first.communicate(timeout=30)
+    assert first.returncode == 0, err
+    _wait(lambda: (box.root / "logs" / "decode.done").exists())
+    assert _git(box.root / "repo", "rev-parse", "HEAD") == box.sha
+    for name, data in box.wavs.items():
+        assert (box.root / "audio" / name).read_bytes() == data
 
 
 def test_a_second_launch_while_one_is_active_is_refused_and_preserves_the_first_run(tmp_path):
@@ -424,67 +447,58 @@ def test_a_second_launch_while_one_is_active_is_refused_and_preserves_the_first_
 
     assert box.run("launch").returncode == 0
     _wait(marker.exists)
-    (run1,) = box.runs()
-    planted = box.plant_outputs(run1)
+    planted = box.plant_outputs()
 
     second = box.run("launch")
 
-    assert second.returncode != 0 and "active" in second.stderr
-    assert box.runs() == [run1]
+    assert second.returncode != 0 and "ISSUE_ROOT" in second.stderr
     for path, data in planted.items():
         assert path.read_bytes() == data
     for name, data in box.wavs.items():
-        assert (run1 / "audio" / name).read_bytes() == data
+        assert (box.root / "audio" / name).read_bytes() == data
     stop.write_bytes(b"")
-    _wait(lambda: (run1 / "logs" / "decode.done").exists())
+    _wait(lambda: (box.root / "logs" / "decode.done").exists())
 
 
-def test_a_second_launch_after_success_keeps_the_first_run_and_its_fetchable_outputs(tmp_path):
+def test_a_second_launch_after_success_is_refused_and_keeps_the_first_run_fetchable(tmp_path):
     box = LauncherBox(tmp_path)
 
     assert box.run("launch").returncode == 0
-    _wait(lambda: box.runs() and (box.runs()[0] / "logs" / "decode.done").exists()
-          and (box.runs()[0] / "logs" / "decode.out").exists())
-    (run1,) = box.runs()
-    planted = box.plant_outputs(run1)
+    _wait(lambda: (box.root / "logs" / "decode.done").exists())
+    planted = box.plant_outputs()
 
     second = box.run("launch")
 
-    assert second.returncode == 0, second.stderr
-    _wait(lambda: len(box.runs()) == 2
-          and all((run / "logs" / "decode.done").exists() for run in box.runs()))
-    run2 = next(run for run in box.runs() if run != run1)
+    assert second.returncode != 0 and "ISSUE_ROOT" in second.stderr
     for path, data in planted.items():
         assert path.read_bytes() == data
     for name, data in box.wavs.items():
-        assert (run1 / "audio" / name).read_bytes() == data
-        assert (run2 / "audio" / name).read_bytes() == data
-    assert _git(run2 / "repo", "rev-parse", "HEAD") == box.sha
+        assert (box.root / "audio" / name).read_bytes() == data
+    assert _git(box.root / "repo", "rev-parse", "HEAD") == box.sha
 
-    destination = tmp_path / "fetched-run1"
-    fetched = box.run("fetch", str(destination), run1.name)
+    destination = tmp_path / "fetched"
+    fetched = box.run("fetch", str(destination))
 
     assert fetched.returncode == 0, fetched.stderr
     for model in ("base", "h448"):
         for name in OUTPUTS:
             assert (destination / model / name).read_bytes() == planted[
-                run1 / "repo" / DECODES / model / name]
+                box.root / "repo" / DECODES / model / name]
 
 
 def test_a_failed_environment_setup_never_runs_python_and_records_a_nonzero_exit(tmp_path):
     box = LauncherBox(tmp_path, conda_body="exit 1\n")
 
     assert box.run("launch").returncode == 0
-    _wait(lambda: box.runs() and (box.runs()[0] / "logs" / "decode.done").exists())
-    (run,) = box.runs()
+    _wait(lambda: (box.root / "logs" / "decode.done").exists())
 
-    assert (run / "logs" / "decode.exit").read_text(encoding="utf-8").strip() != "0"
+    assert (box.root / "logs" / "decode.exit").read_text(encoding="utf-8").strip() != "0"
     assert not box.shim_log.exists() or "python" not in box.shim_log.read_text(encoding="utf-8")
     for model in ("base", "h448"):
-        assert not (run / "repo" / DECODES / model / "manifest.json.gz").exists()
+        assert not (box.root / "repo" / DECODES / model / "manifest.json.gz").exists()
 
 
-def test_a_failed_fetch_over_an_existing_file_preserves_the_good_copy(tmp_path):
+def test_fetch_refuses_a_populated_destination_and_preserves_it(tmp_path):
     root = tmp_path / "box"
     for model in ("base", "h448"):
         for name in OUTPUTS:
@@ -514,4 +528,45 @@ def test_a_failed_fetch_over_an_existing_file_preserves_the_good_copy(tmp_path):
     assert result.returncode != 0
     for path, data in existing.items():
         assert path.read_bytes() == data
-    assert not [path for path in destination.rglob("*") if ".tmp." in path.name]
+    assert not list(tmp_path.glob("fetched.staging.*"))
+
+
+SSH_THIRD_SHIM = """\
+#!/usr/bin/env bash
+if [ "${1:-}" = "-n" ]; then shift; fi
+shift
+case "$*" in
+  cat*h448/manifest.json.gz*)
+    bash -c "$*" | head -c 4 ;;
+  *)
+    exec bash -c "$*" ;;
+esac
+"""
+
+
+def test_a_fetch_that_fails_on_the_third_file_publishes_nothing(tmp_path):
+    root = tmp_path / "box"
+    for model in ("base", "h448"):
+        for name in OUTPUTS:
+            path = root / "repo" / DECODES / model / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(f"{model} {name}".encode())
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    ssh = bindir / "ssh"
+    ssh.write_text(SSH_THIRD_SHIM, encoding="utf-8")
+    ssh.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "HOST": "stub",
+           "ISSUE_ROOT": str(root)}
+    destination = tmp_path / "fetched"
+
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), "fetch", str(destination)],
+        capture_output=True, text=True, env=env, timeout=60)
+
+    assert result.returncode != 0
+    assert "h448" in result.stderr and "manifest.json.gz" in result.stderr
+    for model in ("base", "h448"):
+        for name in OUTPUTS:
+            assert not (destination / model / name).exists()
+    assert not list(tmp_path.glob("fetched.staging.*"))

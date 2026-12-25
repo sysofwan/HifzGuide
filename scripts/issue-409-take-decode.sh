@@ -3,14 +3,14 @@
 #
 # Mac side, from the worktree root:
 #   scripts/issue-409-take-decode.sh launch
-#   scripts/issue-409-take-decode.sh check [RUN_ID]
-#   scripts/issue-409-take-decode.sh fetch DIR [RUN_ID]
+#   scripts/issue-409-take-decode.sh check
+#   scripts/issue-409-take-decode.sh fetch DIR
 #
-# Every launch stages a new immutable run directory at $ISSUE_ROOT/runs/<run_id>/ (repo, audio,
-# logs) and refreshes the $ISSUE_ROOT/{repo,audio,latest} pointers; previous runs' inputs and
-# outputs are never deleted, and launch refuses while the latest run is still active. The
-# recordings never go through git: AUDIO_DIR is the Mac's copy (WAVs plus SHA256SUMS), verified
-# locally before anything reaches the box, then copied to the run's audio directory.
+# One ISSUE_ROOT is one run: launch claims $ISSUE_ROOT with one atomic mkdir before staging
+# anything, and refuses when the claim already exists, whatever state that run is in (name a new
+# ISSUE_ROOT to try again). Nothing on the box is ever deleted. The recordings never go through
+# git: AUDIO_DIR is the Mac's copy (WAVs plus SHA256SUMS), verified locally before anything
+# reaches the box, then copied to $ISSUE_ROOT/audio.
 set -euo pipefail
 
 HOST=${HOST:-root@cuda-dev}
@@ -19,36 +19,26 @@ ENV_NAME=${ENV_NAME:-hifzguide}
 REPO_DIR=${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 ROOT=${ISSUE_ROOT:-/root/scratch/issue-409-take-decode}
 AUDIO_DIR=${AUDIO_DIR:-}
-RUNS=$ROOT/runs
+LOGS=$ROOT/logs
+REPO=$ROOT/repo
+AUDIO=$ROOT/audio
 DECODES=tools/tadabur/deliberate_takes/decodes
 OUTPUTS=(manifest.json.gz provenance.json)
 
 remote() { ssh -n "$HOST" "$@"; }
 
-resolve_run() {
-  local id=${1:-}
-  if [ -z "$id" ]; then
-    id=$(remote "cat '$ROOT/latest' 2>/dev/null || true")
-  fi
-  if [ -n "$id" ]; then
-    RUN=$RUNS/$id
-  else
-    RUN=$ROOT
-  fi
-  LOGS=$RUN/logs
-}
-
-check_active() {
-  local latest
-  latest=$(remote "cat '$ROOT/latest' 2>/dev/null || true")
-  [ -n "$latest" ] || return 0
-  if remote "test -f '$RUNS/$latest/logs/decode.done'"; then
+claim_root() {
+  local parent
+  parent=$(dirname "$ROOT")
+  if remote "mkdir -p '$parent' && mkdir '$ROOT'"; then
     return 0
   fi
-  if remote "pid=\$(cat '$RUNS/$latest/logs/decode.pid' 2>/dev/null) && [ -n \"\$pid\" ] && kill -0 \"\$pid\" 2>/dev/null"; then
-    echo "refusing: take decode run $latest is active" >&2
-    return 1
+  if remote "test -d '$ROOT'"; then
+    echo "refusing: $ROOT already holds a take decode run; set ISSUE_ROOT to a new directory to try again" >&2
+  else
+    echo "refusing: could not create $ROOT on $HOST" >&2
   fi
+  return 1
 }
 
 stage_repo() {
@@ -56,25 +46,23 @@ stage_repo() {
   branch=$(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)
   sha=$(git -C "$REPO_DIR" rev-parse HEAD)
   [ "$branch" = HEAD ] && branch=HEAD
-  remote "mkdir -p '$RUN' '$LOGS'"
-  git -C "$REPO_DIR" bundle create - "$branch" | ssh "$HOST" "cat > '$RUN/repo.bundle'"
+  git -C "$REPO_DIR" bundle create - "$branch" | ssh "$HOST" "cat > '$ROOT/repo.bundle'"
   if [ "$branch" = HEAD ]; then
-    remote "git clone -q '$RUN/repo.bundle' '$RUN/repo'"
+    remote "git clone -q '$ROOT/repo.bundle' '$REPO'"
   else
-    remote "git clone -q -b '$branch' '$RUN/repo.bundle' '$RUN/repo'"
+    remote "git clone -q -b '$branch' '$ROOT/repo.bundle' '$REPO'"
   fi
-  remote "rm -f '$RUN/repo.bundle' && test \"\$(git -C '$RUN/repo' rev-parse HEAD)\" = '$sha'" \
+  remote "test \"\$(git -C '$REPO' rev-parse HEAD)\" = '$sha'" \
     || { echo "the box's clone is not $sha" >&2; return 1; }
-  remote "ln -sfn '$RUN/repo' '$ROOT/repo' && ln -sfn '$RUN/audio' '$ROOT/audio' && printf '%s\\n' '$RUN_ID' > '$ROOT/latest'"
 }
 
 copy_audio() {
-  remote "mkdir -p '$RUN/audio'"
-  tar -C "$AUDIO_DIR" -cf - . | ssh "$HOST" "tar -C '$RUN/audio' -xf -"
+  remote "mkdir -p '$AUDIO'"
+  tar -C "$AUDIO_DIR" -cf - . | ssh "$HOST" "tar -C '$AUDIO' -xf -"
 }
 
 write_runner() {
-  remote "cat > '$RUN/run-decode.sh' <<'SH'
+  remote "cat > '$ROOT/run-decode.sh' <<'SH'
 #!/usr/bin/env bash
 set -uo pipefail
 code=0
@@ -83,17 +71,17 @@ if [ \"\$code\" -eq 0 ]; then
   conda activate '$ENV_NAME' || code=\$?
 fi
 if [ \"\$code\" -eq 0 ]; then
-  cd '$ROOT/repo/tools' || code=\$?
+  cd '$REPO/tools' || code=\$?
 fi
 if [ \"\$code\" -eq 0 ]; then
-  flock /root/scratch/gpu.lock timeout 86400 python -u -m training.take_decode --audio-dir '$ROOT/audio'
+  flock /root/scratch/gpu.lock timeout 86400 python -u -m training.take_decode --audio-dir '$AUDIO'
   code=\$?
 fi
-echo \"\$code\" > '$RUN/logs/decode.exit'
-printf 'take decode done %s exit %s\\n' \"\$(date -u +%FT%TZ)\" \"\$code\" > '$RUN/logs/decode.done'
+echo \"\$code\" > '$LOGS/decode.exit'
+printf 'take decode done %s exit %s\\n' \"\$(date -u +%FT%TZ)\" \"\$code\" > '$LOGS/decode.done'
 exit \"\$code\"
 SH
-chmod +x '$RUN/run-decode.sh'"
+chmod +x '$ROOT/run-decode.sh'"
 }
 
 preflight() {
@@ -134,13 +122,38 @@ remote_hash() {
 
 fetch_outputs() {
   local destination=${1:?fetch needs a destination directory}
-  local id=${2:-}
-  resolve_run "$id"
-  local model name path tmp local_digest box_digest
+  local model name path staging tmp local_digest box_digest
   for model in base h448; do
     for name in "${OUTPUTS[@]}"; do
-      if ! remote "test -f '$RUN/repo/$DECODES/$model/$name'"; then
+      if [ -e "$destination/$model/$name" ]; then
+        echo "refusing: destination $destination already holds $model/$name" >&2
+        return 1
+      fi
+    done
+  done
+  for model in base h448; do
+    for name in "${OUTPUTS[@]}"; do
+      if ! remote "test -f '$REPO/$DECODES/$model/$name'"; then
         echo "missing $model take decode output $name on $HOST" >&2
+        return 1
+      fi
+    done
+  done
+  staging=$(mktemp -d "${destination%/}.staging.XXXXXX")
+  for model in base h448; do
+    mkdir -p "$staging/$model"
+    for name in "${OUTPUTS[@]}"; do
+      tmp="$staging/$model/$name"
+      if ! ssh -n "$HOST" "cat '$REPO/$DECODES/$model/$name'" > "$tmp"; then
+        rm -rf "$staging"
+        echo "failed to fetch $model take decode output $name from $HOST" >&2
+        return 1
+      fi
+      local_digest=$(hash_file "$tmp")
+      box_digest=$(remote_hash "$REPO/$DECODES/$model/$name")
+      if [ "$local_digest" != "$box_digest" ]; then
+        rm -rf "$staging"
+        echo "take decode output $model/$name digest mismatch: fetched $local_digest, box $box_digest" >&2
         return 1
       fi
     done
@@ -149,53 +162,38 @@ fetch_outputs() {
     mkdir -p "$destination/$model"
     for name in "${OUTPUTS[@]}"; do
       path="$destination/$model/$name"
-      tmp="$path.tmp.$$"
-      if ! ssh -n "$HOST" "cat '$RUN/repo/$DECODES/$model/$name'" > "$tmp"; then
-        rm -f "$tmp"
-        echo "failed to fetch $model take decode output $name from $HOST" >&2
-        return 1
-      fi
-      local_digest=$(hash_file "$tmp")
-      box_digest=$(remote_hash "$RUN/repo/$DECODES/$model/$name")
-      if [ "$local_digest" != "$box_digest" ]; then
-        rm -f "$tmp"
-        echo "take decode output $model/$name digest mismatch: fetched $local_digest, box $box_digest" >&2
-        return 1
-      fi
-      mv -f "$tmp" "$path"
-      echo "$local_digest  $model/$name"
+      mv "$staging/$model/$name" "$path"
+      echo "$(hash_file "$path")  $model/$name"
     done
   done
+  rm -rf "$staging"
 }
 
 action=${1:-}
 case "$action" in
   launch)
     preflight
-    check_active
-    RUN_ID="run-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-    RUN=$RUNS/$RUN_ID
-    LOGS=$RUN/logs
+    claim_root
+    remote "mkdir -p '$LOGS'"
     stage_repo
     copy_audio
     write_runner
-    remote "setsid bash '$RUN/run-decode.sh' </dev/null >'$RUN/logs/decode.out' 2>&1 &
-            echo \$! > '$RUN/logs/decode.pid'"
-    echo "take decode run $RUN_ID started on $HOST"
-    echo "  pid:  $(remote "cat '$RUN/logs/decode.pid'")"
-    echo "  log:  $HOST:$RUN/logs/decode.out"
-    echo "  done: $HOST:$RUN/logs/decode.done (exit in $RUN/logs/decode.exit; absent while running)"
-    echo "  check with: scripts/issue-409-take-decode.sh check $RUN_ID" ;;
+    remote "setsid bash '$ROOT/run-decode.sh' </dev/null >'$LOGS/decode.out' 2>&1 &
+            echo \$! > '$LOGS/decode.pid'"
+    echo "take decode started on $HOST at $ROOT"
+    echo "  pid:  $(remote "cat '$LOGS/decode.pid'")"
+    echo "  log:  $HOST:$LOGS/decode.out"
+    echo "  done: $HOST:$LOGS/decode.done (exit in $LOGS/decode.exit; absent while running)"
+    echo "  check with: scripts/issue-409-take-decode.sh check" ;;
   check)
-    resolve_run "${2:-}"
-    if remote "test -f '$RUN/logs/decode.done'"; then
-      echo "done: $(remote "cat '$RUN/logs/decode.done'")"
+    if remote "test -f '$LOGS/decode.done'"; then
+      echo "done: $(remote "cat '$LOGS/decode.done'")"
     else
-      echo "running (pid $(remote "cat '$RUN/logs/decode.pid' 2>/dev/null || echo unknown"))"
-      remote "tail -n 3 '$RUN/logs/decode.out' 2>/dev/null || true"
+      echo "running (pid $(remote "cat '$LOGS/decode.pid' 2>/dev/null || echo unknown"))"
+      remote "tail -n 3 '$LOGS/decode.out' 2>/dev/null || true"
     fi ;;
   fetch)
-    fetch_outputs "${2:-}" "${3:-}" ;;
+    fetch_outputs "${2:-}" ;;
   *)
-    echo "usage: $0 launch | check [RUN_ID] | fetch DIR [RUN_ID]" >&2; exit 2 ;;
+    echo "usage: $0 launch | check | fetch DIR" >&2; exit 2 ;;
 esac

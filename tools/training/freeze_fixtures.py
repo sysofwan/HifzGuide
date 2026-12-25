@@ -218,7 +218,11 @@ def valid_record(*, control_sha256: str = _hex("c"), labels_sukun_sha256: str = 
         "g7": {"seed": "clean-tlog-catch-loss-2026-12", "sample_size": 100,
                "excluded_words_from": ["truth_panel_verdicts", "look_mistake_verdicts"]},
         "flag_cause_split": {"other_consonant_only_share": 0.1, "tashkeel_only_share": 0.2,
-                             "h448_only_words": 10, "h448_only_other_consonant_only": 2},
+                             "h448_only_words": 10, "h448_only_other_consonant_only": 2,
+                             "at_pin": {"h448_flagged_words": 40,
+                                        "other_consonant_only_share": 0.15,
+                                        "tashkeel_only_share": 0.25, "h448_only_words": 12,
+                                        "h448_only_other_consonant_only": 3}},
         "a8": {"lists": {name: {"sha256": digest, "sites": A8_SITES[name],
                                 "clips": A8_CLIPS[name]}
                          for name, digest in A8_DIGESTS.items()},

@@ -400,6 +400,10 @@ def test_the_report_states_its_assumptions(committed):
 
     assert isinstance(assumptions, list) and len(assumptions) >= 3
     assert all(isinstance(line, str) and line for line in assumptions)
+    joined = " ".join(assumptions).lower()
+    assert "f * look_gap" in joined
+    assert "independent" in joined
+    assert "proxy" in joined and "not a bound" in joined
 
 
 def test_the_readout_is_short_and_names_the_owner_and_every_closure_share():

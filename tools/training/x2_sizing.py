@@ -49,14 +49,20 @@ FRACTIONS = (0.0, 0.25, 0.5, 0.75, 1.0)
 CEILING_PTS = 1.0
 
 ASSUMPTIONS = [
-    "The candidate's true candidate-minus-h448 gap on fresh.confirm.1 equals the "
-    "fresh.look gap point (plug-in column); the with_look_uncertainty column adds the "
-    "look gap's own sampling uncertainty scaled by f^2.",
+    "A candidate closing a share f of the gap has a mean candidate-minus-h448 gap on "
+    "fresh.confirm.1 of f * look_gap: the teacher's base-h448 gap transfers from "
+    "fresh.look to fresh.confirm.1, and the plug-in column uses that mean with no "
+    "look-gap sampling uncertainty.",
+    "The with_look_uncertainty column adds f^2 * SE_look^2 to SE_confirm^2, assuming the "
+    "look gap's sampling error and the confirm.1 candidate-minus-h448 sampling error are "
+    "independent.",
     "One candidate-minus-h448 paired SE is used for every closure share f: the base-h448 "
     "paired SE, scaled from fresh.look's registered gating rows to fresh.confirm.1's by "
-    "sqrt(look / confirm); it is conservative for f < 1 and exact at f = 1.",
-    "A candidate closing fraction f of the gap sits f * gap above h448, and X2 breaches "
-    "when candidate - h448 exceeds +1.0 pt on the point (pre-registration 5.3).",
+    "sqrt(look / confirm). A closure share fixes a mean, not the paired variance, so this "
+    "scaled teacher SE is a common proxy, not a bound: it need not be conservative below "
+    "full closure or exact at it.",
+    "X2 breaches when candidate - h448 exceeds +1.0 pt on the point (pre-registration "
+    "5.3).",
     "The ratio statistic is approximated by a normal distribution; the bootstrap check "
     "at full closure re-centres the look replicates and shrinks them by the SE scale.",
     "fresh.confirm.1's own file is sealed and never read; only its registered gating-row "

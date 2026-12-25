@@ -28,15 +28,91 @@ import io
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from fractions import Fraction
 from pathlib import Path
 
-from tadabur import tlog_pool
+from tadabur import exposure, tlog_fresh, tlog_pool, tlog_schedule
+from tadabur.tlog_index import sha256_file
 from tadabur.truth_panel import UnphraseableRow
 from training.minimal_pairs import TextPriors, reference_sites
 
 PathType = str | Path
 
 ARTIFACT_PATH = Path(__file__).parent / "x2" / "text_prior.json.gz"
+
+
+def _row_set_stub(use: str, directory: Path) -> exposure.RowSetExposure:
+    path = Path(directory) / f"{use}.rows.json"
+    return exposure.parse_row_set_exposure(
+        json.loads(path.read_text(encoding="utf-8")), str(path))
+
+
+def training_v2(
+    exposure_dir: Path = exposure.EXPOSURE_DIR,
+    fresh_dir: Path = tlog_fresh.FRESH_DIR,
+    schedule_path: Path = tlog_schedule.SCHEDULE_PATH,
+    repo: Path = tlog_fresh.ROOT,
+) -> tuple[list[dict], exposure.RowSetExposure]:
+    """The verified ``tlog.training.v2`` rows by replaying the fresh carve in memory.
+
+    Reads only the two training row-set stubs, the fresh metadata, the frozen schedule and
+    the committed overlay. No fresh confirm manifest and no confirm clip use is opened.
+    """
+    training_use = _row_set_stub(exposure.TLOG_TRAINING, exposure_dir)
+    use = _row_set_stub(exposure.TLOG_TRAINING_V2, exposure_dir)
+    if dict(training_use.predicate) != tlog_pool.TRAINING_PREDICATE:
+        raise ValueError(f"{exposure.TLOG_TRAINING}: the recorded predicate is "
+                         f"{training_use.predicate}, not {tlog_pool.TRAINING_PREDICATE}")
+    if training_use.overlay_commit != use.overlay_commit:
+        raise ValueError(f"{exposure.TLOG_TRAINING_V2}: overlay {use.overlay_commit} is not "
+                         f"{exposure.TLOG_TRAINING}'s {training_use.overlay_commit}")
+    tlog_pool.require_overlay_at(use.overlay_commit, repo)
+    meta = json.loads((Path(fresh_dir) / "meta.json").read_text(encoding="utf-8"))
+    if dict(use.predicate) != tlog_fresh.training_v2_predicate(meta["amendment_sha256"]):
+        raise ValueError(f"{exposure.TLOG_TRAINING_V2}: the recorded predicate is "
+                         f"{use.predicate}, not the fresh carve's")
+    recorded = (use.count, use.rows_sha256)
+    if recorded != (meta["training_v2"]["count"], meta["training_v2"]["rows_sha256"]):
+        raise ValueError(f"{exposure.TLOG_TRAINING_V2}: the stub records {recorded}, not "
+                         f"the fresh carve's {meta['training_v2']}")
+    schedule_file = Path(schedule_path)
+    if sha256_file(schedule_file) != meta["schedule_sha256"]:
+        raise ValueError(f"{schedule_file} is not the carve's schedule "
+                         f"{meta['schedule_sha256']}")
+    schedule = tlog_schedule.read_schedule(schedule_file)
+
+    from tadabur.tlog_overlap import iter_pool_rows
+
+    pool_rows = tlog_pool.training_rows(iter_pool_rows())
+    tlog_schedule.require_schedule(schedule, pool_rows, use=training_use)
+    pool_record = (len(pool_rows), tlog_pool.rows_digest(pool_rows))
+    if pool_record != (training_use.count, training_use.rows_sha256):
+        raise ValueError(f"{exposure.TLOG_TRAINING}: the overlay gives {pool_record}, not "
+                         f"the stub's {(training_use.count, training_use.rows_sha256)}")
+    if pool_record != (meta["pool"]["rows"], meta["pool"]["rows_sha256"]):
+        raise ValueError(f"{schedule_file}: the pool is {pool_record}, not the carve's "
+                         f"{(meta['pool']['rows'], meta['pool']['rows_sha256'])}")
+
+    carved = tlog_fresh.carve(
+        pool_rows,
+        tlog_fresh.walk_head_keys(pool_rows, schedule, int(meta["walk_length"])),
+        salt=meta["salt"],
+        bounds=[Fraction(bound) for bound in meta["bounds"]],
+    )
+    for role in tlog_fresh.FRESH_ROLES:
+        expected = meta["roles"][role]["rows"]
+        if len(carved[role]) != expected:
+            raise ValueError(f"{role}: the replay carves {len(carved[role])} rows, not the "
+                             f"recorded {expected}")
+    fresh = [row for role in tlog_fresh.FRESH_ROLES for row in carved[role]]
+    rows = tlog_fresh.training_v2_rows(pool_rows, fresh)
+    if len(rows) != use.count:
+        raise ValueError(f"{exposure.TLOG_TRAINING_V2}: the replay selects {len(rows)} rows, "
+                         f"not the recorded count {use.count}")
+    if (digest := tlog_pool.rows_digest(rows)) != use.rows_sha256:
+        raise ValueError(f"{exposure.TLOG_TRAINING_V2}: rows_sha256 is {digest}, not the "
+                         f"recorded {use.rows_sha256}")
+    return rows, use
 
 
 def whole_ayah_reference(label: str) -> tuple[str, list[int]]:
@@ -176,10 +252,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="where to write the artifact (default: the committed path)")
     args = parser.parse_args(argv)
 
-    from tadabur import tlog_fresh
-
-    rows = tlog_fresh.load_training_v2_rows()
-    use = tlog_fresh.training_v2_use()
+    rows, use = training_v2()
     artifact = build(rows, use, whole_ayah_reference)
     path = write_artifact(artifact, args.out)
     print(

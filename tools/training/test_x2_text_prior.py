@@ -199,15 +199,49 @@ def test_the_committed_artifact_carries_the_ambiguous_skeletons_and_a_context_pr
     assert prior.context
 
 
+def test_the_replay_refuses_a_v2_stub_that_disagrees_with_the_fresh_carve(tmp_path):
+    source = TOOLS / "tadabur" / "exposure"
+    for use in (exposure.TLOG_TRAINING, exposure.TLOG_TRAINING_V2):
+        (tmp_path / f"{use}.rows.json").write_bytes(
+            (source / f"{use}.rows.json").read_bytes())
+    v2_path = tmp_path / f"{exposure.TLOG_TRAINING_V2}.rows.json"
+    stub = json.loads(v2_path.read_text(encoding="utf-8"))
+    stub["rows_sha256"] = "0" * 64
+    v2_path.write_text(json.dumps(stub), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="fresh carve's"):
+        x2_text_prior.training_v2(exposure_dir=tmp_path)
+
+
 @pytest.mark.slow
 def test_the_committed_artifact_rebuilds_from_the_overlay_byte_for_byte(tmp_path):
-    from tadabur import tlog_fresh
+    import os
+    import sys
 
-    rows = tlog_fresh.load_training_v2_rows()
-    artifact = x2_text_prior.build(
-        rows, tlog_fresh.training_v2_use(), x2_text_prior.whole_ayah_reference
-    )
+    sealed = ("/tlog/fresh/confirm", "/exposure/tlog.fresh.confirm", "/tlog/ident/confirm")
+    state = {"active": True, "opened": []}
 
+    def guard(event, args):
+        if not state["active"] or event != "open" or not args:
+            return
+        path = args[0]
+        if isinstance(path, (str, bytes, os.PathLike)):
+            text = path.decode("utf-8", "ignore") if isinstance(path, bytes) else os.fspath(path)
+            text = os.path.normpath(os.path.abspath(text)).replace("\\", "/")
+            if any(part in text for part in sealed):
+                state["opened"].append(text)
+                raise PermissionError(f"sealed path opened: {text}")
+
+    sys.addaudithook(guard)
+    try:
+        rows, use = x2_text_prior.training_v2()
+        artifact = x2_text_prior.build(
+            rows, use, x2_text_prior.whole_ayah_reference
+        )
+    finally:
+        state["active"] = False
+
+    assert state["opened"] == []
     rebuilt = x2_text_prior.write_artifact(artifact, tmp_path / "rebuilt.json.gz")
 
     assert Path(rebuilt).read_bytes() == x2_text_prior.ARTIFACT_PATH.read_bytes()

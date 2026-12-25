@@ -128,6 +128,11 @@ SIGNED_CONSTANTS = (
     ("g7.sample_size", 100, "prereg §5.2 G7"),
     ("g7.excluded_words_from", ["truth_panel_verdicts", "look_mistake_verdicts"],
      "prereg §5.2 G7"),
+    ("s3.cases", ["mid_word", "wasl_final", "sakt"],
+     "principal r13 (signed text silent)"),
+    ("s3.engine", "site_outcomes", "principal r13 (signed text silent)"),
+    ("x1.engine", "site_outcomes", "principal r13 (signed text silent)"),
+    ("x1.sites", "first_n_mid_word_kept_drop", "principal r13 (signed text silent)"),
     ("a8.h448_check_sites", A8_H448_CHECK_SITES, "amendment A8"),
     ("a8.lists.letter_swap.sites", 45, "amendment A8"),
     ("a8.lists.letter_swap.clips", 44, "amendment A8"),
@@ -500,6 +505,9 @@ def _check_g6(record: dict) -> None:
         _number(section[name], f"g6.{name}")
     if "p_pass" in section:
         _number(section["p_pass"], "g6.p_pass")
+    for name in ("items", "reciters"):
+        if name in section:
+            _int(section[name], f"g6.{name}")
 
 
 def _check_hurdle(record: dict, bar: str) -> None:
@@ -515,11 +523,13 @@ def _check_hurdle(record: dict, bar: str) -> None:
 
 
 def _check_x1(record: dict) -> None:
-    keys = ("discordant_base_h448", "k", "p_pass")
+    keys = ("discordant_base_h448", "k", "p_pass", "engine", "sites")
     section = _object(record["x1"], "x1", keys)
     _int(section["discordant_base_h448"], "x1.discordant_base_h448")
     _int(section["k"], "x1.k")
     _number(section["p_pass"], "x1.p_pass")
+    _string(section["engine"], "x1.engine")
+    _string(section["sites"], "x1.sites")
 
 
 def _check_s1(record: dict) -> None:
@@ -533,12 +543,14 @@ def _check_s1(record: dict) -> None:
 
 def _check_s3(record: dict) -> None:
     section = _object(record["s3"], "s3",
-                      ("unseen_slots", "demoted", "basis", "look_count"))
+                      ("unseen_slots", "demoted", "basis", "look_count", "cases", "engine"))
     _int(section["unseen_slots"], "s3.unseen_slots")
     _bool(section["demoted"], "s3.demoted")
     if section["basis"] != "fresh_look_gating_scaled":
         _fail("s3.basis", "must be 'fresh_look_gating_scaled'")
     _int(section["look_count"], "s3.look_count")
+    _strings(section["cases"], "s3.cases")
+    _string(section["engine"], "s3.engine")
 
 
 def _check_s4(record: dict) -> None:
@@ -649,6 +661,8 @@ def _check_shape(record: dict) -> None:
 def _get_path(record: dict, dotted: str):
     holder = record
     for key in dotted.split("."):
+        if not isinstance(holder, dict) or key not in holder:
+            _fail(dotted, "missing required key")
         holder = holder[key]
     return holder
 

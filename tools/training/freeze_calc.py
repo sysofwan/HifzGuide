@@ -22,6 +22,8 @@ import json
 import math
 import re
 import subprocess
+from bisect import bisect_right
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from statistics import NormalDist
@@ -37,6 +39,7 @@ from tadabur.substitution_sizing import MIN_DISCORDANT as SIZING_MIN_DISCORDANT
 from tadabur.substitution_sizing import REPLICATES as SIZING_REPLICATES
 from tadabur.substitution_sizing import SEED as SIZING_SEED
 from tadabur.tlog_index import require_committed, sha256_file
+from tadabur.truth_sites import HARAKA_CHARS as _HARAKA_CHARS
 from training import freeze_record
 from training import muraja_policy as mp
 from training.acceptance_stats import Resample
@@ -50,6 +53,7 @@ NORMAL = NormalDist()
 PLANNING_Z = 1.96 + NORMAL.inv_cdf(0.80)
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _COMMIT_HEX = re.compile(r"^[0-9a-f]{7,40}$")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 def is_iso_date(value) -> bool:
@@ -156,8 +160,8 @@ def g2_site_count(rows) -> int:
     )
 
 
-def g2_site_count_from_log(path) -> int:
-    """Read ``takes.jsonl``, validate every row, and count whole mid-word sites (A4)."""
+def read_take_log(path) -> list[dict]:
+    """Read ``takes.jsonl`` and validate every row with the take-log schema."""
     rows = []
     with open(path, encoding="utf-8") as handle:
         for lineno, raw in enumerate(handle, 1):
@@ -169,7 +173,12 @@ def g2_site_count_from_log(path) -> int:
                 raise ValueError(f"{path}:{lineno}: {error}") from error
             deliberate_takes.validate_row(row)
             rows.append(row)
-    return g2_site_count(rows)
+    return rows
+
+
+def g2_site_count_from_log(path) -> int:
+    """Read ``takes.jsonl``, validate every row, and count whole mid-word sites (A4)."""
+    return g2_site_count(read_take_log(path))
 
 
 def g2_n(rows, site_ids) -> int:
@@ -221,6 +230,197 @@ def x1_section(discordant: int) -> dict:
         "k": k,
         "p_pass": p_pass(k),
     }
+
+
+def read_take_decodes(manifest, *, model, kept_takes, sites, references,
+                      take_log_sha256, references_sha256, site_list_sha256=None):
+    """Validate one model's deliberate-take decode manifest and return its items (r28 §2, r13 §3)."""
+    if model not in ("base", "h448"):
+        raise ValueError(f"a take decode manifest names base or h448, not {model!r}")
+    producer = manifest.get("producer") if isinstance(manifest, dict) else None
+    if not isinstance(producer, dict):
+        raise ValueError(f"{model} take decode manifest has no producer")
+    if producer.get("model") != model:
+        raise ValueError(
+            f"the take decode manifest's producer.model is {producer.get('model')!r}, not {model!r}")
+    identity = producer.get("identity")
+    if not isinstance(identity, dict):
+        raise ValueError(f"{model} take decode manifest has no producer.identity")
+    if model == "base":
+        if identity.get("hub_revision") != _signed("pins.base_model.revision"):
+            raise ValueError(
+                "the base take decode manifest's producer.identity hub_revision is not the pin")
+    elif identity.get("checkpoint_sha256") != _signed("pins.h448_sha256"):
+        raise ValueError(
+            "the h448 take decode manifest's producer.identity checkpoint_sha256 is not the pin")
+    frame = manifest.get("frame")
+    if not isinstance(frame, dict):
+        raise ValueError(f"{model} take decode manifest has no frame")
+    if frame.get("source") != "deliberate_takes":
+        raise ValueError(f"{model} take decode manifest frame.source is not 'deliberate_takes'")
+    if frame.get("take_log_sha256") != take_log_sha256:
+        raise ValueError(
+            f"{model} take decode manifest frame.take_log_sha256 is not the loaded log's digest")
+    declared_sites = frame.get("site_list_sha256")
+    if not isinstance(declared_sites, str) or not _SHA256_HEX.fullmatch(declared_sites):
+        raise ValueError(
+            f"{model} take decode manifest frame.site_list_sha256 is missing or not a sha256")
+    if site_list_sha256 is not None and declared_sites != site_list_sha256:
+        raise ValueError(
+            f"{model} take decode manifest frame.site_list_sha256 is not the loaded sites' digest")
+    if frame.get("references_sha256") != references_sha256:
+        raise ValueError(
+            f"{model} take decode manifest frame.references_sha256 is not the loaded file's digest")
+    items = manifest.get("items")
+    if not isinstance(items, list):
+        raise ValueError(f"{model} take decode manifest has no items list")
+
+    kept_by_key = {}
+    for row in kept_takes:
+        key = f"{row['site_id']}#{row['intent']}#{row['take_n']}"
+        if key in kept_by_key:
+            raise ValueError(f"the take log repeats a kept take: {key}")
+        kept_by_key[key] = row
+    items_by_key = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("key"), str):
+            raise ValueError(f"{model} take decode manifest has an item without a key")
+        key = item["key"]
+        if key in items_by_key:
+            raise ValueError(f"{model} take decode manifest repeats key {key}")
+        items_by_key[key] = item
+    missing = sorted(set(kept_by_key) - set(items_by_key))
+    if missing:
+        raise ValueError(f"{model} take decode manifest is missing kept take {missing[0]}")
+    extra = sorted(set(items_by_key) - set(kept_by_key))
+    if extra:
+        raise ValueError(f"{model} take decode manifest has an unlogged take {extra[0]}")
+    for key, item in items_by_key.items():
+        row = kept_by_key[key]
+        for field in ("site_id", "intent", "take_n"):
+            if item.get(field) != row[field]:
+                raise ValueError(f"{key}: item {field} does not match the take log")
+        if item.get("wav_sha256") != row["sha256"]:
+            raise ValueError(f"{key}: wav_sha256 is not the take log's sha256")
+    if frame.get("takes") != len(items):
+        raise ValueError(
+            f"{model} take decode manifest frame.takes is {frame.get('takes')!r}, not {len(items)}")
+
+    site_by_id = {site["site_id"]: site for site in sites}
+    for reference in references:
+        site_id = reference.get("site_id")
+        if reference.get("rule") not in ("plain", "next_word_cut"):
+            raise ValueError(
+                f"{site_id}: reference rule is {reference.get('rule')!r}, "
+                "not 'plain' or 'next_word_cut'")
+        site = site_by_id.get(site_id)
+        if site is None:
+            continue
+        text = reference.get("reference")
+        index = reference.get("reference_index")
+        prescribed = reference.get("prescribed")
+        site_word, site_index = site["site_word"], site["site_index"]
+        word_index, window_start = site.get("word_index"), site.get("window_start")
+        if (isinstance(word_index, bool) or not isinstance(word_index, int)
+                or isinstance(window_start, bool) or not isinstance(window_start, int)):
+            raise ValueError(
+                f"{site_id}: site row needs integer word_index and window_start")
+        if not isinstance(text, str) or not isinstance(site_index, int):
+            raise ValueError(f"{site_id}: reference and site_index must be present")
+        offsets = reference.get("word_offsets")
+        if not isinstance(offsets, list) or not offsets:
+            raise ValueError(
+                f"{site_id}: word_offsets is missing or not a non-empty list")
+        if any(isinstance(offset, bool) or not isinstance(offset, int) for offset in offsets):
+            raise ValueError(f"{site_id}: word_offsets must be integers")
+        if any(offset < 0 or offset >= len(text) for offset in offsets):
+            raise ValueError(f"{site_id}: word_offsets must be in range of the reference")
+        if any(later <= earlier for earlier, later in zip(offsets, offsets[1:])):
+            raise ValueError(f"{site_id}: word_offsets must be increasing")
+        expected_words = None
+        if isinstance(site.get("words"), list):
+            expected_words = len(site["words"])
+        elif (isinstance(site.get("window_end"), int)
+              and not isinstance(site.get("window_end"), bool)):
+            expected_words = site["window_end"] - window_start
+        if expected_words is not None and len(offsets) != expected_words:
+            raise ValueError(
+                f"{site_id}: word_offsets has {len(offsets)} starts, not one per "
+                f"{expected_words} window word(s)")
+        position = word_index - window_start
+        if not 0 <= position < len(offsets):
+            raise ValueError(
+                f"{site_id}: word_index {word_index} minus window_start {window_start} "
+                f"is outside the reference window")
+        start = offsets[position]
+        end = offsets[position + 1] if position + 1 < len(offsets) else len(text)
+        target_word = text[start:end].rstrip(" ")
+        if target_word != site_word:
+            raise ValueError(
+                f"{site_id}: reference word {target_word!r} at window position {position} "
+                f"is not the site_word {site_word!r}")
+        if not 0 <= site_index < len(site_word):
+            raise ValueError(
+                f"{site_id}: site_index {site_index} is outside the site_word {site_word!r}")
+        expected_index = start + site_index
+        if index != expected_index:
+            raise ValueError(
+                f"{site_id}: reference_index {index!r} is not the target word's carrier "
+                f"at {expected_index}")
+        if text[index] != site_word[site_index]:
+            raise ValueError(
+                f"{site_id}: reference[{index!r}] is not the site's carrier "
+                f"{site_word[site_index:site_index + 1]!r}")
+        char = _HARAKA_CHARS.get(prescribed)
+        if char is None or index + 1 >= len(text) or text[index + 1] != char:
+            raise ValueError(
+                f"{site_id}: prescribed {prescribed!r} is not the next character after the carrier")
+    return items
+
+
+def _x1_drop_items(items) -> dict:
+    drops = {}
+    for item in items:
+        if item.get("intent") != "drop":
+            continue
+        site_id = item["site_id"]
+        if site_id in drops:
+            raise ValueError(f"two kept drop takes for {site_id}")
+        drops[site_id] = item
+    return drops
+
+
+def x1_discordant(base_items, h448_items, references, site_ids) -> int:
+    """The base-vs-h448 discordant count over the kept drop takes of ``site_ids`` (r28 §2)."""
+    from tadabur.truth_sites import TruthSite
+    from training import decoding as decoding_module
+    from training import site_outcomes as outcome_engine
+
+    refs = references if isinstance(references, dict) else {
+        row["site_id"]: row for row in references}
+    base_drops = _x1_drop_items(base_items)
+    h448_drops = _x1_drop_items(h448_items)
+    discordant = 0
+    for site_id in site_ids:
+        reference = refs[site_id]
+        prescribed = reference["prescribed"]
+        truth_site = TruthSite(
+            site_id=site_id, source="deliberate_takes", assumes_competent_reciter=True,
+            audio_filename="", shard=None, start_sample=0, end_sample=None, audio_sha256=None,
+            surah_ayah="", reference=reference["reference"],
+            reference_index=reference["reference_index"], mark=prescribed,
+            prescribed=prescribed, heard=prescribed, stratum="", stratum_population=1)
+        followed = []
+        for drops in (base_drops, h448_drops):
+            item = drops.get(site_id)
+            if item is None:
+                raise ValueError(f"no kept drop take for {site_id}")
+            text = decoding_module.committed_text(item["checks"])
+            outcome = outcome_engine.item_outcomes([truth_site], text)[site_id]
+            followed.append(outcome.committed == prescribed)
+        if followed[0] != followed[1]:
+            discordant += 1
+    return discordant
 
 
 # --- G3 (prereg §5.2, §6; amendment A6; owner 2026-12-24) ----------------------------------
@@ -365,6 +565,75 @@ def g1_section(report: dict, *, blocks: int, listening_minutes=None, owner_amend
         "listening_minutes": listening_minutes,
         "owner_amendment": owner_amendment,
     }
+
+
+def g1_blocks(pilot_ids, extension_ids, verdict_ids) -> int:
+    """Extensions with a verdict on an id new in that allocation (r13 §5)."""
+    previous = set(pilot_ids)
+    verdicts = set(verdict_ids)
+    blocks = 0
+    for extension in extension_ids:
+        ids = set(extension)
+        if (ids - previous) & verdicts:
+            blocks += 1
+        previous = ids
+    return blocks
+
+
+def g1_pin_report(key, verdicts, sizing_rows) -> dict:
+    """Re-run G1's power check with the key regraded from the sizing at the pin (r28 §4)."""
+    from tadabur import look_mistake_power as power_module
+
+    by_word = {}
+    for row in sizing_rows:
+        if row.get("scoring") != "strict" or row.get("model") not in ("base", "h448"):
+            continue
+        by_word[(row["model"], row["key"], row["word"])] = row
+    regraded = []
+    for row in key:
+        new_row = dict(row)
+        for model in ("base", "h448"):
+            grade = by_word.get((model, row["key"], row["word"]))
+            if grade is None:
+                raise ValueError(
+                    f"no {model} sizing row at the pin for key {row['key']} word {row['word']}")
+            new_row[model] = {"graded": bool(grade["graded"]),
+                              "flagged": bool(grade["flagged"]),
+                              "causes": list(grade["causes"])}
+        regraded.append(new_row)
+    return power_module.power_check(regraded, verdicts)
+
+
+def g1_checked(power, pin_report, *, verdict_rows, blocks, owner_amendment=None) -> dict:
+    """Refuse a stale or pin-divergent power check, then build the ``g1`` section (r28 §4, §5)."""
+    if power.get("answered") != verdict_rows:
+        raise ValueError(
+            f"g1 power answered {power.get('answered')!r} of {power.get('drawn')!r} rows, "
+            f"not the {verdict_rows} committed verdict rows")
+    if owner_amendment is None and (
+            not power.get("stop") or not power.get("block_boundary")):
+        raise ValueError(
+            "g1 has not stopped at a block boundary by power (stop/block_boundary false); "
+            "an owner amendment is required")
+    for field in ("n", "x", "p10", "p15"):
+        left, right = power.get(field), pin_report.get(field)
+        if left is None or right is None:
+            if left != right:
+                raise ValueError(f"g1 pin report {field} is {right!r}, not the power record's {left!r}")
+        elif isinstance(left, int) and not isinstance(left, bool) and isinstance(right, int):
+            if left != right:
+                raise ValueError(f"g1 pin report {field} is {right!r}, not the power record's {left!r}")
+        elif not math.isclose(float(left), float(right), rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(f"g1 pin report {field} is {right!r}, not the power record's {left!r}")
+
+    def se_used(report):
+        return max(float(report["se_bootstrap"]), float(report["se_binomial"]))
+
+    if not math.isclose(se_used(power), se_used(pin_report), rel_tol=1e-9, abs_tol=1e-12):
+        raise ValueError(
+            f"g1 pin report se_used is {se_used(pin_report)!r}, not the power record's "
+            f"{se_used(power)!r}")
+    return g1_section(power, blocks=blocks, owner_amendment=owner_amendment)
 
 
 # --- G8 and G9 from the committed sizing (prereg §5.2, §6) ----------------------------------
@@ -712,6 +981,77 @@ def read_seen_ayat(path, *, label_set_manifest_sha256: str) -> frozenset:
     return frozenset(seen)
 
 
+def require_reference_db(path, provenance) -> None:
+    """Refuse a reference database whose grading data is not the sizing provenance's pin."""
+    from tadabur import substitution_sizing as sizing_module
+
+    expected = None
+    for entry in provenance.get("data_slices", []) if isinstance(provenance, dict) else []:
+        if isinstance(entry, dict) and entry.get("kind") == "grader_database":
+            expected = entry.get("grading_sha256")
+            break
+    if not isinstance(expected, str):
+        raise ValueError("the sizing provenance has no grader_database grading_sha256")
+    actual = sizing_module._grading_digest(Path(path))
+    if actual != expected:
+        raise ValueError(
+            f"{path}: grading_sha256 {actual} differs from the sizing provenance's {expected}")
+
+
+def _sukun_truth_site(site_id: str, reference: str, index: int):
+    from tadabur.truth_sites import TruthSite
+
+    return TruthSite(
+        site_id=site_id, source="fresh_look", assumes_competent_reciter=True,
+        audio_filename="", shard=None, start_sample=0, end_sample=None, audio_sha256=None,
+        surah_ayah="", reference=reference, reference_index=index, mark="sukun",
+        prescribed="sukun", heard="sukun", stratum="", stratum_population=1)
+
+
+def s3_slots(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None):
+    """The mushaf-sukun slots of one fresh.look item, built from base alone (r28 §7, r13 §1)."""
+    from tadabur import sukun_reference
+    from training import site_outcomes as outcome_engine
+
+    if not item.get("gating"):
+        return []
+    offsets = [0]
+    words = phonemes.split(" ")
+    for word in words[:-1]:
+        offsets.append(offsets[-1] + len(word) + 1)
+    offsets.append(len(phonemes))
+    graded = set(graded_words)
+    waqf = set(waqf_words)
+    candidates = []
+    for site in sukun_reference.sukun_sites(phonemes, offsets):
+        if site.case not in sukun_reference.GRADED_CASES:
+            continue
+        word_number = bisect_right(offsets, site.index)
+        if word_number not in graded:
+            continue
+        if site.case == sukun_reference.WASL_FINAL and word_number in waqf:
+            continue
+        truth_site = _sukun_truth_site(f"{item.get('key', '')}#{site.index}", phonemes, site.index)
+        candidates.append(truth_site)
+    if not candidates:
+        return []
+    base_outcomes = outcome_engine.item_outcomes(candidates, decode)
+    aligned = [site for site in candidates if base_outcomes[site.site_id].carrier_aligned]
+    if not aligned:
+        return []
+    if marks_from is None:
+        kept = aligned
+        heard_by_site = {site.site_id: base_outcomes[site.site_id].committed for site in kept}
+    else:
+        kept = [site for site in aligned if base_outcomes[site.site_id].committed is None]
+        if not kept:
+            return []
+        candidate_outcomes = outcome_engine.item_outcomes(kept, marks_from)
+        heard_by_site = {site.site_id: candidate_outcomes[site.site_id].committed for site in kept}
+    return [{"surah": item["surah"], "ayah": item["ayah"], "prescribed": "sukun",
+             "heard": heard_by_site[site.site_id]} for site in kept]
+
+
 # --- pins (prereg §1, §3, §6; architect r27 B1) ---------------------------------------------
 
 
@@ -810,6 +1150,196 @@ def g6_section(items) -> dict:
         "margin_per_1000": margin_per_1000,
         "p_pass": NORMAL.cdf(margin_per_1000 / se_per_1000 - 1.96),
     }
+
+
+#: The signed qdat population: all 1,505 items (P:174, r13 §2).
+QDAT_ITEMS = 1505
+
+
+def model_hears_sukun(classes) -> bool:
+    """Whether a head of ``classes`` classes hears the sukun flag (P:118-119)."""
+    if isinstance(classes, bool) or not isinstance(classes, int):
+        raise ValueError(f"a phoneme head has an integer class count, not {classes!r}")
+    if classes == 43:
+        return False
+    if classes == 44:
+        return True
+    raise ValueError(f"a phoneme head has 43 or 44 classes, not {classes}")
+
+
+def g6_scoring(classes):
+    """The shipped-default qdat scoring with the sukun flag set from the model's head width."""
+    return replace(mp.SHIPPED_DEFAULT, model_hears_sukun=model_hears_sukun(classes))
+
+
+def _qdat_model_classes(model: str, rows) -> int:
+    from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, NUM_STUDENT_CLASSES
+    from training import tlog_labels
+
+    for row in rows.values():
+        for field in ("classes", "num_classes", "head_classes"):
+            if isinstance(row, dict) and field in row:
+                return row[field]
+    if model in ("base", "h448"):
+        return NUM_PHONEME_CLASSES
+    if model in tlog_labels.ARM_TERMS:
+        return (NUM_STUDENT_CLASSES if "sukun" in tlog_labels.ARM_TERMS[model]
+                else NUM_PHONEME_CLASSES)
+    raise ValueError(f"g6 cannot tell the phoneme head width of model {model!r}")
+
+
+def g6_word_grades(decodes, harness) -> dict:
+    """Grade every qdat item of every model at the pin with its head's scoring (r28 §1, r13 §2)."""
+    from tadabur.nonpro_sources import QDAT
+    from tadabur.waqf_segments import hafs_segment_reference
+    from training import external_corpus
+    from training.nonpro_eval import build_items
+
+    muraja_commit = getattr(harness, "muraja_commit", None)
+    build = getattr(harness, "build", None)
+    build_commit = build.get("muraja_commit") if isinstance(build, dict) else None
+    if muraja_commit != mp.SUKUN_COMMIT or build_commit != mp.SUKUN_COMMIT:
+        raise ValueError(
+            f"g6_word_grades needs a harness built at the pin commit {mp.SUKUN_COMMIT}; "
+            f"got muraja_commit {muraja_commit!r} and build record commit {build_commit!r}")
+    if not decodes:
+        raise ValueError("g6_word_grades needs at least one model's decodes")
+    reference_model = "base" if "base" in decodes else sorted(decodes)[0]
+    base_reference = hafs_segment_reference()
+    memo: dict[tuple[str, ...], tuple[str, list[int]]] = {}
+
+    def reference_of(words):
+        key = tuple(words)
+        if key not in memo:
+            memo[key] = base_reference(list(key))
+        return memo[key]
+
+    items, unsupported = build_items(
+        QDAT, list(decodes[reference_model].values()), reference_of)
+    if unsupported:
+        raise ValueError(
+            f"g6 qdat items the phonetizer cannot handle: {', '.join(unsupported[:3])}")
+    groups: dict[mp.Scoring, list[str]] = {}
+    for model in sorted(decodes):
+        scoring = g6_scoring(_qdat_model_classes(model, decodes[model]))
+        groups.setdefault(scoring, []).append(model)
+    out = {}
+    for scoring, group in groups.items():
+        _, grades = external_corpus.word_grades(
+            items, {model: decodes[model] for model in group}, harness,
+            models=group, scorings=[scoring])
+        counts = {model: {item.key: [0, 0] for item in items} for model in group}
+        for grade in grades:
+            if grade.model not in counts or grade.scoring != scoring.name:
+                continue
+            entry = counts[grade.model][grade.item.key]
+            if grade.graded:
+                entry[1] += 1
+            if grade.flagged:
+                entry[0] += 1
+        for model in group:
+            out[model] = {key: (flagged, graded)
+                          for key, (flagged, graded) in counts[model].items()}
+    return out
+
+
+def g6_from_decodes(decodes, *, grade, harness) -> dict:
+    """Validate the paired qdat decodes, grade them once, and build the ``g6`` section."""
+    models = ("base", "h448")
+    for model in models:
+        if model not in decodes:
+            raise ValueError(f"g6 needs the {model} qdat decodes")
+    base, h448 = decodes["base"], decodes["h448"]
+    if set(base) != set(h448):
+        only_base = sorted(set(base) - set(h448))
+        only_h448 = sorted(set(h448) - set(base))
+        example = (only_base or only_h448)[0]
+        raise ValueError(f"g6 base and h448 decode key sets differ, e.g. {example}")
+    for model, rows in (("base", base), ("h448", h448)):
+        if len(rows) != QDAT_ITEMS:
+            raise ValueError(
+                f"g6 needs exactly {QDAT_ITEMS} qdat items for {model}, got {len(rows)}")
+    for key in sorted(base):
+        if base[key].get("audio_sha256") != h448[key].get("audio_sha256"):
+            raise ValueError(f"g6 audio_sha256 differs between base and h448 for {key}")
+    graded = grade(decodes, harness)
+    for model in models:
+        if model not in graded:
+            raise ValueError(f"the qdat grader returned no {model} grades")
+        missing = sorted(set(base) - set(graded[model]))
+        if missing:
+            raise ValueError(f"the qdat grader skipped {missing[0]}")
+    keys = sorted(base)
+    items = [{"reciter": base[key]["reciter"],
+              "base": graded["base"][key], "h448": graded["h448"][key]} for key in keys]
+    section = g6_section(items)
+    section["items"] = len(keys)
+    section["reciters"] = len({base[key]["reciter"] for key in keys})
+    return section
+
+
+# --- keepers and decode fingerprints (r28 §3, r27 §6) ---------------------------------------
+
+
+def keeper_entry(arm, *, completion, run_config, arm_file, digests) -> dict:
+    """One keeper's record entry, every value read from its committed evidence files."""
+    checkpoint = completion.get("checkpoint_sha256")
+    if not isinstance(checkpoint, str) or not freeze_record._SHA256_HEX.fullmatch(checkpoint):
+        raise ValueError(
+            f"keepers.{arm}.checkpoint_sha256 is not 64 lowercase hex digits: {checkpoint!r}")
+    step = completion.get("step")
+    if isinstance(step, bool) or not isinstance(step, int):
+        raise ValueError(f"keepers.{arm}.step is not an integer: {step!r}")
+    if step != arm_file.get("steps"):
+        raise ValueError(
+            f"keepers.{arm}.step {step} is not the arm file's registered steps "
+            f"{arm_file.get('steps')!r}")
+    if run_config.get("arm") != arm:
+        raise ValueError(
+            f"keepers.{arm}.config_arm is {run_config.get('arm')!r}, not {arm!r}")
+    if arm_file.get("arm") is not None and arm_file.get("arm") != arm:
+        raise ValueError(f"keepers.{arm}.arm file names another arm: {arm_file.get('arm')!r}")
+    return {
+        "sha256": checkpoint,
+        "step": step,
+        "registered_steps": arm_file["steps"],
+        "weights": "ema",
+        "ema_decay": run_config["ema_decay"],
+        "config_arm": run_config["arm"],
+        "completion_sha256": digests["completion"],
+        "run_config_sha256": digests["run_config"],
+        "provenance_sha256": digests["provenance"],
+    }
+
+
+def decode_section(fingerprints) -> dict:
+    """The five schema fields per decode set after base/h448 and fresh.look equality checks."""
+    sets = ("fresh_look", "qdat", "deliberate_takes")
+    fields = ("mode", "weights_dtype", "batch_size", "device_type", "autocast")
+    for name in sets:
+        if name not in fingerprints:
+            raise ValueError(f"decode.{name} fingerprints are missing")
+        pair = fingerprints[name]
+        if not isinstance(pair, dict) or "base" not in pair or "h448" not in pair:
+            raise ValueError(f"decode.{name} needs both base and h448 fingerprints")
+        for field in (*fields, "policy"):
+            base, h448 = pair["base"], pair["h448"]
+            if field not in base or field not in h448:
+                raise ValueError(f"decode.{name}.{field} is missing from a fingerprint")
+            if base[field] != h448[field]:
+                raise ValueError(
+                    f"decode.{name}.{field} differs between base and h448: "
+                    f"{base[field]!r} != {h448[field]!r}")
+    for field in (*fields, "policy"):
+        for model in ("base", "h448"):
+            left = fingerprints["deliberate_takes"][model][field]
+            right = fingerprints["fresh_look"][model][field]
+            if left != right:
+                raise ValueError(
+                    f"decode.deliberate_takes.{field} differs from fresh_look for {model}: "
+                    f"{left!r} != {right!r}")
+    return {name: {field: fingerprints[name]["base"][field] for field in fields}
+            for name in sets}
 
 
 # --- A5 preconditions (amendment A5; architect r26 §8) --------------------------------------

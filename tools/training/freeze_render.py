@@ -112,7 +112,10 @@ def render_md(record_json: bytes) -> str:
         "A5's scan of committed artifacts does not establish that no arm decoded for the "
         "qdat decoder's report-only layout (`nonpro_eval/report.json` with "
         "`decodes.<model>.jsonl.gz`: no manifest and no eval provenance); the scan does not "
-        "recognise that layout. The guard and the operator's attestation cover it.",
+        "recognise that layout. The qdat fingerprint (`decode.qdat`) is reported by that "
+        "report and is not bound to the decode files by digest: the report lists no decode "
+        "digest and the JSONL rows carry no producer. The guard and the operator's "
+        "attestation cover it.",
         "",
         "## Record values",
         "",

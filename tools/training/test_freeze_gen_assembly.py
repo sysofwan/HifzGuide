@@ -69,8 +69,10 @@ def _sections() -> dict:
         g2=g2, s4=s4,
         g3=freeze_calc.g3_section(_g3_words(), look_gating=2828, confirm_1_gating=5428),
         g6={**template["g6"], "p_pass": NormalDist().cdf(3.0 - 1.96)},
-        s3=freeze_calc.s3_section(1000, look_gating=2828, confirm_1_gating=5428),
-        x1=freeze_calc.x1_section(100),
+        s3={**freeze_calc.s3_section(1000, look_gating=2828, confirm_1_gating=5428),
+            "cases": template["s3"]["cases"], "engine": template["s3"]["engine"]},
+        x1={**freeze_calc.x1_section(100),
+            "engine": template["x1"]["engine"], "sites": template["x1"]["sites"]},
     )
     return sections
 

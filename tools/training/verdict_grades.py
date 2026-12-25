@@ -50,6 +50,11 @@ def _expected_keys() -> frozenset[GradeKey]:
 
 EXPECTED_KEYS = _expected_keys()
 
+#: Per-(key, word) fields that describe the item and mushaf word, not a grading. ``slots`` and
+#: ``drop_slots`` are deliberately not here: they are filled from the kept grade (and waqf
+#: exemptions / ungraded rows are zero), so they may legitimately differ across grade files.
+INVARIANT_FIELDS = ("cluster", "gating", "letters")
+
 
 def _row_fields_error(key: GradeKey) -> ValueError:
     return ValueError(
@@ -278,9 +283,12 @@ def _read_files(header: dict, run_dir: Path) -> dict[GradeKey, list[dict]]:
         rows_by_key[key] = rows
 
     for set_name in SETS:
+        keys_in_set = sorted(
+            (key for key in EXPECTED_KEYS if key.set == set_name), key=tuple
+        )
         universes = {
             key: frozenset((row["key"], row["word"]) for row in rows_by_key[key])
-            for key in EXPECTED_KEYS if key.set == set_name
+            for key in keys_in_set
         }
         reference = next(iter(universes.values()))
         for key, universe in universes.items():
@@ -289,6 +297,19 @@ def _read_files(header: dict, run_dir: Path) -> dict[GradeKey, list[dict]]:
                     f"word universe differs between grade files of set {set_name}: "
                     f"{tuple(key)}"
                 )
+        reference_rows = {
+            (row["key"], row["word"]): row for row in rows_by_key[keys_in_set[0]]
+        }
+        for key in keys_in_set[1:]:
+            for row in rows_by_key[key]:
+                identity = (row["key"], row["word"])
+                expected_row = reference_rows[identity]
+                for field in INVARIANT_FIELDS:
+                    if row[field] != expected_row[field]:
+                        raise ValueError(
+                            f"grade files of set {set_name} disagree on {field} "
+                            f"for {identity}: {tuple(key)} vs {tuple(keys_in_set[0])}"
+                        )
     return rows_by_key
 
 

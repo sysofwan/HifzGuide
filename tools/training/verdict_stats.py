@@ -52,6 +52,64 @@ class SetDraw:
             )
 
 
+class UnitDraw:
+    """One within-cell bootstrap draw over every unit of every cell (prereg §7).
+
+    Cells are resampled independently: cells in sorted order of their names, their unit ids
+    sorted, each cell drawing ``n`` units with replacement per replicate from one seeded
+    generator. Every statistic evaluated on the draw shares these replicates.
+    """
+
+    def __init__(self, cells):
+        ordered = {cell: sorted(set(units)) for cell, units in cells.items()}
+        seen: dict = {}
+        for cell in sorted(ordered):
+            for unit in ordered[cell]:
+                if unit in seen:
+                    raise ValueError(
+                        f"unit {unit!r} is listed in cell {seen[unit]!r} and in cell {cell!r}"
+                    )
+                seen[unit] = cell
+        self.cells = tuple(sorted(ordered))
+        self._units = {cell: tuple(ordered[cell]) for cell in self.cells}
+        self._known = set(seen)
+        self._counts: dict = {}
+        rng = np.random.default_rng(SEED_INT)
+        for cell in self.cells:
+            units = self._units[cell]
+            size = len(units)
+            if size == 0:
+                self._counts[cell] = np.zeros((REPLICATES, 0), dtype=np.int64)
+                continue
+            draws = rng.integers(0, size, size=(REPLICATES, size))
+            self._counts[cell] = np.stack(
+                [(draws == k).sum(axis=1) for k in range(size)], axis=1
+            )
+
+    def _vector(self, per_unit: dict, units) -> np.ndarray:
+        return np.array([float(per_unit.get(unit, 0.0)) for unit in units], dtype=float)
+
+    def ratios(self, num, den) -> np.ndarray:
+        """Each replicate's Σnum / Σden over the cell draws, ``nan`` where the denominator is 0."""
+        for per_unit in (num, den):
+            unknown = sorted((unit for unit in per_unit if unit not in self._known), key=repr)
+            if unknown:
+                raise ValueError(f"unit {unknown[0]!r} is outside the draw")
+        top = np.zeros(REPLICATES, dtype=float)
+        bottom = np.zeros(REPLICATES, dtype=float)
+        for cell in self.cells:
+            units = self._units[cell]
+            if not units:
+                continue
+            counts = self._counts[cell]
+            top = top + counts @ self._vector(num, units)
+            bottom = bottom + counts @ self._vector(den, units)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(
+                bottom > 0, top / np.where(bottom > 0, bottom, 1.0), np.nan
+            )
+
+
 def bounds(replicates: np.ndarray) -> tuple[float, float]:
     """Type-7 2.5th/97.5th percentiles; an undefined replicate is the adverse endpoint."""
     values = np.asarray(replicates, dtype=float)

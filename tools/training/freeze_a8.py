@@ -42,26 +42,33 @@ def _signed_a8(dotted: str):
     raise KeyError(dotted)
 
 
-def a8_section(root=REPO_ROOT, *, verdicts_path=None) -> dict:
-    """The record's ``a8`` section, rebuilt by amendment A8's own procedure."""
-    root = Path(root)
-    verdicts_file = Path(verdicts_path) if verdicts_path is not None else root / VERDICTS
-    verdicts = read_verdicts(verdicts_file)
+def kept_and_members(
+    *,
+    worklist_path: Path,
+    verdicts_path: Path,
+    waqf_guard_path: Path,
+    onset_guard_path: Path,
+    staged_path: Path,
+    registry: exposure.ExposureRegistry,
+) -> tuple[list[dict], dict[str, list[dict]]]:
+    """Amendment A8's kept worklist sites and their four lists.
+
+    A worklist site is kept iff it has an owner verdict, is not excluded
+    (``tadabur.exclusions``), its verdict is not ``unclear`` and its clip is not in
+    ``exposure.unseen_violations`` of the staged clips and the registry.
+    """
+    verdicts = read_verdicts(verdicts_path)
     excluded = exclusions.Exclusions.of(
         waqf_realized=waqf_guard.realized_ids(
-            guard_path=root / WAQF_GUARD, verdicts_path=verdicts_file),
+            guard_path=waqf_guard_path, verdicts_path=verdicts_path),
         onset_trimmed=onset_guard.trimmed_ids(
-            guard_path=root / ONSET_GUARD, verdicts_path=verdicts_file),
-        not_hafs=exclusions.not_hafs_ids(verdicts_path=verdicts_file),
+            guard_path=onset_guard_path, verdicts_path=verdicts_path),
+        not_hafs=exclusions.not_hafs_ids(verdicts_path=verdicts_path),
     )
-    staged = load_staged_clips(root / STAGED)
-    registry = exposure.load_registry(root / EXPOSURE_DIR)
+    staged = load_staged_clips(staged_path)
     unseen = exposure.unseen_violations(staged, registry)
-    worklist = read_jsonl(root / WORKLIST)
-    sites = {row["site_id"]: row for row in read_jsonl(root / SITES)}
-
     kept = [
-        row for row in worklist
+        row for row in read_jsonl(worklist_path)
         if row["site_id"] in verdicts
         and row["site_id"] not in excluded
         and verdicts[row["site_id"]].heard != UNCLEAR
@@ -76,6 +83,22 @@ def a8_section(root=REPO_ROOT, *, verdicts_path=None) -> dict:
         else:
             name = "mushaf_letter" if heard == row["prescribed"] else "letter_swap"
         members[name].append(row)
+    return kept, members
+
+
+def a8_section(root=REPO_ROOT, *, verdicts_path=None) -> dict:
+    """The record's ``a8`` section, rebuilt by amendment A8's own procedure."""
+    root = Path(root)
+    verdicts_file = Path(verdicts_path) if verdicts_path is not None else root / VERDICTS
+    kept, members = kept_and_members(
+        worklist_path=root / WORKLIST,
+        verdicts_path=verdicts_file,
+        waqf_guard_path=root / WAQF_GUARD,
+        onset_guard_path=root / ONSET_GUARD,
+        staged_path=root / STAGED,
+        registry=exposure.load_registry(root / EXPOSURE_DIR),
+    )
+    sites = {row["site_id"]: row for row in read_jsonl(root / SITES)}
 
     lists: dict[str, dict] = {}
     for name in LISTS:

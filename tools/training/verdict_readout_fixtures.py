@@ -8,7 +8,8 @@ from the modular rules below, which differ by model so each bar has something to
 
 The row fields (``verdict_grades.ROW_FIELDS``) are the sizing words' (``tadabur.substitution_sizing``
 ``item_rows``) with ``cluster`` (surah for tlog sets, reciter for qdat) in place of ``surah`` and
-``margin`` (the dial's word margin, ``null`` for an ungraded word) added.
+``margin`` (the dial's measured word margin, finite for every word as the producer
+``confidence_dial_produce.produced_item`` writes it) added.
 
 Frozen inputs (R1.1). The readout derives the expected item universe from two committed inputs
 named in the freeze record, read from the checkout and digest-checked against
@@ -118,7 +119,8 @@ def make_rows(set_name: str, model: str, scoring: str, flag: str, stream: str) -
                 "swaps": [], "drops": [],
                 "slots": {"fatha": 0, "damma": 0, "kasra": 0},
                 "drop_slots": {"fatha": 0, "damma": 0, "kasra": 0},
-                "margin": None,
+                # The producer measures a finite margin for every word it emits, graded or not.
+                "margin": float((i * 7 + cluster * 3) % 13 - 2),
             }
             if graded:
                 flagged = (i * 3 + cluster) % 20 < flags_per_20 or not row["gating"]
@@ -127,7 +129,6 @@ def make_rows(set_name: str, model: str, scoring: str, flag: str, stream: str) -
                     "causes": ["other_consonant"] if flagged else [],
                     "slots": {"fatha": 2, "damma": 1, "kasra": 1},
                     "drop_slots": {"fatha": 2, "damma": 1, "kasra": 0},
-                    "margin": float((i * 7 + cluster * 3) % 13 - 2),
                 })
                 if has_tah and (i // 4 + cluster) % _TARGET_PAIR_PERIOD[model] == 0:
                     row["pairs"] = [["ط", "ق"]]

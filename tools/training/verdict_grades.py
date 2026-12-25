@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 from collections import namedtuple
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,8 +68,25 @@ def _check_row_fields(row, key: GradeKey) -> None:
         raise _row_fields_error(key)
 
 
+def _check_margin(row, key: GradeKey) -> None:
+    margin = row["margin"]
+    if (isinstance(margin, bool) or not isinstance(margin, (int, float))
+            or not math.isfinite(margin)):
+        raise ValueError(
+            f"grade row in {tuple(key)} for word {row.get('word')!r} has margin {margin!r}, "
+            "not the producer's finite number"
+        )
+
+
+def _refuse_json_constant(token: str):
+    raise ValueError(f"nonstandard JSON number {token!r}")
+
+
 def _write_jsonl_gz(path: Path, rows: list[dict]) -> bytes:
-    body = "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows)
+    body = "".join(
+        json.dumps(row, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
+        for row in rows
+    )
     buffer = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0, compresslevel=9) as out:
         out.write(body.encode("utf-8"))
@@ -86,6 +104,7 @@ def write_run(run_dir, *, header: dict, grades: dict) -> Path:
         rows = list(grades[raw_key])
         for row in rows:
             _check_row_fields(row, key)
+            _check_margin(row, key)
         items.append((key, rows))
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -108,7 +127,8 @@ def write_run(run_dir, *, header: dict, grades: dict) -> Path:
     manifest = dict(header)
     manifest["files"] = files
     (run_dir / "run.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+        + "\n",
         encoding="utf-8",
     )
     return run_dir
@@ -205,7 +225,8 @@ def _check_header(header: dict, record: dict, record_sha256: str) -> None:
 def _read_header(run_dir: Path) -> dict:
     path = run_dir / "run.json"
     try:
-        header = json.loads(path.read_text(encoding="utf-8"))
+        header = json.loads(path.read_text(encoding="utf-8"),
+                            parse_constant=_refuse_json_constant)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError(f"run header {path} cannot be read: {error}") from error
     if not isinstance(header, dict):
@@ -269,8 +290,9 @@ def _read_files(header: dict, run_dir: Path) -> dict[GradeKey, list[dict]]:
                 for line in handle:
                     if not line.strip():
                         continue
-                    row = json.loads(line)
+                    row = json.loads(line, parse_constant=_refuse_json_constant)
                     _check_row_fields(row, key)
+                    _check_margin(row, key)
                     identity = (row["key"], row["word"])
                     if identity in seen:
                         raise ValueError(

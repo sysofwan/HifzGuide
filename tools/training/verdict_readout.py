@@ -635,6 +635,24 @@ def _compute_rows(grades, record: dict) -> dict:
     # --- word and slot rows on words graded by both --------------------------------------------
     base_pairs = _paired(base_strict, h448_strict)
     h448_drop = drop_model_rows["h448"]
+    h448_self_pairs = _paired(h448_strict, h448_strict)
+    h448_drop_self_pairs = _paired(h448_drop, h448_drop)
+
+    def hurdle_result(record_key, interval):
+        interval["margin"] = record[record_key]["margin"]
+        interval["demoted"] = bool(record[record_key]["demoted"])
+        if interval["demoted"]:
+            interval["verdict"] = "reported"
+        else:
+            interval["verdict"] = (
+                "pass"
+                if interval["point"] is not None
+                and interval["upper"] <= interval["margin"]
+                else "fail"
+            )
+        return interval
+
+    taus = record["tau"]["values"]
 
     for row_id, event, denominator, record_key in (
         ("G9", _swaps, _slots, "g9"),
@@ -650,34 +668,32 @@ def _compute_rows(grades, record: dict) -> dict:
         }
         for arm in ARMS:
             arm_rows = ship_rows[arm]
-            interval = _paired_interval(
-                draw, _paired(arm_rows, h448_strict), event, denominator, 1000.0
+            candidates[arm] = hurdle_result(
+                record_key,
+                _paired_interval(
+                    draw, _paired(arm_rows, h448_strict), event, denominator, 1000.0
+                ),
             )
-            interval["margin"] = record[record_key]["margin"]
-            interval["demoted"] = bool(record[record_key]["demoted"])
-            if interval["demoted"]:
-                interval["verdict"] = "reported"
-            else:
-                interval["verdict"] = (
-                    "pass"
-                    if interval["point"] is not None
-                    and interval["upper"] <= interval["margin"]
-                    else "fail"
-                )
-            candidates[arm] = interval
         displayed = {}
         for model in DIAL_MODELS:
             model_pairs = _paired(ship_rows[model], h448_strict)
             displayed[model] = {}
-            for tau in record["tau"]["values"]:
+            for tau in taus:
                 displayed[model][str(tau)] = _paired_two_event_interval(
                     draw, model_pairs,
                     lambda row, tau=tau: event(row) * _kept(row, tau),
                     lambda row: event(row) * _flags(row),
                     denominator,
                 )
+        h448_self = hurdle_result(
+            record_key,
+            _paired_interval(
+                draw, h448_self_pairs, event, denominator, 1000.0
+            ),
+        )
         values[row_id] = {
             "candidates": candidates,
+            "h448_dial": {str(tau): dict(h448_self) for tau in taus},
             "models": models,
             "displayed": displayed,
             "invariant_across_dial": True,
@@ -685,20 +701,27 @@ def _compute_rows(grades, record: dict) -> dict:
 
     g3_candidates = {}
     margin_pts = record["g3"]["m3_pts"]
-    for arm in ARMS:
-        interval = _paired_interval(
-            draw, _paired(drop_model_rows[arm], h448_drop),
-            _commits, _drop_slots, 100.0,
-        )
+
+    def g3_result(interval):
         interval["margin_pts"] = margin_pts
         interval["verdict"] = (
             "pass"
             if interval["point"] is not None and interval["lower"] >= -margin_pts
             else "fail"
         )
-        g3_candidates[arm] = interval
+        return interval
+
+    for arm in ARMS:
+        g3_candidates[arm] = g3_result(_paired_interval(
+            draw, _paired(drop_model_rows[arm], h448_drop),
+            _commits, _drop_slots, 100.0,
+        ))
+    g3_h448_self = g3_result(_paired_interval(
+        draw, h448_drop_self_pairs, _commits, _drop_slots, 100.0,
+    ))
     values["G3"] = {
         "candidates": g3_candidates,
+        "h448_dial": {str(tau): dict(g3_h448_self) for tau in taus},
         "models": {
             model: {
                 "graded": sum(1 for row in drop_model_rows[model] if row["graded"]),

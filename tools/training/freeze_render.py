@@ -38,6 +38,55 @@ SECTIONS = (
     ("power", "power", "Prereg §6."),
 )
 
+#: Caption for the power block (principal r14 change 2): what h4/h5 and the product mean.
+POWER_CAPTION = (
+    "`h4` and `h5` are the share of the base - h448 gap a candidate must close for 80% power, "
+    "not probabilities.",
+    "`product` covers the seven margin guards only (G1, G2, G3, G6, G8, G9, X1), assuming "
+    "independence; it leaves out H1, G4, G5, X2, S3, S4 and G7.",
+)
+
+#: Fixed disclosure for the two re-recorded takes (README "The recorded takes", principal r14
+#: change 4). The correction is history, not a record value.
+TAKE_LOG_CORRECTION = (
+    "## Take-log correction",
+    "",
+    'Two takes were re-recorded after the take log was written (README "The recorded takes"):',
+    "",
+    "- `mid_word:75:38:28` (correct): the first take is not kept; the re-recorded second take is.",
+    "- `mid_word:84:5:4` (drop): the first take is not kept; the re-recorded second take is.",
+    "",
+    "The pre-correction log's SHA-256 was "
+    "`50adf02fc7f3d549da4764ace968423395572ef30c9da971875317bbd0f4f863`; "
+    "the committed log is the corrected file.",
+    "",
+    "Both corrections were made at the owner's request (misread takes), before any model "
+    "decoded a take.",
+    "",
+)
+
+
+def _flag_cause_split_lines(record: dict) -> list[str]:
+    split, pins = record["flag_cause_split"], record["pins"]
+    if "at_pin" not in split:
+        raise ValueError(
+            "flag_cause_split.at_pin is missing: the record needs the split at the pin")
+    graded = pins["muraja_regression_commit"][:8]
+    pin = pins["muraja_commit"][:8]
+    at_pin = split["at_pin"]
+    return [
+        f"Graded at {graded}: other_consonant_only {split['other_consonant_only_share']:.1%}, "
+        f"tashkeel_only {split['tashkeel_only_share']:.1%}, h448-only words "
+        f"{split['h448_only_words']:,} (other_consonant_only "
+        f"{split['h448_only_other_consonant_only']:,}).",
+        f"Anchor at the pin {pin} (no bar reads it): {at_pin['h448_flagged_words']:,} h448 "
+        f"flags, other_consonant_only {at_pin['other_consonant_only_share']:.1%}, "
+        f"tashkeel_only {at_pin['tashkeel_only_share']:.1%}, h448-only words "
+        f"{at_pin['h448_only_words']:,} (other_consonant_only "
+        f"{at_pin['h448_only_other_consonant_only']:,}).",
+        "",
+    ]
+
 
 def serialize(record: dict) -> bytes:
     """The canonical JSON bytes: UTF-8, sorted keys, indent 1, one newline, no NaN."""
@@ -105,7 +154,12 @@ def render_md(record_json: bytes) -> str:
                 f"The unseen-slot count is a projection: look_count {s3['look_count']} projects "
                 f"to {s3['unseen_slots']} confirm.1 slots ({s3['basis']}).")
             lines.append("")
+        elif name == "flag_cause_split":
+            lines += _flag_cause_split_lines(record)
+        elif name == "power":
+            lines += [*POWER_CAPTION, ""]
         lines += [_compact(record[key]), ""]
+    lines += [*TAKE_LOG_CORRECTION]
     lines += [
         "## A5 scan limitation",
         "",

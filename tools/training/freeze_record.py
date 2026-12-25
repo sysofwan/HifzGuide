@@ -577,6 +577,16 @@ def _check_flag_cause_split(record: dict) -> None:
     _int(section["h448_only_words"], "flag_cause_split.h448_only_words")
     _int(section["h448_only_other_consonant_only"],
           "flag_cause_split.h448_only_other_consonant_only")
+    if "at_pin" in section:
+        at_pin = _object(
+            section["at_pin"], "flag_cause_split.at_pin",
+            ("h448_flagged_words", "other_consonant_only_share", "tashkeel_only_share",
+             "h448_only_words", "h448_only_other_consonant_only"))
+        for name in ("other_consonant_only_share", "tashkeel_only_share"):
+            _number(at_pin[name], f"flag_cause_split.at_pin.{name}")
+        for name in ("h448_flagged_words", "h448_only_words",
+                     "h448_only_other_consonant_only"):
+            _int(at_pin[name], f"flag_cause_split.at_pin.{name}")
 
 
 def _check_a8(record: dict) -> None:

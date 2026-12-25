@@ -798,25 +798,52 @@ def power_section(per_bar: dict, *, demoted, h4: float, h5: float) -> dict:
 # --- the flag-cause split (prereg §6, disclosure 5) -----------------------------------------
 
 
-def flag_cause_split(rows) -> dict:
-    """The h448 flag-cause split re-derived from the committed look frame (prereg §6)."""
-    flagged = [row for row in rows if row["h448"]["flagged"]]
+def _cause_split(flagged) -> dict:
+    """The four flag-cause keys over ``(base_flagged, h448_causes)`` pairs of h448-flagged words."""
     if not flagged:
-        raise ValueError("the frame has no h448 flagged word to split")
+        raise ValueError("no h448 flagged word to split")
 
-    def only(entry: dict, cause: str) -> bool:
-        return set(entry["causes"]) == {cause}
+    def only(causes, cause: str) -> bool:
+        return set(causes) == {cause}
 
-    h448_only = [row for row in flagged if not row["base"]["flagged"]]
+    h448_only = [causes for base_flagged, causes in flagged if not base_flagged]
     return {
         "other_consonant_only_share":
-            sum(only(row["h448"], "other_consonant") for row in flagged) / len(flagged),
+            sum(only(causes, "other_consonant") for _, causes in flagged) / len(flagged),
         "tashkeel_only_share":
-            sum(only(row["h448"], "tashkeel") for row in flagged) / len(flagged),
+            sum(only(causes, "tashkeel") for _, causes in flagged) / len(flagged),
         "h448_only_words": len(h448_only),
         "h448_only_other_consonant_only":
-            sum(only(row["h448"], "other_consonant") for row in h448_only),
+            sum(only(causes, "other_consonant") for causes in h448_only),
     }
+
+
+def flag_cause_split(rows) -> dict:
+    """The h448 flag-cause split re-derived from the committed look frame (prereg §6)."""
+    return _cause_split([
+        (row["base"]["flagged"], row["h448"]["causes"])
+        for row in rows if row["h448"]["flagged"]])
+
+
+def flag_cause_at_pin(rows) -> dict:
+    """The h448 flag-cause split over the committed sizing words graded at the pin (18d300b4).
+
+    The sizing rows are joined by ``(key, word)`` on their strict grades only; the
+    ``shipped_default`` rows are not read.
+    """
+    by_word: dict[tuple, dict[str, dict]] = {}
+    for row in rows:
+        if row.get("scoring") != "strict" or row.get("model") not in ("base", "h448"):
+            continue
+        by_word.setdefault((row["key"], row["word"]), {})[row["model"]] = row
+    flagged = []
+    for identity, models in by_word.items():
+        if set(models) != {"base", "h448"}:
+            missing = ", ".join(sorted({"base", "h448"} - set(models)))
+            raise ValueError(f"the sizing words at {identity} have no {missing} row")
+        if models["h448"]["flagged"]:
+            flagged.append((models["base"]["flagged"], models["h448"]["causes"]))
+    return {**_cause_split(flagged), "h448_flagged_words": len(flagged)}
 
 
 # --- S1: the harness engine (prereg line 248, principal r12 §5) -----------------------------

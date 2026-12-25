@@ -476,6 +476,8 @@ def a8_committed(model: str, i: int) -> str | None:
     verdict = a8_verdicts()[i]["heard"]
     m = INDEX[model]
     pick = (i + m) % 4
+    if pick == 0 and model == "h448" and i not in P35 + BASE_ONLY:
+        pick = 1  # every h448-drawn site has a committed h448 result in ship_a/sites.jsonl
     if pick == 0:
         return None
     return verdict if pick == 1 else work["prescribed"] if pick == 2 else (

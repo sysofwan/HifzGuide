@@ -164,7 +164,11 @@ def test_x2_reports_each_models_own_accuracy_coverage_and_the_prior(readout):
     for model in sfx.MODELS:
         rows = X2[model]
         reached = [r for r in rows if r["reached"]]
-        assert value["models"][model] == pytest.approx({
+        got = dict(value["models"][model])
+        assert set(got) == {"words", "accuracy_pts", "coverage_pts", "own_reached_accuracy_pts",
+                            "both_reached"}  # both_reached: pinned by test_verdict_site_untidy_inputs
+        got.pop("both_reached")
+        assert got == pytest.approx({
             "words": len(rows),
             "accuracy_pts": 100 * sum(r["correct"] for r in rows) / len(rows),
             "coverage_pts": 100 * len(reached) / len(rows),

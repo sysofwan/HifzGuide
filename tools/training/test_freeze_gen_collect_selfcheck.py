@@ -435,3 +435,21 @@ def test_direct_collect_sections_refuses_a_persistent_edit_during_grading(
             harness_root=private.harness_root, grade_qdat=edit_then_grade)
 
     assert edited["done"]
+
+
+def test_two_inputs_below_a_regular_file_are_both_reported_missing(tmp_path, capsys):
+    root = tmp_path / "repo"
+    root.mkdir()
+    fx.git(root, "init", "-q")
+    (root / "data").write_text("not a directory\n", encoding="utf-8")
+    fx.git(root, "add", "data")
+    fx.git(root, "commit", "-qm", "blocked")
+    specs = [freeze_inputs.InputSpec("a", "data/a"),
+             freeze_inputs.InputSpec("b", "data/b")]
+
+    code = clean_tlog_freeze.main(["--check", "--repo", str(root)], specs=specs)
+    said = capsys.readouterr().out
+
+    assert code == 1
+    assert "a (missing): data/a" in said
+    assert "b (missing): data/b" in said

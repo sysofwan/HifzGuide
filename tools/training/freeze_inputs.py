@@ -160,7 +160,7 @@ def committed_blob_mismatches(repo: Path, relatives, *, rev: str = "HEAD") -> se
         path = root / relative
         try:
             mode = path.lstat().st_mode
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as error:
             raise OSError(f"cannot inspect {relative}: {error}") from error

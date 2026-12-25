@@ -94,6 +94,10 @@ def assemble_record(sections: dict, *, frozen_on, h4: float, h5: float, remedies
     if not freeze_calc.is_iso_date(frozen_on):
         raise ValueError(f"frozen_on must be a real ISO date (YYYY-MM-DD), not {frozen_on!r}")
     checked_remedies = _validate_remedies(remedies)
+    flag_cause_split = sections["flag_cause_split"]
+    if not isinstance(flag_cause_split, dict) or "at_pin" not in flag_cause_split:
+        raise ValueError(
+            "flag_cause_split needs at_pin: the split at the pin beside the look frame's")
 
     s3 = sections["s3"]
     if 100 <= s3["unseen_slots"] <= 400 and not any(
@@ -470,7 +474,10 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
     timings.lap("g6")
 
     frame_path = repo / loaded["look_mistake_frame"]["path"]
-    flag_split = freeze_calc.flag_cause_split(look_mistake_frame.read_frame(frame_path))
+    flag_split = {
+        **freeze_calc.flag_cause_split(look_mistake_frame.read_frame(frame_path)),
+        "at_pin": freeze_calc.flag_cause_at_pin(sizing_rows),
+    }
     timings.lap("flag_cause_split")
 
     panel_draw = _read_input_json(repo, loaded, "truth_panel_draw")

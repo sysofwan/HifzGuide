@@ -204,13 +204,35 @@ def test_the_replay_refuses_a_v2_stub_that_disagrees_with_the_fresh_carve(tmp_pa
     for use in (exposure.TLOG_TRAINING, exposure.TLOG_TRAINING_V2):
         (tmp_path / f"{use}.rows.json").write_bytes(
             (source / f"{use}.rows.json").read_bytes())
+    fresh_dir = tmp_path / "fresh"
+    fresh_dir.mkdir()
+    meta = json.loads((TOOLS / "tadabur" / "tlog" / "fresh" / "meta.json").read_text(
+        encoding="utf-8"))
+    meta["training_v2"]["rows_sha256"] = "0" * 64
+    (fresh_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="fresh carve's"):
+        x2_text_prior.training_v2(exposure_dir=tmp_path, fresh_dir=fresh_dir)
+
+
+def test_the_replay_refuses_a_v2_stub_that_is_not_the_frozen_input(tmp_path):
+    source = TOOLS / "tadabur" / "exposure"
+    for use in (exposure.TLOG_TRAINING, exposure.TLOG_TRAINING_V2):
+        (tmp_path / f"{use}.rows.json").write_bytes(
+            (source / f"{use}.rows.json").read_bytes())
+    fresh_dir = tmp_path / "fresh"
+    fresh_dir.mkdir()
+    meta = json.loads((TOOLS / "tadabur" / "tlog" / "fresh" / "meta.json").read_text(
+        encoding="utf-8"))
+    meta["training_v2"]["rows_sha256"] = "0" * 64
+    (fresh_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     v2_path = tmp_path / f"{exposure.TLOG_TRAINING_V2}.rows.json"
     stub = json.loads(v2_path.read_text(encoding="utf-8"))
     stub["rows_sha256"] = "0" * 64
     v2_path.write_text(json.dumps(stub), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="fresh carve's"):
-        x2_text_prior.training_v2(exposure_dir=tmp_path)
+    with pytest.raises(ValueError, match="x2_text_prior_references"):
+        x2_text_prior.training_v2(exposure_dir=tmp_path, fresh_dir=fresh_dir)
 
 
 @pytest.mark.slow
@@ -218,7 +240,8 @@ def test_the_committed_artifact_rebuilds_from_the_overlay_byte_for_byte(tmp_path
     import os
     import sys
 
-    sealed = ("/tlog/fresh/confirm", "/exposure/tlog.fresh.confirm", "/tlog/ident/confirm")
+    sealed = ("/tlog/fresh/confirm", "/exposure/tlog.fresh.confirm",
+              "/exposure/tlog.confirm", "/tlog/ident/confirm")
     state = {"active": True, "opened": []}
 
     def guard(event, args):

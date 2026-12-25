@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import io
 import json
 from collections import Counter, defaultdict
@@ -41,10 +42,25 @@ PathType = str | Path
 ARTIFACT_PATH = Path(__file__).parent / "x2" / "text_prior.json.gz"
 
 
+def _parse_stub(path: Path, data: bytes) -> exposure.RowSetExposure:
+    return exposure.parse_row_set_exposure(json.loads(data.decode("utf-8")), str(path))
+
+
 def _row_set_stub(use: str, directory: Path) -> exposure.RowSetExposure:
     path = Path(directory) / f"{use}.rows.json"
-    return exposure.parse_row_set_exposure(
-        json.loads(path.read_text(encoding="utf-8")), str(path))
+    return _parse_stub(path, path.read_bytes())
+
+
+def _frozen_stub_bytes(path: Path, freeze: Path) -> bytes:
+    """``path``'s bytes after checking them against the freeze's ``x2_text_prior_references``."""
+    data = path.read_bytes()
+    expected = json.loads(freeze.read_text(encoding="utf-8"))[
+        "inputs"]["x2_text_prior_references"]["sha256"]
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected:
+        raise ValueError(f"{path} has sha256 {digest}, not the freeze's "
+                         f"x2_text_prior_references {expected}")
+    return data
 
 
 def training_v2(
@@ -55,11 +71,14 @@ def training_v2(
 ) -> tuple[list[dict], exposure.RowSetExposure]:
     """The verified ``tlog.training.v2`` rows by replaying the fresh carve in memory.
 
-    Reads only the two training row-set stubs, the fresh metadata, the frozen schedule and
-    the committed overlay. No fresh confirm manifest and no confirm clip use is opened.
+    Reads only the two training row-set stubs, the fresh metadata, the frozen schedule, the
+    freeze record and the committed overlay. No fresh confirm manifest and no confirm clip
+    use is opened.
     """
     training_use = _row_set_stub(exposure.TLOG_TRAINING, exposure_dir)
-    use = _row_set_stub(exposure.TLOG_TRAINING_V2, exposure_dir)
+    v2_path = Path(exposure_dir) / f"{exposure.TLOG_TRAINING_V2}.rows.json"
+    freeze = Path(repo) / "docs" / "clean-tlog-freeze.json"
+    use = _parse_stub(v2_path, _frozen_stub_bytes(v2_path, freeze))
     if dict(training_use.predicate) != tlog_pool.TRAINING_PREDICATE:
         raise ValueError(f"{exposure.TLOG_TRAINING}: the recorded predicate is "
                          f"{training_use.predicate}, not {tlog_pool.TRAINING_PREDICATE}")

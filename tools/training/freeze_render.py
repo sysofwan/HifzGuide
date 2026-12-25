@@ -60,11 +60,17 @@ TAKE_LOG_CORRECTION = (
     "`50adf02fc7f3d549da4764ace968423395572ef30c9da971875317bbd0f4f863`; "
     "the committed log is the corrected file.",
     "",
+    "Both corrections were made at the owner's request (misread takes), before any model "
+    "decoded a take.",
+    "",
 )
 
 
 def _flag_cause_split_lines(record: dict) -> list[str]:
     split, pins = record["flag_cause_split"], record["pins"]
+    if "at_pin" not in split:
+        raise ValueError(
+            "flag_cause_split.at_pin is missing: the record needs the split at the pin")
     graded = pins["muraja_regression_commit"][:8]
     pin = pins["muraja_commit"][:8]
     at_pin = split["at_pin"]

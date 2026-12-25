@@ -135,7 +135,7 @@ def g2_s4(n_mid_word: int) -> tuple[dict, dict]:
     return g2, s4
 
 
-def _kept_takes(rows) -> dict[str, set[str]]:
+def kept_take_intents(rows) -> dict[str, set[str]]:
     """Each site's kept intents, refusing two kept takes of one intent."""
     kept: dict[str, set[str]] = {}
     for row in rows:
@@ -153,7 +153,7 @@ def _kept_takes(rows) -> dict[str, set[str]]:
 
 def g2_site_count(rows) -> int:
     """The mid-word sites with both a kept correct and a kept drop take (amendment A4)."""
-    kept = _kept_takes(rows)
+    kept = kept_take_intents(rows)
     return sum(
         1 for site, intents in kept.items()
         if site.split(":", 1)[0] == "mid_word" and {"correct", "drop"} <= intents
@@ -185,7 +185,7 @@ def g2_n(rows, site_ids) -> int:
     """The longest prefix of the committed mid-word list recorded whole, in file order (A4)."""
     listed = list(site_ids)
     listed_set = set(listed)
-    kept = _kept_takes(rows)
+    kept = kept_take_intents(rows)
     for site in kept:
         if site.split(":", 1)[0] == "mid_word" and site not in listed_set:
             raise ValueError(f"a kept mid-word take is not on the committed site list: {site}")
@@ -305,17 +305,37 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
     if frame.get("takes") != len(items):
         raise ValueError(
             f"{model} take decode manifest frame.takes is {frame.get('takes')!r}, not {len(items)}")
+    validate_take_references(sites, references)
+    return items
 
-    site_by_id = {site["site_id"]: site for site in sites}
+
+def validate_take_references(sites, references) -> dict:
+    """Validate the site list and take references as one exact set; returns ``site_by_id``."""
+    site_by_id = {}
+    for site in sites:
+        site_id = site.get("site_id")
+        if site_id in site_by_id:
+            raise ValueError(f"the site list repeats site {site_id}")
+        site_by_id[site_id] = site
+    seen_references: set = set()
+    for reference in references:
+        site_id = reference.get("site_id")
+        if site_id in seen_references:
+            raise ValueError(f"the take references repeat site {site_id}")
+        seen_references.add(site_id)
+        if site_id not in site_by_id:
+            raise ValueError(
+                f"the take references name a site not in the site list: {site_id}")
+    for site_id in site_by_id:
+        if site_id not in seen_references:
+            raise ValueError(f"the site list has no take reference for {site_id}")
     for reference in references:
         site_id = reference.get("site_id")
         if reference.get("rule") not in ("plain", "next_word_cut"):
             raise ValueError(
                 f"{site_id}: reference rule is {reference.get('rule')!r}, "
                 "not 'plain' or 'next_word_cut'")
-        site = site_by_id.get(site_id)
-        if site is None:
-            continue
+        site = site_by_id[site_id]
         text = reference.get("reference")
         index = reference.get("reference_index")
         prescribed = reference.get("prescribed")
@@ -375,7 +395,7 @@ def read_take_decodes(manifest, *, model, kept_takes, sites, references,
         if char is None or index + 1 >= len(text) or text[index + 1] != char:
             raise ValueError(
                 f"{site_id}: prescribed {prescribed!r} is not the next character after the carrier")
-    return items
+    return site_by_id
 
 
 def _x1_drop_items(items) -> dict:

@@ -17,8 +17,11 @@ checksums), [`deliberate_takes_ui.py`](../deliberate_takes_ui.py) and
 | `sites.jsonl` | one row per site, each stratum in its salted selection order: the site fields (including `site_word`/`site_index`, the reference word and the exact letter), its `position` and `first_intent` | `python -m tadabur.deliberate_sites` |
 | `summary.json` | the salt, first-draw caps, the A4 extension and its cap, counts, every readable site's population per stratum, and the skipped ayat | same |
 | `provenance.json` | no parent, no model; `sites.jsonl`'s checksum | same |
+| `references.jsonl` | one model-free realized reference per site (`reference`, `word_offsets`, `reference_index`, `prescribed`, `rule`) | `python -m tadabur.take_references` |
+| `provenance.references.json` | no parent, no model; binds `sites.jsonl` and `references.jsonl` | same |
 | `takes.jsonl` | append-only take log: one row per keep or redo | the capture page, copied in after a sitting (below) |
 | `SHA256SUMS` | the audio's digests, `sha256sum` format, sorted by file name | the capture page, copied in after a sitting (below) |
+| `decodes/<model>/manifest.json.gz`, `provenance.json` | one decode manifest and its eval provenance per baseline | `python -m training.take_decode --audio-dir ...` (below) |
 
 ## The two strata, never pooled
 
@@ -138,6 +141,38 @@ python -m tadabur.deliberate_sites
 Needs `quran-transcript`; phonetizes the 1,373 in-scope ayat (about a minute) and rewrites
 `sites.jsonl`, `summary.json` and `provenance.json` byte for byte. The site list is committed
 **before** recording and cited in #345.
+
+## The take references and the take decode
+
+`references.jsonl` is the frozen grading key for the takes: build it once, model-free, on CPU,
+before any model decodes a take. The window phonetizes as `plain`; the two leen windows whose
+waqf lands on a leen word are phonetized with the ayah's next word appended and cut where that
+word begins (`next_word_cut`).
+
+```bash
+cd tools
+python -m tadabur.take_references
+```
+
+The base and h448 decodes run on cuda-dev from a clean, committed checkout; the audio is
+copied there separately (it never goes through git) and `launch` verifies its `SHA256SUMS`
+before anything reaches the box:
+
+```bash
+AUDIO_DIR=~/HifzGuide-backups/deliberate-takes scripts/issue-409-take-decode.sh launch
+scripts/issue-409-take-decode.sh check
+scripts/issue-409-take-decode.sh fetch <destination>
+```
+
+One `ISSUE_ROOT` is one run: launch claims it on the box with one atomic `mkdir` before
+staging anything and refuses when the claim exists, whatever state that run is in (name a new
+`ISSUE_ROOT` to try again); nothing on the box is ever deleted. `fetch` refuses a destination
+that already holds any of the four output files, verifies all four in a staging directory
+beside it, and publishes them only when every digest agrees.
+
+`training.take_decode` decodes only kept takes, checks each WAV's digest against the take log
+before any model loads, decodes the whole WAV untrimmed, and refuses to overwrite an existing
+output.
 
 ## Limitations
 

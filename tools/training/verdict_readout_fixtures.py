@@ -88,7 +88,8 @@ def make_rows(set_name: str, model: str, scoring: str, flag: str, stream: str) -
             key = f"{set_name}:{cluster}:{i // 10}"
             word = i % 10 + 1
             graded = (i + cluster * 2) % _UNGRADED_PERIOD[model] != 0
-            has_tah = i % 4 == 0
+            # Dense enough that the full-universe and subset-cluster draws separate in bounds.
+            has_tah = i % 2 == 0
             row = {
                 "key": key, "word": word, "cluster": cluster, "gating": set_name == QDAT or i % 5 != 4,
                 "graded": graded, "flagged": False, "causes": [], "pairs": [],

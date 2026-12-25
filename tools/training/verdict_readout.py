@@ -1,0 +1,499 @@
+"""The clean-tlog S6 verdict readout (#348, PR 2).
+
+Reads committed verdict grade files (``training.verdict_grades``) and the committed freeze pair
+(``docs/clean-tlog-freeze.md`` / ``.json``) through ``training.freeze_guard``.  It never loads a
+model, decodes audio or runs the harness.  PR 2 computes the flag, word and slot rows; the PR 3
+site rows, A8 line and ship rule are listed as ``not_yet_available``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import numpy as np
+
+from training import freeze_guard
+from training import verdict_grades
+from training import verdict_registry
+from training import verdict_stats
+from training.verdict_grades import GradeKey
+
+SCHEMA = "clean-tlog-verdict-readout/1"
+CONFIRM_1 = "fresh_confirm_1"
+QDAT = "qdat"
+MODELS = verdict_grades.MODELS
+ARMS = ("control", "labels_sukun")
+SHIP_FLAG = {"base": "off", "h448": "off", "control": "off", "labels_sukun": "on"}
+HARAKAS = ("fatha", "damma", "kasra")
+DROP_SCORINGS = ("strict", "shipped_default")
+
+_NOT_YET_AVAILABLE = {
+    **{
+        row_id: "PR 3 site rows: needs the committed site-level grade files (#340/#341/#381)"
+        for row_id in ("G1", "G2", "G7", "X1", "X2", "S1", "S2", "S3", "S4")
+    },
+    "A8": "PR 3: the A8 Ship A line needs the staged Ship A clip decodes",
+    **{
+        row_id: "PR 3: ship rule 5.4 needs the site rows, A8 and the decoded evaluation sets"
+        for row_id in ("RULE_2", "RULE_3", "RULE_4", "RULE_5")
+    },
+    **{
+        row_id: "PR 3 reported line: needs the site or per-mark grade rows, not part of PR 2"
+        for row_id in (
+            "H1_PER_1000_WORDS", "PER_MARK", "OP_CLASSES", "PER_PAIR",
+            "HARAKA_AGREEMENT", "RESIDUE_TRIGGERS", "STILL_LEARNING", "PLANTS",
+            "TAU_S_REPORTED", "FINAL_WASL", "NONE_STRATUM", "CONFIRM_1_FRAME",
+            "TASHKEEL_CELL",
+        )
+    },
+}
+
+_FORMULA_GAP_CLOSED = (
+    "(h448 - candidate) / (h448 - base) on G9's measure (wrong vowels per 1,000 slots); "
+    "each difference on the words graded by both of its two models, one shared draw per set; "
+    "a replicate whose base gap is <= 0 is undefined"
+)
+
+
+def _check_statistics(record: dict) -> None:
+    statistics = record["statistics"]
+    if statistics.get("seed_int") != verdict_stats.SEED_INT:
+        raise ValueError(
+            f"freeze record statistics.seed_int {statistics.get('seed_int')!r} is not "
+            f"section 7's seed_int {verdict_stats.SEED_INT!r}"
+        )
+    if statistics.get("seed") != verdict_stats.SEED:
+        raise ValueError(
+            f"freeze record statistics.seed {statistics.get('seed')!r} is not "
+            f"section 7's {verdict_stats.SEED!r}"
+        )
+    if statistics.get("replicates") != verdict_stats.REPLICATES:
+        raise ValueError(
+            f"freeze record statistics.replicates {statistics.get('replicates')!r} is not "
+            f"section 7's {verdict_stats.REPLICATES!r}"
+        )
+
+
+def _gating(rows) -> list[dict]:
+    return [row for row in rows if row["gating"]]
+
+
+def _by_cluster(rows, value) -> dict:
+    totals: dict = {}
+    for row in rows:
+        cluster = row["cluster"]
+        totals[cluster] = totals.get(cluster, 0.0) + value(row)
+    return totals
+
+
+def _flags(row) -> float:
+    return float(bool(row["graded"]) and bool(row["flagged"]))
+
+
+def _kept(row, tau) -> float:
+    return float(bool(row["graded"]) and bool(row["flagged"]) and row["margin"] > tau)
+
+
+def _tah_to_qaf(row) -> float:
+    return float(["ط", "ق"] in row["pairs"])
+
+
+def _has_tah(row) -> float:
+    return float(row["letters"].get("ط", 0) > 0)
+
+
+def _swaps(row) -> float:
+    return float(len(row["swaps"]))
+
+
+def _drops(row) -> float:
+    return float(len(row["drops"]))
+
+
+def _slots(row) -> float:
+    return float(sum(row["slots"].values()))
+
+
+def _drop_slots(row) -> float:
+    return float(sum(row["drop_slots"].values()))
+
+
+def _commits(row) -> float:
+    return _drop_slots(row) - _drops(row)
+
+
+def _net(row) -> float:
+    return _swaps(row) + _drops(row)
+
+
+def _paired(left_rows, right_rows) -> list[tuple[dict, dict]]:
+    index = {(row["key"], row["word"]): row for row in right_rows}
+    return [
+        (row, index[(row["key"], row["word"])])
+        for row in left_rows
+        if row["graded"] and index[(row["key"], row["word"])]["graded"]
+    ]
+
+
+def _components(draw, num_rows, den_rows, num_value, den_value):
+    numerator = _by_cluster(num_rows, num_value)
+    denominator = _by_cluster(den_rows, den_value)
+    point = sum(numerator.values()) / sum(denominator.values())
+    return point, draw.ratios(numerator, denominator)
+
+
+def _interval(point, replicates) -> dict:
+    lower, upper = verdict_stats.bounds(replicates)
+    return {"point": float(point), "lower": float(lower), "upper": float(upper)}
+
+
+def _ratio_interval(draw, numerator_rows, denominator_rows,
+                    num_value=_flags, den_value=_flags) -> dict:
+    point, replicates = _components(
+        draw, numerator_rows, denominator_rows, num_value, den_value
+    )
+    return _interval(point, replicates)
+
+
+def _paired_components(draw, pairs, event, denominator, scale):
+    left = [pair[0] for pair in pairs]
+    right = [pair[1] for pair in pairs]
+    left_num = _by_cluster(left, event)
+    left_den = _by_cluster(left, denominator)
+    right_num = _by_cluster(right, event)
+    right_den = _by_cluster(right, denominator)
+    point = scale * (
+        sum(left_num.values()) / sum(left_den.values())
+        - sum(right_num.values()) / sum(right_den.values())
+    )
+    replicates = scale * (
+        draw.ratios(left_num, left_den) - draw.ratios(right_num, right_den)
+    )
+    return point, replicates
+
+
+def _paired_interval(draw, pairs, event, denominator, scale) -> dict:
+    point, replicates = _paired_components(draw, pairs, event, denominator, scale)
+    return _interval(point, replicates)
+
+
+def _own_rate(rows, event, denominator, scale=1000.0):
+    total = sum(denominator(row) for row in rows)
+    if total == 0:
+        return None
+    return scale * sum(event(row) for row in rows) / total
+
+
+def _gap_closed(draw, arm_pairs, base_pairs) -> dict:
+    cand_diff_point, cand_diff_reps = _paired_components(
+        draw, arm_pairs, _swaps, _slots, 1000.0
+    )
+    base_diff_point, base_diff_reps = _paired_components(
+        draw, base_pairs, _swaps, _slots, 1000.0
+    )
+    cand_gap_point, cand_gap_reps = -cand_diff_point, -cand_diff_reps
+    base_gap_point, base_gap_reps = -base_diff_point, -base_diff_reps
+    if base_gap_point <= 0:
+        return {
+            "point": None, "lower": None, "upper": None,
+            "reason": f"base gap {base_gap_point} is <= 0",
+            "formula": _FORMULA_GAP_CLOSED,
+        }
+    point = cand_gap_point / base_gap_point
+    with np.errstate(divide="ignore", invalid="ignore"):
+        replicates = np.where(
+            base_gap_reps > 0,
+            cand_gap_reps / np.where(base_gap_reps > 0, base_gap_reps, 1.0),
+            np.nan,
+        )
+    lower, upper = verdict_stats.bounds(replicates)
+    return {
+        "point": float(point), "lower": float(lower), "upper": float(upper),
+        "formula": _FORMULA_GAP_CLOSED,
+    }
+
+
+def _confirm_universe(grades) -> list[int]:
+    rows = _gating(grades.rows(GradeKey(CONFIRM_1, "h448", "strict", "off", "checks")))
+    return sorted({row["cluster"] for row in rows})
+
+
+def _qdat_universe(grades) -> list[int]:
+    rows = grades.rows(GradeKey(QDAT, "h448", "shipped_default", "off", "checks"))
+    return sorted({row["cluster"] for row in rows})
+
+
+def _compute_rows(grades, record: dict) -> dict:
+    draws = {
+        CONFIRM_1: verdict_stats.SetDraw(_confirm_universe(grades)),
+        QDAT: verdict_stats.SetDraw(_qdat_universe(grades)),
+    }
+    draw = draws[CONFIRM_1]
+    values: dict[str, dict] = {}
+
+    def confirm_rows(model, scoring="strict", flag=None, stream="checks"):
+        flag = SHIP_FLAG[model] if flag is None else flag
+        return _gating(grades.rows(GradeKey(CONFIRM_1, model, scoring, flag, stream)))
+
+    def drop_rows(model, scoring="strict"):
+        stream = "checks_sukun_stripped" if model == "labels_sukun" else "checks"
+        return _gating(grades.rows(GradeKey(CONFIRM_1, model, scoring, "off", stream)))
+
+    def qdat_rows(model):
+        return grades.rows(GradeKey(QDAT, model, "shipped_default", SHIP_FLAG[model], "checks"))
+
+    h448_strict = confirm_rows("h448")
+
+    # --- headline and attribution -------------------------------------------------------------
+    h1_candidates = {}
+    for arm in ARMS:
+        interval = _ratio_interval(draw, confirm_rows(arm), h448_strict)
+        passed = (interval["point"] <= record["h1"]["bar_point"]
+                  and interval["upper"] < record["h1"]["bar_upper"])
+        interval["verdict"] = "pass" if passed else "fail"
+        h1_candidates[arm] = interval
+    dial = {}
+    for model in MODELS:
+        model_rows = confirm_rows(model)
+        dial[model] = {
+            str(tau): _ratio_interval(
+                draw, model_rows, h448_strict,
+                num_value=lambda row, tau=tau: _kept(row, tau),
+            )
+            for tau in record["tau"]["values"]
+        }
+    values["H1"] = {"candidates": h1_candidates, "dial": dial}
+
+    values["H2"] = {
+        "labels_sukun_over_control": _ratio_interval(
+            draw, confirm_rows("labels_sukun", flag="on"), confirm_rows("control", flag="on")
+        ),
+        "control_flag_on_over_off": _ratio_interval(
+            draw, confirm_rows("control", flag="on"), confirm_rows("control", flag="off")
+        ),
+        "h448_flag_on_over_off": _ratio_interval(
+            draw, confirm_rows("h448", flag="on"), confirm_rows("h448", flag="off")
+        ),
+    }
+
+    base_strict = confirm_rows("base")
+    values["H3"] = {
+        "candidates": {
+            arm: _ratio_interval(draw, confirm_rows(arm), base_strict)
+            for arm in ARMS
+        }
+    }
+
+    # --- flag-count guards --------------------------------------------------------------------
+    for row_id, scoring in (("G4", "shipped_default"), ("G5", "lenient")):
+        h448_flags = int(sum(_flags(row) for row in confirm_rows("h448", scoring)))
+        candidates = {}
+        for arm in ARMS:
+            candidate_flags = int(sum(_flags(row) for row in confirm_rows(arm, scoring)))
+            candidates[arm] = {
+                "candidate_flags": candidate_flags,
+                "h448_flags": h448_flags,
+                "verdict": "pass" if candidate_flags <= h448_flags else "fail",
+            }
+        values[row_id] = {"candidates": candidates}
+
+    h448_qdat = qdat_rows("h448")
+    graded = lambda row: float(row["graded"])  # noqa: E731
+    g6_candidates = {}
+    for arm in ARMS:
+        arm_qdat = qdat_rows(arm)
+        arm_num = _by_cluster(arm_qdat, _flags)
+        arm_den = _by_cluster(arm_qdat, graded)
+        h448_num = _by_cluster(h448_qdat, _flags)
+        h448_den = _by_cluster(h448_qdat, graded)
+        point = 1000.0 * (
+            sum(arm_num.values()) / sum(arm_den.values())
+            - sum(h448_num.values()) / sum(h448_den.values())
+        )
+        replicates = 1000.0 * (
+            draws[QDAT].ratios(arm_num, arm_den) - draws[QDAT].ratios(h448_num, h448_den)
+        )
+        interval = _interval(point, replicates)
+        interval["margin"] = record["g6"]["margin_per_1000"]
+        interval["verdict"] = (
+            "pass" if interval["upper"] <= interval["margin"] else "fail"
+        )
+        g6_candidates[arm] = interval
+    values["G6"] = {"candidates": g6_candidates}
+
+    values["GRADED_COVERAGE"] = {}
+    for model in MODELS:
+        rows = confirm_rows(model)
+        values["GRADED_COVERAGE"][model] = {
+            "graded": sum(1 for row in rows if row["graded"]),
+            "gating": len(rows),
+        }
+
+    values["A3"] = {
+        "margin_pts": record["g1"]["margin_pts"],
+        "n": record["g1"]["n"],
+        "x": record["g1"]["x"],
+        "se_used": record["g1"]["se_used"],
+    }
+    values["A4"] = {
+        "margin_pts": record["g2"]["margin_pts"],
+        "n_mid_word": record["g2"]["n_mid_word"],
+        "planning_discordant_per_100": record["g2"]["planning_discordant_per_100"],
+    }
+
+    # --- word and slot rows on words graded by both --------------------------------------------
+    base_strict = confirm_rows("base")
+    base_pairs = _paired(base_strict, h448_strict)
+    h448_drop = drop_rows("h448", "strict")
+
+    for row_id, event, denominator, record_key in (
+        ("G9", _swaps, _slots, "g9"),
+        ("G8", _tah_to_qaf, _has_tah, "g8"),
+    ):
+        candidates = {}
+        models = {
+            "h448": {
+                "graded": sum(1 for row in h448_strict if row["graded"]),
+                "rate_per_1000": _own_rate(h448_strict, event, denominator),
+            }
+        }
+        for arm in ARMS:
+            arm_rows = confirm_rows(arm)
+            interval = _paired_interval(
+                draw, _paired(arm_rows, h448_strict), event, denominator, 1000.0
+            )
+            interval["margin"] = record[record_key]["margin"]
+            interval["demoted"] = bool(record[record_key]["demoted"])
+            if interval["demoted"]:
+                interval["verdict"] = "reported"
+            else:
+                interval["verdict"] = (
+                    "pass" if interval["upper"] <= interval["margin"] else "fail"
+                )
+            candidates[arm] = interval
+            models[arm] = {
+                "graded": sum(1 for row in arm_rows if row["graded"]),
+                "rate_per_1000": _own_rate(arm_rows, event, denominator),
+            }
+        values[row_id] = {"candidates": candidates, "models": models}
+
+    g3_candidates = {}
+    margin_pts = record["g3"]["m3_pts"]
+    for arm in ARMS:
+        interval = _paired_interval(
+            draw, _paired(drop_rows(arm, "strict"), h448_drop),
+            _commits, _drop_slots, 100.0,
+        )
+        interval["margin_pts"] = margin_pts
+        interval["verdict"] = "pass" if interval["lower"] >= -margin_pts else "fail"
+        g3_candidates[arm] = interval
+    values["G3"] = {"candidates": g3_candidates}
+
+    h4_candidates = {}
+    h5_candidates = {}
+    for arm in ARMS:
+        arm_rows = confirm_rows(arm)
+        arm_pairs = _paired(arm_rows, h448_strict)
+        wrong_vowel = _paired_interval(
+            draw, arm_pairs, _swaps, _slots, 1000.0
+        )
+        net = _paired_interval(
+            draw, _paired(drop_rows(arm, "strict"), h448_drop),
+            _net, _slots, 1000.0,
+        )
+        gap_closed = _gap_closed(draw, arm_pairs, base_pairs)
+        if wrong_vowel["upper"] < 0:
+            outcome = "improved" if net["point"] <= 0 else "traded_for_empty_slots"
+        elif wrong_vowel["lower"] > 0:
+            outcome = "worse"
+        else:
+            outcome = "inconclusive"
+        h4_candidates[arm] = {
+            "wrong_vowel": wrong_vowel,
+            "net": net,
+            "gap_closed": gap_closed,
+            "outcome": outcome,
+        }
+
+        h5 = _paired_interval(
+            draw, arm_pairs, _tah_to_qaf, _has_tah, 1000.0
+        )
+        if h5["upper"] < 0:
+            h5["outcome"] = "improved"
+        elif h5["lower"] > 0:
+            h5["outcome"] = "worse"
+        else:
+            h5["outcome"] = "inconclusive"
+        h5_candidates[arm] = h5
+    values["H4"] = {"candidates": h4_candidates}
+    values["H5"] = {"candidates": h5_candidates}
+
+    drop_rates = {}
+    for model in MODELS:
+        drop_rates[model] = {}
+        for scoring in DROP_SCORINGS:
+            rows = drop_rows(model, scoring)
+            entry = {}
+            for mark in HARAKAS:
+                slots = sum(row["drop_slots"].get(mark, 0) for row in rows)
+                dropped = sum(
+                    1 for row in rows for drop in row["drops"] if drop[0] == mark
+                )
+                entry[mark] = None if slots == 0 else 1000.0 * dropped / slots
+            drop_rates[model][scoring] = entry
+    values["DROP_RATES"] = drop_rates
+
+    return values
+
+
+def _readout_rows(values: dict[str, dict]) -> dict:
+    rows = {}
+    for row_id, value in values.items():
+        rows[row_id] = {
+            "role": verdict_registry.ROWS[row_id].role,
+            "status": "computed",
+            "value": value,
+        }
+    for row_id, reason in _NOT_YET_AVAILABLE.items():
+        rows[row_id] = {
+            "role": verdict_registry.ROWS[row_id].role,
+            "status": "not_yet_available",
+            "reason": reason,
+        }
+    return rows
+
+
+def _verdicts(values: dict[str, dict]) -> dict:
+    verdicts = {}
+    for arm in ARMS:
+        verdicts[arm] = {
+            "H1": values["H1"]["candidates"][arm]["verdict"],
+            "G3": values["G3"]["candidates"][arm]["verdict"],
+            "G4": values["G4"]["candidates"][arm]["verdict"],
+            "G5": values["G5"]["candidates"][arm]["verdict"],
+            "G6": values["G6"]["candidates"][arm]["verdict"],
+            "G8": values["G8"]["candidates"][arm]["verdict"],
+            "G9": values["G9"]["candidates"][arm]["verdict"],
+        }
+    return verdicts
+
+
+def run(run_dir) -> dict:
+    """Run the PR 2 verdict readout over ``run_dir`` and the committed freeze."""
+    record = freeze_guard._validated_freeze()
+    record_sha256 = hashlib.sha256(
+        Path(freeze_guard.FREEZE_RECORD).read_bytes()
+    ).hexdigest()
+    _check_statistics(record)
+    grades = verdict_grades.read_run(run_dir, record, record_sha256)
+    values = _compute_rows(grades, record)
+    rows = _readout_rows(values)
+    verdict_registry.check_complete(rows)
+    return {
+        "schema": SCHEMA,
+        "freeze_record_sha256": record_sha256,
+        "statistics": record["statistics"],
+        "rows": rows,
+        "verdicts": _verdicts(values),
+    }

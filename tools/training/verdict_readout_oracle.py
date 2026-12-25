@@ -119,3 +119,16 @@ def flag_ratio(universe, numerator_rows, denominator_rows, num_value=flags, den_
     den = by_cluster(denominator_rows, den_value)
     point = sum(num.values()) / sum(den.values())
     return (point, *bounds(ratio_replicates(universe, num, den)))
+
+
+def paired_rate_difference_two_events(universe, pairs, candidate_event, h448_event, denominator, *,
+                                      scale=1000.0):
+    """Like ``paired_rate_difference`` but each side counts its own event (the displayed-flag
+    lines: the candidate's events only where its flag is still shown, h448's undialed)."""
+    cand = [pair[0] for pair in pairs]
+    h448 = [pair[1] for pair in pairs]
+    cn, cd = by_cluster(cand, candidate_event), by_cluster(cand, denominator)
+    hn, hd = by_cluster(h448, h448_event), by_cluster(h448, denominator)
+    point = scale * (sum(cn.values()) / sum(cd.values()) - sum(hn.values()) / sum(hd.values()))
+    reps = scale * (ratio_replicates(universe, cn, cd) - ratio_replicates(universe, hn, hd))
+    return (point, *bounds(reps))

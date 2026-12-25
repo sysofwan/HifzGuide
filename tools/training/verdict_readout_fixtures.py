@@ -9,13 +9,34 @@ from the modular rules below, which differ by model so each bar has something to
 The row fields (``verdict_grades.ROW_FIELDS``) are the sizing words' (``tadabur.substitution_sizing``
 ``item_rows``) with ``cluster`` (surah for tlog sets, reciter for qdat) in place of ``surah`` and
 ``margin`` (the dial's word margin, ``null`` for an ungraded word) added.
+
+Frozen inputs (R1.1). The readout derives the expected item universe from two committed inputs
+named in the freeze record, read from the checkout and digest-checked against
+``record["inputs"]``. This module writes SYNTHETIC versions of them (``frozen_inputs``) with the
+layouts of the committed files; the real ``confirm.1.jsonl`` is sealed and is never opened or
+hashed, here or by any test (``watch_confirm_1`` fails a test that does):
+
+* ``fresh_confirm_1_manifest`` (``tools/tadabur/tlog/fresh/confirm.1.jsonl``), one JSON row per
+  item with the layout of ``look.jsonl``: ``split``, ``shard_file``, ``row`` (the item key is
+  ``"<split>:<shard_file>:<row>"``), ``assigned_label`` (``"surah:ayah"``, ``null`` for an item
+  with no ayah), ``stratum`` (``"gating"`` or ``"reported:<why>"``). Cluster = the label's surah;
+  gating = ``stratum == "gating"``.
+* ``qdat_decodes_base`` (``tools/tadabur/nonpro_eval/qdat/decodes.base.jsonl.gz``), the 1,505-item
+  qdat population with ``key``, ``reciter`` (the cluster), ``surah_ayah`` and the layout's other
+  fields. The committed ``qdat/worklist.jsonl`` is the 343-site owner worklist, not the population
+  and carries no reciter, so it cannot be the universe.
 """
 
 from __future__ import annotations
 
+import builtins
 import contextlib
+import functools
+import gzip
 import hashlib
+import io
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -91,7 +112,7 @@ def make_rows(set_name: str, model: str, scoring: str, flag: str, stream: str) -
             # Dense enough that the full-universe and subset-cluster draws separate in bounds.
             has_tah = i % 2 == 0
             row = {
-                "key": key, "word": word, "cluster": cluster, "gating": set_name == QDAT or i % 5 != 4,
+                "key": key, "word": word, "cluster": cluster, "gating": set_name == QDAT or i // 10 != 4,
                 "graded": graded, "flagged": False, "causes": [], "pairs": [],
                 "letters": {"ب": 1, **({"ط": 1} if has_tah else {})},
                 "swaps": [], "drops": [],
@@ -122,6 +143,116 @@ def all_rows() -> dict[tuple, list[dict]]:
     return {key: make_rows(*key) for key in grade_keys()}
 
 
+# --- the frozen inputs the expected universe comes from (R1.1) --------------------------------
+
+FROZEN_INPUT_PATHS = {
+    "fresh_confirm_1_manifest": "tools/tadabur/tlog/fresh/confirm.1.jsonl",
+    "qdat_decodes_base": "tools/tadabur/nonpro_eval/qdat/decodes.base.jsonl.gz",
+}
+ITEMS_PER_CLUSTER = WORDS // 10
+#: Items the signed rule (prereg §3) leaves out of every model alike, one per reason, with the
+#: ayah each really sits on. ``no_ayah``: the manifest row has no ``assigned_label``.
+UNGRADABLE_ITEMS = {
+    "55:17": {"set": CONFIRM_1, "key": "fresh_confirm_1:55:0", "label": "55:17"},
+    "90:8-10": {"set": CONFIRM_1, "key": "fresh_confirm_1:90:0", "label": "90:9"},
+    "106:1-4": {"set": CONFIRM_1, "key": "fresh_confirm_1:106:0", "label": "106:3"},
+    "no_ayah": {"set": CONFIRM_1, "key": "fresh_confirm_1:7:9", "label": None},
+}
+QDAT_UNGRADABLE_ITEM = {"set": QDAT, "key": "qdat:155:0", "label": "55:17", "cluster": 155}
+
+
+def items(set_name: str) -> list[dict]:
+    """The gradable items of a set: key, cluster, ayah and item-level gating (the fifth item of a
+    cluster is reported, not gating, in fresh.confirm.1; every qdat item gates)."""
+    return [{"key": f"{set_name}:{cluster}:{k}", "cluster": cluster, "ayah": k + 1,
+             "gating": set_name == QDAT or k != 4}
+            for cluster in CLUSTERS[set_name] for k in range(ITEMS_PER_CLUSTER)]
+
+
+def _jsonl(rows: list[dict]) -> bytes:
+    return "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+                   for row in rows).encode("utf-8")
+
+
+def _gzip(payload: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0) as out:
+        out.write(payload)
+    return buffer.getvalue()
+
+
+def _confirm_row(key: str, label: str | None, gating: bool) -> dict:
+    split, shard_file, row = key.split(":")
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return {"assigned_label": label, "audio_path": f"{key}.flac", "audio_sha256": digest,
+            "decode_mode": "whole_clip", "filename_label": label, "group_key": f"{key}.flac",
+            "id_floor_ok": True, "label_source": "both", "row": int(row),
+            "shard_file": shard_file, "split": split, "straddles": False,
+            "stratum": "gating" if gating else "reported:below_bar",
+            "u": int(digest[:15], 16)}
+
+
+def _qdat_row(key: str, reciter, label: str) -> dict:
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return {"key": key, "audio_filename": key.split(":")[-2] + key.split(":")[-1],
+            "audio_sha256": digest, "surah_ayah": label, "word_from": 0, "word_to": 5,
+            "reciter": reciter, "start_sample": 0, "end_sample": 16000}
+
+
+def frozen_inputs(extra_items=(), *, string_reciters: bool = False) -> dict[str, bytes]:
+    """The synthetic bytes of the two inputs, by record input name. ``extra_items`` are the
+    ungradable (or other) items to add, as ``UNGRADABLE_ITEMS`` entries; ``string_reciters``
+    writes qdat reciters as ``"s101"`` like the committed decodes."""
+    confirm = [_confirm_row(item["key"], f"{item['cluster']}:{item['ayah']}", item["gating"])
+               for item in items(CONFIRM_1)]
+    qdat = [_qdat_row(item["key"], f"s{item['cluster']}" if string_reciters else item["cluster"],
+                      f"{item['cluster'] % 100}:{item['ayah']}") for item in items(QDAT)]
+    for extra in extra_items:
+        if extra["set"] == CONFIRM_1:
+            confirm.append(_confirm_row(extra["key"], extra["label"], True))
+        else:
+            cluster = extra["cluster"]
+            qdat.append(_qdat_row(extra["key"], f"s{cluster}" if string_reciters else cluster,
+                                  extra["label"]))
+    confirm.sort(key=lambda row: (row["split"], row["shard_file"], row["row"]))
+    qdat.sort(key=lambda row: row["key"])
+    return {"fresh_confirm_1_manifest": _jsonl(confirm),
+            "qdat_decodes_base": _gzip(_jsonl(qdat))}
+
+
+def attach_inputs(rec: dict, inputs: dict[str, bytes]) -> dict:
+    """Point the record's two inputs at these bytes (path and SHA-256); return ``rec``."""
+    for name, payload in inputs.items():
+        rec["inputs"][name] = {"path": FROZEN_INPUT_PATHS[name],
+                               "sha256": hashlib.sha256(payload).hexdigest()}
+    return rec
+
+
+@contextlib.contextmanager
+def watch_confirm_1():
+    """Yield the list of every file named ``confirm.1.jsonl`` that gets opened for reading.
+
+    The real committed one (sealed until the freeze) is never to be opened: opening it raises
+    ``AssertionError`` at once, so a test that reaches it fails instead of reading it."""
+    real = (Path(__file__).resolve().parents[2] / FROZEN_INPUT_PATHS["fresh_confirm_1_manifest"]
+            ).resolve()
+    opened: list[str] = []
+    original = builtins.open
+
+    def spy(file, mode="r", *args, **kwargs):
+        if (isinstance(file, (str, os.PathLike)) and Path(file).name == "confirm.1.jsonl"
+                and "r" in str(mode)):
+            if Path(file).resolve() == real:
+                raise AssertionError("the sealed confirm.1 manifest must never be opened")
+            opened.append(str(file))
+        return original(file, mode, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(builtins, "open", spy)
+        patch.setattr(io, "open", spy)
+        yield opened
+
+
 # --- the freeze these grades belong to -------------------------------------------------------
 
 
@@ -134,8 +265,14 @@ def record(**overrides) -> dict:
     rec["g6"] = {"se_per_1000": 10.0, "margin_per_1000": 30.0}
     rec["g3"] = g3_entry(5.0)
     rec["statistics"]["seed_int"] = oracle.SEED_INT
+    attach_inputs(rec, default_inputs())
     rec.update(overrides)
     return ff.reprice(rec)
+
+
+@functools.cache
+def default_inputs() -> dict[str, bytes]:
+    return frozen_inputs()
 
 
 def g3_entry(m3_pts: float) -> dict:
@@ -218,19 +355,25 @@ def write(run_dir: Path, rec: dict, record_sha256: str, *, edit=None, header_edi
 
 
 @contextlib.contextmanager
-def checkout(tmp_path: Path, *, rec: dict | None = None, state: str = "committed"):
+def checkout(tmp_path: Path, *, rec: dict | None = None, state: str = "committed",
+             inputs: dict[str, bytes] | None = None):
     """A throwaway checkout the freeze guard is pointed at, yielding ``(root, record_sha256)``.
 
     ``state`` is how the freeze pair sits in it: ``committed`` (the only freeze), ``missing``,
-    ``untracked`` or ``edited`` (committed, then the record changed on disk)."""
+    ``untracked`` or ``edited`` (committed, then the record changed on disk). The synthetic frozen
+    inputs (``inputs``, default ``default_inputs()``) are committed first, at the record's paths."""
     from training import freeze_guard
 
     rec = rec or record()
     root = tmp_path / "checkout"
     (root / "docs").mkdir(parents=True)
     (root / "README.md").write_text("repo\n", encoding="utf-8")
+    for name, payload in (default_inputs() if inputs is None else inputs).items():
+        target = root / rec["inputs"][name]["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
     _git(root, "init", "-q")
-    _git(root, "add", "README.md")
+    _git(root, "add", "-A")
     _git(root, "commit", "-qm", "init")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(freeze_guard, "REPO_ROOT", root)
@@ -252,12 +395,24 @@ def checkout(tmp_path: Path, *, rec: dict | None = None, state: str = "committed
 
 
 def readout(tmp_path: Path, *, rec: dict | None = None, edit=None, header_edit=None,
-            state: str = "committed") -> dict:
+            state: str = "committed", extra_items=(), string_reciters: bool = False,
+            tamper=(), remove=()) -> dict:
     """Commit a freeze in a throwaway checkout, write a run beside it and read it out
-    (``training.verdict_readout.run(run_dir)`` with the guard pointed at the checkout)."""
+    (``training.verdict_readout.run(run_dir)`` with the guard pointed at the checkout).
+
+    ``extra_items`` / ``string_reciters`` change the synthetic frozen inputs (and the record that
+    digests them); ``tamper`` appends a byte to, and ``remove`` deletes, the named input files
+    after the freeze is committed, so the record's digest no longer matches the checkout."""
     from training import verdict_readout
 
     rec = rec or record()
-    with checkout(tmp_path, rec=rec, state=state) as (_, sha):
+    inputs = frozen_inputs(extra_items, string_reciters=string_reciters)
+    attach_inputs(rec, inputs)
+    with checkout(tmp_path, rec=rec, state=state, inputs=inputs) as (root, sha):
+        for name in tamper:
+            with (root / rec["inputs"][name]["path"]).open("ab") as handle:
+                handle.write(b"\n")
+        for name in remove:
+            (root / rec["inputs"][name]["path"]).unlink()
         run_dir = write(tmp_path / "run", rec, sha, edit=edit, header_edit=header_edit)
         return verdict_readout.run(run_dir)

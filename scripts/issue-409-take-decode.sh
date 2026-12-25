@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# issue-409-take-decode.sh — #409: decode the kept deliberate takes with base then h448.
+#
+# Mac side, from the worktree root:
+#   scripts/issue-409-take-decode.sh launch
+#   scripts/issue-409-take-decode.sh check
+#   scripts/issue-409-take-decode.sh fetch DIR
+#
+# The recordings never go through git: AUDIO_DIR is the Mac's copy (WAVs plus SHA256SUMS),
+# verified locally before anything reaches the box, then copied to $ISSUE_ROOT/audio. The box
+# clone is staged at the checkout's exact HEAD and the decode runs under the GPU lock. The tool
+# checks every kept WAV against the take log before any model loads.
+set -euo pipefail
+
+HOST=${HOST:-root@cuda-dev}
+CONDA=${CONDA:-/root/miniconda3/etc/profile.d/conda.sh}
+ENV_NAME=${ENV_NAME:-hifzguide}
+REPO_DIR=${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+ROOT=${ISSUE_ROOT:-/root/scratch/issue-409-take-decode}
+AUDIO_DIR=${AUDIO_DIR:-}
+LOGS=$ROOT/logs
+REPO=$ROOT/repo
+AUDIO=$ROOT/audio
+DECODES=tools/tadabur/deliberate_takes/decodes
+OUTPUTS=(manifest.json.gz provenance.json)
+
+remote() { ssh -n "$HOST" "$@"; }
+
+stage_repo() {
+  local branch sha
+  branch=$(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)
+  sha=$(git -C "$REPO_DIR" rev-parse HEAD)
+  [ "$branch" = HEAD ] && branch=HEAD
+  remote "mkdir -p '$ROOT' '$LOGS' && rm -rf '$REPO' '$ROOT/repo.bundle' '$AUDIO'"
+  git -C "$REPO_DIR" bundle create - "$branch" | ssh "$HOST" "cat > '$ROOT/repo.bundle'"
+  if [ "$branch" = HEAD ]; then
+    remote "git clone -q '$ROOT/repo.bundle' '$REPO'"
+  else
+    remote "git clone -q -b '$branch' '$ROOT/repo.bundle' '$REPO'"
+  fi
+  remote "rm -f '$ROOT/repo.bundle' && test \"\$(git -C '$REPO' rev-parse HEAD)\" = '$sha'" \
+    || { echo "the box's clone is not $sha" >&2; return 1; }
+}
+
+copy_audio() {
+  remote "mkdir -p '$AUDIO'"
+  tar -C "$AUDIO_DIR" -cf - . | ssh "$HOST" "tar -C '$AUDIO' -xf -"
+}
+
+write_runner() {
+  remote "cat > '$ROOT/run-decode.sh' <<'SH'
+#!/usr/bin/env bash
+set -uo pipefail
+source '$CONDA'
+conda activate $ENV_NAME
+cd '$REPO/tools' || exit 1
+flock /root/scratch/gpu.lock timeout 86400 python -u -m training.take_decode --audio-dir '$AUDIO'
+code=\$?
+echo \"\$code\" > '$LOGS/decode.exit'
+printf 'take decode done %s exit %s\\n' \"\$(date -u +%FT%TZ)\" \"\$code\" > '$LOGS/decode.done'
+exit \$code
+SH
+chmod +x '$ROOT/run-decode.sh'"
+}
+
+preflight() {
+  if [ -n "$(git -C "$REPO_DIR" status --porcelain)" ]; then
+    echo "refusing: the checkout has uncommitted changes; the tree must be clean" >&2
+    return 1
+  fi
+  if [ -z "$AUDIO_DIR" ]; then
+    echo "refusing: AUDIO_DIR is unset; point it at the directory holding the owner's WAVs and SHA256SUMS" >&2
+    return 1
+  fi
+  if [ ! -d "$AUDIO_DIR" ]; then
+    echo "refusing: AUDIO_DIR $AUDIO_DIR does not exist" >&2
+    return 1
+  fi
+  if [ ! -f "$AUDIO_DIR/SHA256SUMS" ]; then
+    echo "refusing: AUDIO_DIR $AUDIO_DIR has no SHA256SUMS" >&2
+    return 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$AUDIO_DIR" && sha256sum -c SHA256SUMS) >&2
+  else
+    (cd "$AUDIO_DIR" && shasum -a 256 -c SHA256SUMS) >&2
+  fi
+}
+
+hash_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+fetch_outputs() {
+  local destination=${1:?fetch needs a destination directory}
+  local model name path
+  for model in base h448; do
+    for name in "${OUTPUTS[@]}"; do
+      if ! remote "test -f '$REPO/$DECODES/$model/$name'"; then
+        echo "missing $model take decode output $name on $HOST" >&2
+        return 1
+      fi
+    done
+  done
+  for model in base h448; do
+    mkdir -p "$destination/$model"
+    for name in "${OUTPUTS[@]}"; do
+      path="$destination/$model/$name"
+      ssh "$HOST" "cat '$REPO/$DECODES/$model/$name'" > "$path"
+      echo "$(hash_file "$path")  $model/$name"
+    done
+  done
+}
+
+action=${1:-}
+case "$action" in
+  launch)
+    preflight
+    stage_repo
+    copy_audio
+    write_runner
+    remote "rm -f '$LOGS/decode.exit' '$LOGS/decode.done' '$LOGS/decode.pid' '$LOGS/decode.out'
+            setsid bash '$ROOT/run-decode.sh' </dev/null >'$LOGS/decode.out' 2>&1 &
+            echo \$! > '$LOGS/decode.pid'"
+    echo "take decode started on $HOST"
+    echo "  pid:  $(remote "cat '$LOGS/decode.pid'")"
+    echo "  log:  $HOST:$LOGS/decode.out"
+    echo "  done: $HOST:$LOGS/decode.done (exit in $LOGS/decode.exit; absent while running)"
+    echo "  check with: scripts/issue-409-take-decode.sh check" ;;
+  check)
+    if remote "test -f '$LOGS/decode.done'"; then
+      echo "done: $(remote "cat '$LOGS/decode.done'")"
+    else
+      echo "running (pid $(remote "cat '$LOGS/decode.pid' 2>/dev/null || echo unknown"))"
+      remote "tail -n 3 '$LOGS/decode.out' 2>/dev/null || true"
+    fi ;;
+  fetch)
+    fetch_outputs "${2:-}" ;;
+  *)
+    echo "usage: $0 launch | check | fetch DIR" >&2; exit 2 ;;
+esac

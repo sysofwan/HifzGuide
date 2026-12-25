@@ -95,9 +95,13 @@ hash_file() {
   fi
 }
 
+remote_hash() {
+  remote "if command -v sha256sum >/dev/null 2>&1; then sha256sum '$1' | awk '{print \$1}'; else shasum -a 256 '$1' | awk '{print \$1}'; fi"
+}
+
 fetch_outputs() {
   local destination=${1:?fetch needs a destination directory}
-  local model name path
+  local model name path local_digest box_digest
   for model in base h448; do
     for name in "${OUTPUTS[@]}"; do
       if ! remote "test -f '$REPO/$DECODES/$model/$name'"; then
@@ -110,8 +114,14 @@ fetch_outputs() {
     mkdir -p "$destination/$model"
     for name in "${OUTPUTS[@]}"; do
       path="$destination/$model/$name"
-      ssh "$HOST" "cat '$REPO/$DECODES/$model/$name'" > "$path"
-      echo "$(hash_file "$path")  $model/$name"
+      ssh -n "$HOST" "cat '$REPO/$DECODES/$model/$name'" > "$path"
+      local_digest=$(hash_file "$path")
+      box_digest=$(remote_hash "$REPO/$DECODES/$model/$name")
+      if [ "$local_digest" != "$box_digest" ]; then
+        echo "take decode output $model/$name digest mismatch: fetched $local_digest, box $box_digest" >&2
+        return 1
+      fi
+      echo "$local_digest  $model/$name"
     done
   done
 }

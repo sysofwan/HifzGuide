@@ -21,13 +21,14 @@ Usage (from ``tools/``, on the GPU box)::
 from __future__ import annotations
 
 import argparse
+import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from tadabur import deliberate_takes, tlog_ident, tlog_index
+from tadabur import deliberate_takes, tlog_ident
 from tadabur.recording import decode_take, require_16_khz_mono_wav
 from tadabur.tlog_index import read_jsonl, sha256_file
-from training import confidence_dial_fresh, freeze_inputs, truth_baseline
+from training import confidence_dial_fresh, freeze_calc, freeze_inputs, truth_baseline
 from training.confidence_dial_produce import producer_record
 from training.decoding import Decoder
 from training import lineage
@@ -60,8 +61,23 @@ def _key(row: Mapping) -> str:
 
 
 def _kept(repo: Path) -> list[Mapping]:
-    rows = read_jsonl(_path(repo, "deliberate_take_log"))
+    rows = freeze_calc.read_take_log(_path(repo, "deliberate_take_log"))
     return sorted(deliberate_takes.kept_rows(rows), key=_key)
+
+
+def _site_map(repo: Path, kept: Sequence[Mapping]) -> dict[str, Mapping]:
+    sites = {}
+    for row in read_jsonl(_path(repo, "deliberate_sites")):
+        site_id = row.get("site_id")
+        if site_id in sites:
+            raise ValueError(f"the site list repeats site {site_id}")
+        sites[site_id] = row
+    for row in kept:
+        if row["site_id"] not in sites:
+            raise ValueError(
+                f"kept take {row['audio_filename']} names site {row['site_id']} not in the "
+                "site list")
+    return sites
 
 
 def _check_outputs(paths: Sequence[Path]) -> None:
@@ -83,10 +99,18 @@ def _check_audio(kept: Sequence[Mapping], audio_dir: Path) -> None:
                 f"kept take {name} has sha256 {digest}, not the take log's {row['sha256']}")
 
 
-def _decode(decoder, kept: Sequence[Mapping], audio_dir: Path) -> list[dict]:
+def _decode(decoder, kept: Sequence[Mapping], sites: Mapping[str, Mapping],
+            audio_dir: Path) -> list[dict]:
     items = []
     for row in kept:
-        data = (Path(audio_dir) / row["audio_filename"]).read_bytes()
+        name = row["audio_filename"]
+        data = (Path(audio_dir) / name).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != row["sha256"]:
+            raise ValueError(
+                f"kept take {name} changed after its digest check: sha256 {digest}, "
+                f"not the take log's {row['sha256']}")
+        site = sites[row["site_id"]]
         require_16_khz_mono_wav(data)
         samples = decode_take(data)
         items.append({
@@ -94,9 +118,13 @@ def _decode(decoder, kept: Sequence[Mapping], audio_dir: Path) -> list[dict]:
             "site_id": row["site_id"],
             "intent": row["intent"],
             "take_n": row["take_n"],
-            "audio_filename": row["audio_filename"],
-            "wav_sha256": row["sha256"],
+            "audio_filename": name,
+            "wav_sha256": digest,
             "audio_samples": int(len(samples)),
+            "surah": site["surah"],
+            "ayah": site["ayah"],
+            "window_start": site["window_start"],
+            "window_end": site["window_end"],
             "checks": decoder.app_checks(samples),
         })
     return items
@@ -106,6 +134,16 @@ def _parents(model: str, identity: Mapping) -> list[dict]:
     if model == "base":
         return [lineage.base_parent(tlog_ident.BASE_REVISION)]
     return lineage.identity_parents({model: {"identity": dict(identity)}})
+
+
+def _require_pinned_identity(model: str, identity: Mapping) -> None:
+    if model == "base":
+        key, pin = "hub_revision", tlog_ident.BASE_REVISION
+    else:
+        key, pin = "checkpoint_sha256", freeze_calc._signed("pins.h448_sha256")
+    if identity.get(key) != pin:
+        raise ValueError(
+            f"the {model} decoder resolved to {key} {identity.get(key)!r}, not the pinned {pin}")
 
 
 def decode_takes(model: str, decoder, *, repo: Path, audio_dir: Path) -> None:
@@ -120,19 +158,17 @@ def decode_takes(model: str, decoder, *, repo: Path, audio_dir: Path) -> None:
     takes_path = _path(repo, "deliberate_take_log")
     references_path = _path(repo, "deliberate_take_references")
     kept = _kept(repo)
+    sites = _site_map(repo, kept)
     _check_audio(kept, audio_dir)
 
     producer = producer_record(model, decoder)
     identity = producer["identity"]
-    if model == "base" and identity.get("hub_revision") != tlog_ident.BASE_REVISION:
-        raise ValueError(
-            f"the base decoder resolved to {identity.get('hub_revision')!r}, not the pinned "
-            f"{tlog_ident.BASE_REVISION}")
+    _require_pinned_identity(model, identity)
 
     take_log_sha256 = sha256_file(takes_path)
     site_list_sha256 = sha256_file(sites_path)
     references_sha256 = sha256_file(references_path)
-    items = _decode(decoder, kept, audio_dir)
+    items = _decode(decoder, kept, sites, audio_dir)
     manifest = {
         "producer": producer,
         "frame": {
@@ -162,6 +198,7 @@ def decode_takes(model: str, decoder, *, repo: Path, audio_dir: Path) -> None:
 
 def _preflight(repo: Path, audio_dir: Path, models: Sequence[str]) -> None:
     kept = _kept(repo)
+    _site_map(repo, kept)
     _check_audio(kept, audio_dir)
     _check_outputs([path for model in models for path in _outputs(repo, model)])
 

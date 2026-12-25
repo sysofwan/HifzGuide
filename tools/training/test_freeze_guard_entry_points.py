@@ -43,6 +43,7 @@ DECODE_CALLS = ("Decoder.load", "Decoder", "load_student_from_checkpoint", "load
 MUST_GUARD = (
     "tadabur/truth_panel_xcheck.py",    # the #340 truth panel, h448 or any --checkpoint
     "training/confidence_dial_fresh.py",  # fresh.look
+    "training/take_decode.py",          # deliberate takes (#409): base and h448 now, arms in #410
     "training/nonpro_decode.py",        # qdat (and the other non-professional corpora)
     "training/aug_readout_decode.py",   # qdat among #95's readout sets
     "training/external_decode.py",      # load_decoders: the funnel the corpora's decodes share

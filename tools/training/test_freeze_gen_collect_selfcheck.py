@@ -351,3 +351,87 @@ def test_a_failed_git_call_raises_saying_git_failed(tmp_path, monkeypatch):
 
     with pytest.raises(freeze_inputs.GitFailure, match="git failed"):
         freeze_inputs.check_inputs([freeze_inputs.InputSpec("a", "data/a.txt")], repo=root)
+
+
+# --- R4.1: the sealed manifest's provenance is byte-checked and read from the blob -----------
+
+SEALED_NAME = "fresh_confirm_1_manifest"
+SEALED_PATH = "tools/tadabur/tlog/fresh/confirm.1.jsonl"
+
+
+def test_the_sealed_digest_is_read_from_the_committed_provenance_blob(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    fx.git(root, "init", "-q")
+    provenance_path = root / fx.FRESH_PROVENANCE
+    provenance_path.parent.mkdir(parents=True)
+    committed = {"kind": "label", "label_files": [
+        {"path": SEALED_PATH, "sha256": "5" * 64}]}
+    provenance_path.write_text(json.dumps(committed), encoding="utf-8")
+    sealed = root / SEALED_PATH
+    sealed.write_text("placeholder\n", encoding="utf-8")
+    fx.git(root, "add", "-A")
+    fx.git(root, "commit", "-qm", "slice")
+    edited = {**committed, "label_files": [{"path": SEALED_PATH, "sha256": "9" * 64}]}
+    provenance_path.write_text(json.dumps(edited), encoding="utf-8")
+    spec = next(spec for spec in freeze_inputs.INPUT_SPECS if spec.name == SEALED_NAME)
+
+    assert freeze_inputs._recorded_digest(root, spec) == "5" * 64
+
+
+def test_a_skip_worktree_edit_of_the_sealed_provenance_refuses_and_writes_nothing(
+        tmp_path_factory, tmp_path, monkeypatch):
+    world = fx.shared(tmp_path_factory)
+    private = fx.working_copy(world, tmp_path)
+    monkeypatch.setattr(freeze_scan, "slice_commit_available", lambda *a, **k: True)
+    path = private.root / fx.FRESH_PROVENANCE
+    provenance = json.loads(path.read_text(encoding="utf-8"))
+    for entry in provenance["label_files"]:
+        if entry.get("path") == SEALED_PATH:
+            entry["sha256"] = "9" * 64
+            break
+    else:
+        raise AssertionError("the synthetic provenance names confirm.1.jsonl")
+    fx.git(private.root, "update-index", "--skip-worktree", "--", fx.FRESH_PROVENANCE)
+    path.write_text(json.dumps(provenance, sort_keys=True) + "\n", encoding="utf-8")
+    assert fx.git(private.root, "status", "--porcelain", "--", fx.FRESH_PROVENANCE) == ""
+    head = fx.git(private.root, "rev-parse", "HEAD")
+    out = tmp_path / "docs"
+
+    with pytest.raises(SystemExit) as stop:
+        clean_tlog_freeze.main(
+            ["--repo", str(private.root), "--harness-root", str(private.harness_root),
+             *FLAGS, "--out-dir", str(out)],
+            grade_qdat=fx.grade_all)
+
+    said = str(stop.value.code)
+    assert SEALED_NAME in said or SEALED_PATH in said
+    assert fx.git(private.root, "rev-parse", "HEAD") == head
+    assert not (out.exists() and any(out.iterdir()))
+
+
+# --- R4.2: collect_sections verifies inputs, remedies and HEAD before returning --------------
+
+
+@pytest.mark.parametrize(("relative", "needle"), [
+    (fx.SEEN_AYAT, "label_set_seen_ayat"),
+    (fx.REMEDIES, "remedies"),
+], ids=["seen-ayat list", "remedies"])
+def test_direct_collect_sections_refuses_a_persistent_edit_during_grading(
+        tmp_path_factory, tmp_path, relative, needle):
+    world = fx.shared(tmp_path_factory)
+    private = fx.working_copy(world, tmp_path)
+    target = private.root / relative
+    edited = {"done": False}
+
+    def edit_then_grade(decodes, harness):
+        target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        edited["done"] = True
+        return fx.grade_all(decodes, harness)
+
+    with pytest.raises(ValueError, match=needle):
+        clean_tlog_freeze.collect_sections(
+            private.root, attest_no_arm_decoded=True, attest_confirm_1_sealed=True,
+            harness_root=private.harness_root, grade_qdat=edit_then_grade)
+
+    assert edited["done"]

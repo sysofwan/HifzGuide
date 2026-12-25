@@ -225,10 +225,14 @@ def _safe_relative(spec: InputSpec, repo: Path) -> Path | None:
 
 
 def _recorded_digest(repo: Path, spec: InputSpec) -> str | None:
-    provenance = repo / spec.recorded_in
+    shown = subprocess.run(
+        ["git", "-C", str(Path(repo).resolve()), "show", f"HEAD:{spec.recorded_in}"],
+        capture_output=True)
+    if shown.returncode != 0:
+        return None
     try:
-        record = json.loads(provenance.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        record = json.loads(shown.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
         return None
     if not isinstance(record, dict):
         return None
@@ -285,8 +289,8 @@ def _inspect(spec: InputSpec, repo: Path,
     if spec.recorded_in is not None:
         # The sealed manifest's bytes are never opened or hashed, and no worktree status or
         # diff may name it (git would hash a touched file). Compare the stage-zero index entry
-        # with the committed tree entry using git objects only; the committed provenance
-        # records the digest, and the A5 scan covers a re-cut in history.
+        # with the committed tree entry using git objects only; the provenance file is an
+        # ordinary input to the byte check, and the digest comes from its committed blob.
         relative_posix = relative.as_posix()
         committed = _head_entries(repo, relative_posix)
         staged = _index_entries(repo, relative_posix)
@@ -294,6 +298,8 @@ def _inspect(spec: InputSpec, repo: Path,
             return Problem(spec.name, spec.path, "uncommitted"), None
         provenance_rel = Path(spec.recorded_in)
         if not _is_committed_clean(repo, provenance_rel.as_posix()):
+            return Problem(spec.name, spec.path, "uncommitted"), None
+        if provenance_rel.as_posix() in mismatches:
             return Problem(spec.name, spec.path, "uncommitted"), None
         digest = _recorded_digest(repo, spec)
         if digest is None or not freeze_record._SHA256_HEX.fullmatch(digest):
@@ -317,10 +323,12 @@ def _inspect_all(specs, repo: Path) -> tuple[list[Problem], dict]:
     specs = list(specs)
     ordinary = []
     for spec in specs:
-        if spec.recorded_in is None:
-            relative = _safe_relative(spec, repo)
-            if relative is not None:
-                ordinary.append(relative.as_posix())
+        if spec.recorded_in is not None:
+            ordinary.append(Path(spec.recorded_in).as_posix())
+            continue
+        relative = _safe_relative(spec, repo)
+        if relative is not None:
+            ordinary.append(relative.as_posix())
     mismatches = committed_blob_mismatches(repo, ordinary)
     problems: list[Problem] = []
     loaded: dict[str, dict] = {}

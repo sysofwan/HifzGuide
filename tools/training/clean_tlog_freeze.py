@@ -329,6 +329,7 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
 
     repo = Path(repo)
     table = freeze_inputs.INPUT_SPECS if specs is None else specs
+    head = freeze_scan.head_commit(repo)
     timings = _Timings()
     loaded = freeze_inputs.load_inputs(table, repo=repo)
     required = [spec.name for spec in freeze_inputs.INPUT_SPECS]
@@ -543,7 +544,11 @@ def collect_sections(repo, *, attest_no_arm_decoded: bool, attest_confirm_1_seal
         "flag_cause_split": flag_split,
         "a8": a8,
     }
-    return Collected(sections, closures["h4"], closures["h5"], remedies, timings.laps)
+    result = Collected(sections, closures["h4"], closures["h5"], remedies, timings.laps)
+    _require_same_inputs(table, repo, loaded)
+    _require_same_remedies(repo, result)
+    _require_same_revision(repo, head, result)
+    return result
 
 
 def _keeper_paths() -> list[str]:

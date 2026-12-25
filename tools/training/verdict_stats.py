@@ -23,10 +23,11 @@ class SetDraw:
     """One clustered bootstrap draw over a set's full, sorted cluster universe."""
 
     def __init__(self, universe):
-        self.universe = tuple(sorted({int(cluster) for cluster in universe}))
+        self.universe = tuple(sorted(set(universe)))
         self._position = {cluster: index for index, cluster in enumerate(self.universe)}
         resample = acceptance_stats.Resample.by_cluster(
-            self.universe, replicates=REPLICATES, seed=SEED_INT
+            tuple(range(len(self.universe))),
+            replicates=REPLICATES, seed=SEED_INT,
         )
         self.counts = resample.counts
 

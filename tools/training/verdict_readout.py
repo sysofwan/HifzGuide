@@ -8,8 +8,11 @@ site rows, A8 line and ship rule are listed as ``not_yet_available``.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -25,9 +28,24 @@ CONFIRM_1 = "fresh_confirm_1"
 QDAT = "qdat"
 MODELS = verdict_grades.MODELS
 ARMS = ("control", "labels_sukun")
+DIAL_MODELS = ("h448", "control", "labels_sukun")
 SHIP_FLAG = {"base": "off", "h448": "off", "control": "off", "labels_sukun": "on"}
 HARAKAS = ("fatha", "damma", "kasra")
 DROP_SCORINGS = ("strict", "shipped_default")
+
+CITATIONS = {
+    "dose_response": {
+        "source": (
+            "docs/clean-tlog-preregistration.md §8 (Training dose-response, 600-step "
+            "provisional timings, readout 2026-12-18-600)"
+        ),
+        "weights": [1.0, 0.5, 0.25],
+        "note": "cited only; never re-derived and never used to choose a threshold",
+    },
+}
+
+_REASON = re.compile(r"^(\d+):(\d+)(?:-(\d+))?$")
+_AYAH = re.compile(r"^(\d+):(\d+)$")
 
 _NOT_YET_AVAILABLE = {
     **{
@@ -188,6 +206,29 @@ def _paired_interval(draw, pairs, event, denominator, scale) -> dict:
     return _interval(point, replicates)
 
 
+def _paired_two_event_interval(draw, pairs, candidate_event, h448_event, denominator,
+                               scale=1000.0) -> dict:
+    left = [pair[0] for pair in pairs]
+    right = [pair[1] for pair in pairs]
+    left_num = _by_cluster(left, candidate_event)
+    left_den = _by_cluster(left, denominator)
+    right_num = _by_cluster(right, h448_event)
+    right_den = _by_cluster(right, denominator)
+    left_total = sum(left_den.values())
+    right_total = sum(right_den.values())
+    if left_total == 0 or right_total == 0:
+        point = math.nan
+    else:
+        point = scale * (
+            sum(left_num.values()) / left_total
+            - sum(right_num.values()) / right_total
+        )
+    replicates = scale * (
+        draw.ratios(left_num, left_den) - draw.ratios(right_num, right_den)
+    )
+    return _interval(point, replicates)
+
+
 def _own_rate(rows, event, denominator, scale=1000.0):
     graded = [row for row in rows if row["graded"]]
     total = sum(denominator(row) for row in graded)
@@ -231,6 +272,166 @@ def _gap_closed(draw, arm_pairs, base_pairs) -> dict:
         "point": float(point), "lower": float(lower), "upper": float(upper),
         "formula": _FORMULA_GAP_CLOSED,
     }
+
+
+def _load_frozen_input(record: dict, name: str) -> bytes:
+    entry = record["inputs"][name]
+    path = Path(freeze_guard.REPO_ROOT) / entry["path"]
+    if not path.is_file():
+        raise ValueError(f"frozen input {name} is missing at {entry['path']}")
+    payload = path.read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    if digest != entry["sha256"]:
+        raise ValueError(
+            f"frozen input {name} sha256 {digest} does not match the freeze record "
+            f"{entry['sha256']}"
+        )
+    return payload
+
+
+def _jsonl_rows(payload: bytes, *, compressed: bool) -> list[dict]:
+    if compressed:
+        payload = gzip.decompress(payload)
+    return [
+        json.loads(line)
+        for line in payload.decode("utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _parse_ayah(label):
+    if not isinstance(label, str):
+        return None
+    match = _AYAH.fullmatch(label.strip())
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def _reason_matches(reason: str, ayah) -> bool:
+    if reason == "no_ayah":
+        return ayah is None
+    if ayah is None:
+        return False
+    match = _REASON.fullmatch(reason or "")
+    if match is None:
+        return False
+    surah = int(match.group(1))
+    low = int(match.group(2))
+    high = int(match.group(3) or match.group(2))
+    return ayah[0] == surah and low <= ayah[1] <= high
+
+
+def _expected_universe(record: dict) -> dict[str, dict[str, dict]]:
+    manifest = _jsonl_rows(
+        _load_frozen_input(record, "fresh_confirm_1_manifest"), compressed=False
+    )
+    qdat = _jsonl_rows(
+        _load_frozen_input(record, "qdat_decodes_base"), compressed=True
+    )
+    expected: dict[str, dict[str, dict]] = {CONFIRM_1: {}, QDAT: {}}
+    for row in manifest:
+        key = f"{row['split']}:{row['shard_file']}:{row['row']}"
+        ayah = _parse_ayah(row.get("assigned_label"))
+        expected[CONFIRM_1][key] = {
+            "cluster": ayah[0] if ayah is not None else None,
+            "gating": row.get("stratum") == "gating",
+            "ayah": ayah,
+        }
+    for row in qdat:
+        expected[QDAT][row["key"]] = {
+            "cluster": row["reciter"],
+            "gating": True,
+            "ayah": _parse_ayah(row.get("surah_ayah")),
+        }
+    return expected
+
+
+def _check_universe(grades, expected: dict[str, dict[str, dict]], record: dict) -> None:
+    graded_rows = {
+        CONFIRM_1: grades.rows(GradeKey(CONFIRM_1, "h448", "strict", "off", "checks")),
+        QDAT: grades.rows(GradeKey(QDAT, "h448", "shipped_default", "off", "checks")),
+    }
+    graded_keys = {
+        set_name: {row["key"] for row in rows}
+        for set_name, rows in graded_rows.items()
+    }
+    rule = list(record["ungradable"]["rule"])
+    declared: dict[str, set[str]] = {CONFIRM_1: set(), QDAT: set()}
+
+    for set_name, key, reason in grades.ungradable:
+        if set_name not in expected or key not in expected[set_name]:
+            raise ValueError(
+                f"ungradable item {key!r} of set {set_name!r} is not in the frozen universe"
+            )
+        item = expected[set_name][key]
+        if not _reason_matches(reason, item["ayah"]):
+            raise ValueError(
+                f"ungradable reason {reason!r} does not match {key!r}'s ayah in the "
+                f"frozen universe"
+            )
+        if key in graded_keys[set_name]:
+            raise ValueError(
+                f"ungradable item {key!r} of set {set_name!r} is still graded in the "
+                f"grade files"
+            )
+        declared[set_name].add(key)
+
+    for set_name, items in expected.items():
+        for key, item in items.items():
+            ruled = [reason for reason in rule if _reason_matches(reason, item["ayah"])]
+            if ruled and key in graded_keys[set_name]:
+                raise ValueError(
+                    f"ungradable item {key!r} of set {set_name!r} matches the signed "
+                    f"rule {ruled} but is graded in the grade files"
+                )
+
+    for set_name, items in expected.items():
+        expected_keys = set(items)
+        present = graded_keys[set_name] | declared[set_name]
+        if present != expected_keys:
+            missing = sorted(expected_keys - present)
+            extra = sorted(present - expected_keys)
+            raise ValueError(
+                f"grade files and ungradable declarations do not cover the frozen "
+                f"{set_name} universe: missing={missing[:5]} extra={extra[:5]}"
+            )
+
+    for set_name, items in expected.items():
+        for row in graded_rows[set_name]:
+            item = items[row["key"]]
+            if row["cluster"] != item["cluster"]:
+                raise ValueError(
+                    f"grade row {row['key']!r} has cluster {row['cluster']!r}, not "
+                    f"the frozen {item['cluster']!r}"
+                )
+            if bool(row["gating"]) != item["gating"]:
+                raise ValueError(
+                    f"grade row {row['key']!r} has gating {row['gating']!r}, not "
+                    f"the frozen {item['gating']!r}"
+                )
+
+
+def _publish(node):
+    """Encode a result as strict JSON: unbounded interval ends become null with a status."""
+    if isinstance(node, dict):
+        published = {key: _publish(value) for key, value in node.items()}
+        if "lower" in published and "upper" in published:
+            for end in ("lower", "upper"):
+                value = published[end]
+                if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                        and math.isfinite(float(value))):
+                    published[end] = float(value)
+                    published[f"{end}_status"] = "bounded"
+                else:
+                    published[end] = None
+                    published[f"{end}_status"] = "unbounded"
+        return published
+    if isinstance(node, list):
+        return [_publish(value) for value in node]
+    if isinstance(node, float) and not math.isfinite(node):
+        return None
+    return node
 
 
 def _confirm_universe(grades) -> list[int]:
@@ -279,13 +480,17 @@ def _compute_rows(grades, record: dict) -> dict:
     dial = {}
     for model in MODELS:
         model_rows = confirm_rows(model)
-        dial[model] = {
-            str(tau): _ratio_interval(
+        dial[model] = {}
+        for tau in record["tau"]["values"]:
+            interval = _ratio_interval(
                 draw, model_rows, h448_strict,
                 num_value=lambda row, tau=tau: _kept(row, tau),
             )
-            for tau in record["tau"]["values"]
-        }
+            passed = (interval["point"] is not None
+                      and interval["point"] <= record["h1"]["bar_point"]
+                      and interval["upper"] < record["h1"]["bar_upper"])
+            interval["verdict"] = "pass" if passed else "fail"
+            dial[model][str(tau)] = interval
     values["H1"] = {"candidates": h1_candidates, "dial": dial}
 
     values["H2"] = {
@@ -322,7 +527,8 @@ def _compute_rows(grades, record: dict) -> dict:
 
     # --- flag-count guards --------------------------------------------------------------------
     for row_id, scoring in (("G4", "shipped_default"), ("G5", "lenient")):
-        h448_flags = int(sum(_flags(row) for row in confirm_rows("h448", scoring)))
+        h448_scoring = confirm_rows("h448", scoring)
+        h448_flags = int(sum(_flags(row) for row in h448_scoring))
         candidates = {}
         for arm in ARMS:
             candidate_flags = int(sum(_flags(row) for row in confirm_rows(arm, scoring)))
@@ -331,28 +537,40 @@ def _compute_rows(grades, record: dict) -> dict:
                 "h448_flags": h448_flags,
                 "verdict": "pass" if candidate_flags <= h448_flags else "fail",
             }
-        values[row_id] = {"candidates": candidates}
+        dial_rows = {}
+        for model in DIAL_MODELS:
+            model_scoring = confirm_rows(model, scoring)
+            dial_rows[model] = {}
+            for tau in record["tau"]["values"]:
+                kept_flags = int(sum(_kept(row, tau) for row in model_scoring))
+                dial_rows[model][str(tau)] = {
+                    "candidate_flags": kept_flags,
+                    "h448_flags": h448_flags,
+                    "verdict": "pass" if kept_flags <= h448_flags else "fail",
+                }
+        values[row_id] = {"candidates": candidates, "dial": dial_rows}
 
     h448_qdat = qdat_rows("h448")
     graded = lambda row: float(row["graded"])  # noqa: E731
+    h448_qdat_num = _by_cluster(h448_qdat, _flags)
+    h448_qdat_den = _by_cluster(h448_qdat, graded)
+    h448_qdat_total = sum(h448_qdat_den.values())
     g6_candidates = {}
     for arm in ARMS:
         arm_qdat = qdat_rows(arm)
         arm_num = _by_cluster(arm_qdat, _flags)
         arm_den = _by_cluster(arm_qdat, graded)
-        h448_num = _by_cluster(h448_qdat, _flags)
-        h448_den = _by_cluster(h448_qdat, graded)
         arm_total = sum(arm_den.values())
-        h448_total = sum(h448_den.values())
-        if arm_total == 0 or h448_total == 0:
+        if arm_total == 0 or h448_qdat_total == 0:
             point = math.nan
         else:
             point = 1000.0 * (
                 sum(arm_num.values()) / arm_total
-                - sum(h448_num.values()) / h448_total
+                - sum(h448_qdat_num.values()) / h448_qdat_total
             )
         replicates = 1000.0 * (
-            draws[QDAT].ratios(arm_num, arm_den) - draws[QDAT].ratios(h448_num, h448_den)
+            draws[QDAT].ratios(arm_num, arm_den)
+            - draws[QDAT].ratios(h448_qdat_num, h448_qdat_den)
         )
         interval = _interval(point, replicates)
         interval["margin"] = record["g6"]["margin_per_1000"]
@@ -362,7 +580,37 @@ def _compute_rows(grades, record: dict) -> dict:
             else "fail"
         )
         g6_candidates[arm] = interval
-    values["G6"] = {"candidates": g6_candidates}
+    g6_dial = {}
+    for model in DIAL_MODELS:
+        model_qdat = qdat_rows(model)
+        model_den = _by_cluster(model_qdat, graded)
+        model_total = sum(model_den.values())
+        g6_dial[model] = {}
+        for tau in record["tau"]["values"]:
+            model_num = _by_cluster(
+                model_qdat, lambda row, tau=tau: _kept(row, tau)
+            )
+            if model_total == 0 or h448_qdat_total == 0:
+                point = math.nan
+            else:
+                point = 1000.0 * (
+                    sum(model_num.values()) / model_total
+                    - sum(h448_qdat_num.values()) / h448_qdat_total
+                )
+            replicates = 1000.0 * (
+                draws[QDAT].ratios(model_num, model_den)
+                - draws[QDAT].ratios(h448_qdat_num, h448_qdat_den)
+            )
+            interval = _interval(point, replicates)
+            interval["margin"] = record["g6"]["margin_per_1000"]
+            interval["verdict"] = (
+                "pass"
+                if interval["point"] is not None
+                and interval["upper"] <= interval["margin"]
+                else "fail"
+            )
+            g6_dial[model][str(tau)] = interval
+    values["G6"] = {"candidates": g6_candidates, "dial": g6_dial}
 
     values["GRADED_COVERAGE"] = {}
     for model in MODELS:
@@ -417,7 +665,23 @@ def _compute_rows(grades, record: dict) -> dict:
                     else "fail"
                 )
             candidates[arm] = interval
-        values[row_id] = {"candidates": candidates, "models": models}
+        displayed = {}
+        for model in DIAL_MODELS:
+            model_pairs = _paired(ship_rows[model], h448_strict)
+            displayed[model] = {}
+            for tau in record["tau"]["values"]:
+                displayed[model][str(tau)] = _paired_two_event_interval(
+                    draw, model_pairs,
+                    lambda row, tau=tau: event(row) * _kept(row, tau),
+                    lambda row: event(row) * _flags(row),
+                    denominator,
+                )
+        values[row_id] = {
+            "candidates": candidates,
+            "models": models,
+            "displayed": displayed,
+            "invariant_across_dial": True,
+        }
 
     g3_candidates = {}
     margin_pts = record["g3"]["m3_pts"]
@@ -444,6 +708,7 @@ def _compute_rows(grades, record: dict) -> dict:
             }
             for model in MODELS
         },
+        "invariant_across_dial": True,
     }
 
     h4_candidates = {}
@@ -459,10 +724,13 @@ def _compute_rows(grades, record: dict) -> dict:
             _net, _slots, 1000.0,
         )
         gap_closed = _gap_closed(draw, arm_pairs, base_pairs)
-        if wrong_vowel["point"] is None or net["point"] is None:
-            outcome = "inconclusive"
-        elif wrong_vowel["upper"] < 0:
-            outcome = "improved" if net["point"] <= 0 else "traded_for_empty_slots"
+        if wrong_vowel["upper"] < 0:
+            if net["point"] is None:
+                outcome = "inconclusive"
+            else:
+                outcome = (
+                    "improved" if net["point"] <= 0 else "traded_for_empty_slots"
+                )
         elif wrong_vowel["lower"] > 0:
             outcome = "worse"
         else:
@@ -477,9 +745,7 @@ def _compute_rows(grades, record: dict) -> dict:
         h5 = _paired_interval(
             draw, arm_pairs, _tah_to_qaf, _has_tah, 1000.0
         )
-        if h5["point"] is None:
-            h5["outcome"] = "inconclusive"
-        elif h5["upper"] < 0:
+        if h5["upper"] < 0:
             h5["outcome"] = "improved"
         elif h5["lower"] > 0:
             h5["outcome"] = "worse"
@@ -575,13 +841,17 @@ def run(run_dir) -> dict:
     ).hexdigest()
     _check_statistics(record)
     grades = verdict_grades.read_run(run_dir, record, record_sha256)
+    expected = _expected_universe(record)
+    _check_universe(grades, expected, record)
     values = _compute_rows(grades, record)
     rows = _readout_rows(values)
     verdict_registry.check_complete(rows)
+    verdict_registry.check_sublines(rows)
     return {
         "schema": SCHEMA,
         "freeze_record_sha256": record_sha256,
         "statistics": record["statistics"],
-        "rows": rows,
+        "rows": _publish(rows),
         "verdicts": _verdicts(values),
+        "citations": CITATIONS,
     }

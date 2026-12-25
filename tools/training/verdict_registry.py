@@ -58,6 +58,20 @@ ROWS: dict[str, Row] = {
 }
 
 
+#: Required sub-lines inside a computed row's ``value`` (Sol r1 R1.3): the signed bars the dial
+#: moves, the invariant bars, and the reported lines each row must carry.
+SUBLINES: dict[str, tuple[str, ...]] = {
+    "H1": ("candidates", "dial"),
+    "G4": ("candidates", "dial"),
+    "G5": ("candidates", "dial"),
+    "G6": ("candidates", "dial"),
+    "G3": ("candidates", "models", "invariant_across_dial"),
+    "G8": ("candidates", "models", "displayed", "invariant_across_dial"),
+    "G9": ("candidates", "models", "displayed", "invariant_across_dial"),
+    "H4": ("candidates", "models"),
+}
+
+
 def check_complete(rows) -> None:
     """Raise ``ValueError`` naming every missing registry id and every unknown readout id."""
     missing = sorted(set(ROWS) - set(rows))
@@ -70,3 +84,26 @@ def check_complete(rows) -> None:
     if unknown:
         parts.append(f"unknown rows: {', '.join(unknown)}")
     raise ValueError("; ".join(parts))
+
+
+def check_sublines(rows) -> None:
+    """Raise ``ValueError`` naming ``ID.subline`` for every computed row missing a required
+    sub-line, unless the row's ``value["deferred"]`` names it."""
+    problems = []
+    for row_id, names in SUBLINES.items():
+        row = rows.get(row_id)
+        if not isinstance(row, dict) or row.get("status") != "computed":
+            continue
+        value = row.get("value")
+        if not isinstance(value, dict):
+            problems.extend(f"{row_id}.{name}" for name in names)
+            continue
+        deferred = value.get("deferred", ())
+        if not isinstance(deferred, (list, tuple, set)):
+            deferred = ()
+        deferred = set(deferred)
+        for name in names:
+            if name not in value and name not in deferred:
+                problems.append(f"{row_id}.{name}")
+    if problems:
+        raise ValueError(f"missing required sub-lines: {', '.join(problems)}")

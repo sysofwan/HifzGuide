@@ -119,6 +119,7 @@ class Run:
     """The validated grade rows of one run, keyed by ``GradeKey``."""
 
     _rows: dict[GradeKey, tuple]
+    ungradable: tuple = ()
 
     def rows(self, key) -> list[dict]:
         key = key if isinstance(key, GradeKey) else GradeKey(*key)
@@ -313,12 +314,12 @@ def _read_files(header: dict, run_dir: Path) -> dict[GradeKey, list[dict]]:
     return rows_by_key
 
 
-def _check_ungradable(header: dict, record: dict, rows_by_key: dict) -> None:
+def _check_ungradable(header: dict, record: dict, rows_by_key: dict) -> tuple:
     rule = set(record["ungradable"]["rule"])
     declared = header.get("ungradable")
     if not isinstance(declared, list):
         raise ValueError("run header ungradable must be a list")
-    items: list[tuple[str, str]] = []
+    items: list[tuple[str, str, str]] = []
     for item in declared:
         if not isinstance(item, dict):
             raise ValueError("ungradable entry is not an object")
@@ -329,14 +330,15 @@ def _check_ungradable(header: dict, record: dict, rows_by_key: dict) -> None:
             raise ValueError(
                 f"ungradable reason {reason!r} is not one of the signed rule {sorted(rule)}"
             )
-        items.append((set_name, key))
-    for set_name, key in items:
+        items.append((set_name, key, reason))
+    for set_name, key, _ in items:
         for file_key, rows in rows_by_key.items():
             if file_key.set == set_name and any(row["key"] == key for row in rows):
                 raise ValueError(
                     f"ungradable item {key!r} of {set_name} is still graded in "
                     f"grade file {tuple(file_key)}"
                 )
+    return tuple(items)
 
 
 def read_run(run_dir, record: dict, record_sha256: str) -> Run:
@@ -345,5 +347,6 @@ def read_run(run_dir, record: dict, record_sha256: str) -> Run:
     header = _read_header(run_dir)
     _check_header(header, record, record_sha256)
     rows_by_key = _read_files(header, run_dir)
-    _check_ungradable(header, record, rows_by_key)
-    return Run({key: tuple(rows) for key, rows in rows_by_key.items()})
+    ungradable = _check_ungradable(header, record, rows_by_key)
+    return Run({key: tuple(rows) for key, rows in rows_by_key.items()},
+               ungradable=ungradable)

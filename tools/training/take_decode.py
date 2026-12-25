@@ -62,22 +62,20 @@ def _key(row: Mapping) -> str:
 
 def _kept(repo: Path) -> list[Mapping]:
     rows = freeze_calc.read_take_log(_path(repo, "deliberate_take_log"))
+    freeze_calc.kept_take_intents(rows)
     return sorted(deliberate_takes.kept_rows(rows), key=_key)
 
 
 def _site_map(repo: Path, kept: Sequence[Mapping]) -> dict[str, Mapping]:
-    sites = {}
-    for row in read_jsonl(_path(repo, "deliberate_sites")):
-        site_id = row.get("site_id")
-        if site_id in sites:
-            raise ValueError(f"the site list repeats site {site_id}")
-        sites[site_id] = row
+    sites = read_jsonl(_path(repo, "deliberate_sites"))
+    references = read_jsonl(_path(repo, "deliberate_take_references"))
+    site_by_id = freeze_calc.validate_take_references(sites, references)
     for row in kept:
-        if row["site_id"] not in sites:
+        if row["site_id"] not in site_by_id:
             raise ValueError(
                 f"kept take {row['audio_filename']} names site {row['site_id']} not in the "
                 "site list")
-    return sites
+    return site_by_id
 
 
 def _check_outputs(paths: Sequence[Path]) -> None:

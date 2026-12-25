@@ -32,7 +32,7 @@ from pathlib import Path
 from tadabur import waqf_segments
 from tadabur.deliberate_sites import SITE_DIR, Site, read_sites
 from tadabur.truth_sites import HARAKA_CHARS
-from tadabur.tlog_index import write_jsonl
+from tadabur.tlog_index import sha256_file, write_jsonl
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REFERENCES_NAME = "references.jsonl"
@@ -102,8 +102,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="the directory that holds the site list and its references")
     args = parser.parse_args(argv)
 
+    from training import freeze_inputs
     from training.lineage import write_provenance
 
+    expected = next(spec.sha256 for spec in freeze_inputs.INPUT_SPECS
+                    if spec.name == "deliberate_sites")
+    digest = sha256_file(args.sites)
+    if digest != expected:
+        raise ValueError(
+            f"the site list {args.sites} has sha256 {digest}, not the signed {expected}")
     sites = read_sites(args.sites)
     rows = build_references(sites)
     check_references(rows, sites)

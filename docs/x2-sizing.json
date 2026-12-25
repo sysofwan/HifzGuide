@@ -95,6 +95,10 @@
    "path": "tools/tadabur/tlog/fresh/meta.json",
    "sha256": "37c87c4b3f4a9291764f21ee69be11c4198d303b284adc67cf9a43208a0c2ffc"
   },
+  "quran_db": {
+   "path": "data/quran.db",
+   "sha256": "5ce204f349deb4484a9fd04fa35ac020965a7af77705ecad8de7b2514c357c56"
+  },
   "text_prior_artifact": {
    "path": "tools/training/x2/text_prior.json.gz",
    "rows_sha256": "f37036f3b52e0399d6b9b36153a1ff69fcffd7e17ab9a05c819fdf5c97f3ba94",

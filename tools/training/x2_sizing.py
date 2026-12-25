@@ -41,6 +41,7 @@ MANIFEST_PATHS = {
     for model in ("base", "h448")
 }
 FRESH_META = TOOLS / "tadabur" / "tlog" / "fresh" / "meta.json"
+FREEZE = REPO / "docs" / "clean-tlog-freeze.json"
 REPORT_JSON = REPO / "docs" / "x2-sizing.json"
 REPORT_MD = REPO / "docs" / "x2-sizing.md"
 
@@ -286,7 +287,10 @@ def gap_report(rows: Sequence[Mapping], ambiguous: set[str]) -> dict:
             "words": len(both),
             "base_accuracy": both_base,
             "h448_accuracy": both_h448,
-            "gap_pts": None if both_base is None else 100 * (both_base - both_h448),
+            "gap_pts": (
+                None if both_base is None or both_h448 is None
+                else 100 * (both_base - both_h448)
+            ),
         },
         "own_reached": {
             "base_words": len(base_reached),
@@ -294,7 +298,8 @@ def gap_report(rows: Sequence[Mapping], ambiguous: set[str]) -> dict:
             "base_accuracy": own_base,
             "h448_accuracy": own_h448,
             "gap_pts": (
-                None if own_base is None else 100 * (own_base - own_h448)
+                None if own_base is None or own_h448 is None
+                else 100 * (own_base - own_h448)
             ),
         },
         "text_prior": {
@@ -355,8 +360,19 @@ def _input_record(path: Path) -> dict:
     }
 
 
+def require_quran_db(path: Path = QURAN_DB, freeze: Path = FREEZE) -> str:
+    """Refuse ``path`` unless it is the freeze-pinned reference database; return its digest."""
+    inputs = json.loads(Path(freeze).read_text(encoding="utf-8"))["inputs"]
+    expected = inputs["quran_db"]["sha256"]
+    digest = sha256_file(Path(path))
+    if digest != expected:
+        raise ValueError(f"{path} has sha256 {digest}, not the freeze's {expected}")
+    return digest
+
+
 def build_report() -> dict:
     """The committed sizing: exact inputs, both ambiguity sets, and the confirm.1 projection."""
+    quran_db_sha256 = require_quran_db()
     base_manifest = read_manifest(MANIFEST_PATHS["base"])
     h448_manifest = read_manifest(MANIFEST_PATHS["h448"])
     artifact = x2_text_prior.read_artifact(x2_text_prior.ARTIFACT_PATH)
@@ -402,6 +418,10 @@ def build_report() -> dict:
             "dial_manifest_base_look": _input_record(MANIFEST_PATHS["base"]),
             "dial_manifest_h448_look": _input_record(MANIFEST_PATHS["h448"]),
             "fresh_meta": _input_record(FRESH_META),
+            "quran_db": {
+                "path": repo_relative(QURAN_DB, REPO),
+                "sha256": quran_db_sha256,
+            },
             "text_prior_artifact": {
                 **_input_record(x2_text_prior.ARTIFACT_PATH),
                 "rows_sha256": artifact["rows_sha256"],
@@ -433,6 +453,38 @@ def _gap_row(name: str, gap: Mapping) -> str:
         f"{100 * gap['h448_accuracy']:.2f}% | {gap['gap_pts']:+.2f} | "
         f"[{gap['lower_pts']:+.2f}, {gap['upper_pts']:+.2f}] | {gap['se_pts']:.2f} |"
     )
+
+
+def _reached_lines(gap: Mapping) -> list[str]:
+    both, own = gap["both_reached"], gap["own_reached"]
+    if both["gap_pts"] is None:
+        both_line = (
+            f"- Artifact set, both reached ({both['words']:,} words): "
+            "gap undefined (fewer than two models reached a word)."
+        )
+    else:
+        both_line = (
+            f"- Artifact set, both reached ({both['words']:,} words): "
+            f"base {100 * both['base_accuracy']:.2f}%, "
+            f"h448 {100 * both['h448_accuracy']:.2f}%, "
+            f"gap {both['gap_pts']:+.2f} pt."
+        )
+    if own["gap_pts"] is None:
+        own_line = (
+            f"- Artifact set, each model's own reached words: base "
+            f"{own['base_words']:,} words, h448 {own['h448_words']:,}; "
+            "gap undefined (one model reached no words)."
+        )
+    else:
+        own_line = (
+            f"- Artifact set, each model's own reached words: base "
+            f"{own['base_words']:,} words at "
+            f"{100 * own['base_accuracy']:.2f}%, h448 "
+            f"{own['h448_words']:,} at "
+            f"{100 * own['h448_accuracy']:.2f}%, gap "
+            f"{own['gap_pts']:+.2f} pt."
+        )
+    return [both_line, own_line]
 
 
 def render_markdown(report: Mapping) -> str:
@@ -470,16 +522,7 @@ def render_markdown(report: Mapping) -> str:
         f"- The two ambiguity sets select {art['words']:,} and {mush['words']:,} look "
         f"words; the gap moves by {mush['gap_pts'] - art['gap_pts']:+.2f} pt.",
         "",
-        f"- Artifact set, both reached ({art['both_reached']['words']:,} words): "
-        f"base {100 * art['both_reached']['base_accuracy']:.2f}%, "
-        f"h448 {100 * art['both_reached']['h448_accuracy']:.2f}%, "
-        f"gap {art['both_reached']['gap_pts']:+.2f} pt.",
-        f"- Artifact set, each model's own reached words: base "
-        f"{art['own_reached']['base_words']:,} words at "
-        f"{100 * art['own_reached']['base_accuracy']:.2f}%, h448 "
-        f"{art['own_reached']['h448_words']:,} at "
-        f"{100 * art['own_reached']['h448_accuracy']:.2f}%, gap "
-        f"{art['own_reached']['gap_pts']:+.2f} pt.",
+        *_reached_lines(art),
         f"- Coverage on the artifact set: base {_percent(art['coverage']['base'])}, "
         f"h448 {_percent(art['coverage']['h448'])}, both {_percent(art['coverage']['both'])}.",
         f"- Text-only prior on the same artifact-set words: unigram "

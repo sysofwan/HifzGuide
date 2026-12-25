@@ -185,6 +185,19 @@ def test_the_report_is_deterministic():
     assert x2_sizing.gap_report(rows, {AMB}) == x2_sizing.gap_report(rows, {AMB})
 
 
+def test_own_reached_gap_is_none_when_one_model_reached_no_word():
+    rows = [_row(1, FATHA, ""), _row(2, DAMMA, "")]
+
+    report = x2_sizing.gap_report(rows, {AMB})
+
+    assert report["coverage"]["h448"] == 0.0
+    assert report["own_reached"]["base_accuracy"] == pytest.approx(0.5)
+    assert report["own_reached"]["h448_words"] == 0
+    assert report["own_reached"]["h448_accuracy"] is None
+    assert report["own_reached"]["gap_pts"] is None
+    assert report["both_reached"]["gap_pts"] is None
+
+
 # --- the look references are rebuilt, and refused loudly when they do not fit ---------------------
 
 
@@ -337,6 +350,8 @@ def test_the_report_names_exactly_the_committed_inputs_it_read(committed):
         assert inputs[name]["sha256"] == freeze[name]["sha256"]
         assert inputs[name]["sha256"] == _sha256(REPO / freeze[name]["path"])
     assert inputs["fresh_meta"]["sha256"] == _sha256(FRESH_META)
+    assert inputs["quran_db"] == freeze["quran_db"]
+    assert inputs["quran_db"]["sha256"] == _sha256(REPO / "data" / "quran.db")
     artifact = x2_text_prior.read_artifact(x2_text_prior.ARTIFACT_PATH)
     assert inputs["text_prior_artifact"]["rows_sha256"] == artifact["rows_sha256"]
     assert inputs["text_prior_artifact"]["sha256"] == _sha256(x2_text_prior.ARTIFACT_PATH)
@@ -394,6 +409,30 @@ def test_the_readout_is_short_and_names_the_owner_and_every_closure_share():
     assert "owner" in text.lower()
     for fraction in ("0%", "25%", "50%", "75%", "100%"):
         assert fraction in text
+
+
+def test_the_report_refuses_a_quran_db_that_does_not_match_the_freezes_sha256(tmp_path):
+    other = tmp_path / "quran.db"
+    other.write_bytes(b"not the pinned reference database")
+
+    with pytest.raises(ValueError, match="not the freeze's"):
+        x2_sizing.require_quran_db(other)
+
+
+def test_the_readout_handles_undefined_reached_gaps():
+    report = json.loads(REPORT_JSON.read_text(encoding="utf-8"))
+    gap = report["gap"]["artifact_set"]
+    gap["own_reached"] = {
+        "base_words": 1, "h448_words": 0, "base_accuracy": 1.0,
+        "h448_accuracy": None, "gap_pts": None,
+    }
+    gap["both_reached"] = {
+        "words": 0, "base_accuracy": None, "h448_accuracy": None, "gap_pts": None,
+    }
+
+    text = x2_sizing.render_markdown(report)
+
+    assert "gap undefined" in text
 
 
 @pytest.mark.parametrize("module", [x2_sizing, x2_text_prior])

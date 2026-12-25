@@ -178,3 +178,17 @@ output.
 
 One speaker (the owner), so the set reports speaker-dependent behaviour; `final_wasl` is
 report-only and never pooled with `mid_word`.
+
+## The recorded takes (2026-12-25)
+
+`takes.jsonl` is the owner's finished log: 380 rows, 350 kept, covering the first 165 `mid_word`
+sites in file order and all 10 `final_wasl` sites, both takes each. The owner stopped there, so
+n = 165 (amendment 1, A4).
+
+**One correction, made before any model decoded a take.** After keeping them, the owner reported
+two misread takes: `mid_word:75:38:28` correct (take 1) and `mid_word:84:5:4` drop (take 1). The
+page offers no redo after a keep, so their `kept` field was changed from `true` to `false` by
+hand, the value a redo would have written, and the owner recorded take 2 of each on the page. No
+other field or row was edited, and both old recordings are still stored and listed in
+`SHA256SUMS`. The log before the correction has SHA-256
+`50adf02fc7f3d549da4764ace968423395572ef30c9da971875317bbd0f4f863`.

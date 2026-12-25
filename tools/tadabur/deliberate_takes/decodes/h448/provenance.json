@@ -1,0 +1,32 @@
+{
+ "data_slices": [
+  {
+   "input": "sites",
+   "sha256": "a60d315c428d1f29f1a83ab10b0a32a802f618f42371d871966a427df5ac69e5"
+  },
+  {
+   "input": "takes",
+   "kept_takes": 350,
+   "sha256": "6798261eed993558ec05fcca05b99ff6e688c89b892f35c6d8abf78e4da80b47"
+  },
+  {
+   "input": "references",
+   "sha256": "19fc5831f540adeec32d9ee1af3ef46b81131752610d9d4ff06e3ce984b5904f"
+  }
+ ],
+ "kind": "eval",
+ "label_files": [
+  {
+   "path": "tools/tadabur/deliberate_takes/decodes/h448/manifest.json.gz",
+   "sha256": "86459ad54a09b70f8539a91a0c911c518b6eb03f6efb3b1b7dc03d9230e9ddcb"
+  }
+ ],
+ "parents": [
+  {
+   "name": "/root/repos/HifzGuide/tools/runs/h448_stream/checkpoint.pt",
+   "path": "/root/repos/HifzGuide/tools/runs/h448_stream/checkpoint.pt",
+   "sha256": "eadc3f7504653cf4f88f4fb77482e1eb0f307e786ca5844d54ad72bc5483aa7a"
+  }
+ ],
+ "source": "deliberate_takes"
+}

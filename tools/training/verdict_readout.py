@@ -926,17 +926,20 @@ def _parse_jsonl(payload: bytes, what: str):
         raise ValueError(f"{what}: cannot parse JSONL: {error}") from error
 
 
-def _check_confirm_1_fingerprint(model: str, fingerprint, record: dict) -> None:
+def _check_fingerprint(model: str, fingerprint, record: dict, decode_set: str,
+                       what: str) -> None:
+    """Require a manifest's fingerprint to be the freeze's ``decode_set`` engine, with the
+    labels_sukun tau_s bindings (selfcheck r1 T2, r2 S2.3)."""
     if not isinstance(fingerprint, dict):
-        raise ValueError(f"confirm_1 manifest fingerprint for {model} is not an object")
-    expected = record["decode"]["fresh_look"]
+        raise ValueError(f"{what} fingerprint for {model} is not an object")
+    expected = record["decode"][decode_set]
     if model == "labels_sukun":
         tau_s = fingerprint.get("tau_s")
         reported = fingerprint.get("reported_tau_s")
         if (tau_s != record["tau_s"]["value"]
                 or reported != list(record["tau_s"]["reported"])):
             raise ValueError(
-                f"confirm_1 manifest for labels_sukun must carry tau_s "
+                f"{what} for labels_sukun must carry tau_s "
                 f"{record['tau_s']['value']!r} and reported_tau_s "
                 f"{list(record['tau_s']['reported'])!r}, got {tau_s!r} and {reported!r}"
             )
@@ -946,18 +949,16 @@ def _check_confirm_1_fingerprint(model: str, fingerprint, record: dict) -> None:
         }
         if rest != expected:
             raise ValueError(
-                f"confirm_1 manifest fingerprint for labels_sukun is not the freeze's "
-                f"fresh_look decode"
+                f"{what} fingerprint for labels_sukun is not the freeze's {decode_set} decode"
             )
     else:
         if "tau_s" in fingerprint or "reported_tau_s" in fingerprint:
             raise ValueError(
-                f"confirm_1 manifest for {model} carries tau_s but the model has no dial"
+                f"{what} for {model} carries tau_s but the model has no dial"
             )
         if fingerprint != expected:
             raise ValueError(
-                f"confirm_1 manifest fingerprint for {model} is not the freeze's fresh_look "
-                f"decode"
+                f"{what} fingerprint for {model} is not the freeze's {decode_set} decode"
             )
 
 
@@ -1103,10 +1104,15 @@ def _check_site_manifests(sites, record: dict, grades) -> dict:
             cache[ident] = _open_committed(ref, what)
         return cache[ident]
 
+    non_frozen: dict = {}
     for key in sites.keys():
         if (key.kind, key.model) in verdict_sites.MANIFEST_INPUTS:
             continue  # the format module already bound this file to the frozen input's digest
-        payload_for(sites.decode_manifest(key), f"decode_manifest for {tuple(key)}")
+        ref = sites.decode_manifest(key)
+        payload = payload_for(ref, f"decode_manifest for {tuple(key)}")
+        if key.kind in ("look_words", "panel", "takes", "plants"):
+            non_frozen.setdefault(
+                (key.kind, key.model, ref["path"], ref["sha256"]), (key, payload))
 
     for model in MODELS:
         look_ref = sites.decode_manifest(verdict_sites.SiteKey("look_words", model, ""))
@@ -1155,6 +1161,19 @@ def _check_site_manifests(sites, record: dict, grades) -> dict:
 
     _check_take_margins(sites, record, cache, payload_for)
 
+    for (kind, model, _, _), (key, payload) in non_frozen.items():
+        what = f"{kind} decode manifest for {model}"
+        manifest = _parse_json(payload, f"decode_manifest for {tuple(key)}")
+        producer = manifest.get("producer") if isinstance(manifest, dict) else None
+        if not isinstance(producer, dict):
+            raise ValueError(f"{what} has no producer")
+        if producer.get("identity") != identities[model]:
+            raise ValueError(f"{what} identity is not the header's model identity")
+        _check_fingerprint(
+            model, producer.get("fingerprint"), record,
+            verdict_sites.DECODE_OF[kind], what,
+        )
+
     items_by_model = {}
     for model in MODELS:
         manifest = confirm_manifests[model]
@@ -1165,7 +1184,10 @@ def _check_site_manifests(sites, record: dict, grades) -> dict:
             raise ValueError(
                 f"confirm_1 manifest for {model} identity is not the header's model identity"
             )
-        _check_confirm_1_fingerprint(model, producer.get("fingerprint"), record)
+        _check_fingerprint(
+            model, producer.get("fingerprint"), record, "fresh_look",
+            f"confirm_1 manifest for {model}",
+        )
         items = manifest.get("items")
         if not isinstance(items, list):
             raise ValueError(f"confirm_1 manifest for {model} has no frame items")

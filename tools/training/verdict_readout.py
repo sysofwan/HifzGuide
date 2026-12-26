@@ -1,11 +1,12 @@
-"""The clean-tlog S6 verdict readout (#348, PR 2 and PR 3a).
+"""The clean-tlog S6 verdict readout (#348, PR 2, PR 3a and PR 3b-i).
 
 Reads committed verdict grade files (``training.verdict_grades``), the optional committed site
-files (``training.verdict_sites``) and the committed freeze pair (``docs/clean-tlog-freeze.md``
-/ ``.json``) through ``training.freeze_guard``.  It never loads a model, decodes audio or runs
-the harness.  PR 2 computes the flag, word and slot rows; PR 3a adds the site rows, A8 and the
-reported lines.  The ship rule and G7 draw wait for PR 3b and are listed as
-``not_yet_available``.
+files (``training.verdict_sites``), the arms' committed training logs and the committed freeze
+pair (``docs/clean-tlog-freeze.md`` / ``.json``) through ``training.freeze_guard``.  It never
+loads a model, decodes audio or runs the harness.  PR 2 computes the flag, word and slot rows;
+PR 3a adds the site rows, A8 and the reported lines; PR 3b-i adds the frame-list groups, pin
+checks, amendment attestation and the two training-log lines.  The ship rule and G7 draw wait
+for PR 3b-ii and are listed as ``not_yet_available``.
 """
 
 from __future__ import annotations
@@ -14,13 +15,16 @@ import gzip
 import hashlib
 import json
 import math
-import re
 import subprocess
 from pathlib import Path
 
 import numpy as np
 
+from training import confirm_decode
 from training import freeze_guard
+from training import verdict_amendments
+from training import verdict_arm_logs
+from training import verdict_frame
 from training import verdict_grades
 from training import verdict_lines
 from training import verdict_registry
@@ -62,8 +66,6 @@ _NOT_YET_AVAILABLE = {
     "RULE_3": "PR 3b: the ship rule is not in PR 3a",
     "RULE_4": "PR 3b: the ship rule is not in PR 3a",
     "RULE_5": "PR 3b: the ship rule is not in PR 3a",
-    "HARAKA_AGREEMENT": "waits for each keeper's metrics.jsonl (the arm's training log)",
-    "STILL_LEARNING": "waits for each keeper's metrics.jsonl (the arm's training log)",
 }
 
 SITE_ROWS = (
@@ -72,9 +74,6 @@ SITE_ROWS = (
     "OP_CLASSES",
 )
 _SITE_ROWS_REASON = "waits for sites.json from #410 (the committed site-level grade files)"
-
-_REASON = re.compile(r"^(\d+):(\d+)(?:-(\d+))?$")
-_AYAH = re.compile(r"^(\d+):(\d+)$")
 
 _FORMULA_GAP_CLOSED = (
     "(h448 - candidate) / (h448 - base) on G9's measure (wrong vowels per 1,000 slots); "
@@ -308,29 +307,6 @@ def _jsonl_rows(payload: bytes, *, compressed: bool) -> list[dict]:
     ]
 
 
-def _parse_ayah(label):
-    if not isinstance(label, str):
-        return None
-    match = _AYAH.fullmatch(label.strip())
-    if match is None:
-        return None
-    return int(match.group(1)), int(match.group(2))
-
-
-def _reason_matches(reason: str, ayah) -> bool:
-    if reason == "no_ayah":
-        return ayah is None
-    if ayah is None:
-        return False
-    match = _REASON.fullmatch(reason or "")
-    if match is None:
-        return False
-    surah = int(match.group(1))
-    low = int(match.group(2))
-    high = int(match.group(3) or match.group(2))
-    return ayah[0] == surah and low <= ayah[1] <= high
-
-
 def _expected_universe(record: dict) -> dict[str, dict[str, dict]]:
     manifest = _jsonl_rows(
         _load_frozen_input(record, "fresh_confirm_1_manifest"), compressed=False
@@ -341,7 +317,7 @@ def _expected_universe(record: dict) -> dict[str, dict[str, dict]]:
     expected: dict[str, dict[str, dict]] = {CONFIRM_1: {}, QDAT: {}}
     for row in manifest:
         key = f"{row['split']}:{row['shard_file']}:{row['row']}"
-        ayah = _parse_ayah(row.get("assigned_label"))
+        ayah = confirm_decode._parse_ayah(row.get("assigned_label"))
         expected[CONFIRM_1][key] = {
             "cluster": ayah[0] if ayah is not None else None,
             "gating": row.get("stratum") == "gating",
@@ -351,12 +327,13 @@ def _expected_universe(record: dict) -> dict[str, dict[str, dict]]:
         expected[QDAT][row["key"]] = {
             "cluster": row["reciter"],
             "gating": True,
-            "ayah": _parse_ayah(row.get("surah_ayah")),
+            "ayah": confirm_decode._parse_ayah(row.get("surah_ayah")),
         }
     return expected
 
 
-def _check_universe(grades, expected: dict[str, dict[str, dict]], record: dict) -> None:
+def _check_universe(grades, expected: dict[str, dict[str, dict]], record: dict,
+                    *, listed=frozenset()) -> None:
     graded_rows = {
         CONFIRM_1: grades.rows(GradeKey(CONFIRM_1, "h448", "strict", "off", "checks")),
         QDAT: grades.rows(GradeKey(QDAT, "h448", "shipped_default", "off", "checks")),
@@ -365,7 +342,7 @@ def _check_universe(grades, expected: dict[str, dict[str, dict]], record: dict) 
         set_name: {row["key"] for row in rows}
         for set_name, rows in graded_rows.items()
     }
-    rule = list(record["ungradable"]["rule"])
+    rule = verdict_frame.parse_rule(record["ungradable"]["rule"])
     declared: dict[str, set[str]] = {CONFIRM_1: set(), QDAT: set()}
 
     for set_name, key, reason in grades.ungradable:
@@ -374,7 +351,7 @@ def _check_universe(grades, expected: dict[str, dict[str, dict]], record: dict) 
                 f"ungradable item {key!r} of set {set_name!r} is not in the frozen universe"
             )
         item = expected[set_name][key]
-        if not _reason_matches(reason, item["ayah"]):
+        if not verdict_frame.reason_matches(rule, reason, item["ayah"]):
             raise ValueError(
                 f"ungradable reason {reason!r} does not match {key!r}'s ayah in the "
                 f"frozen universe"
@@ -388,16 +365,17 @@ def _check_universe(grades, expected: dict[str, dict[str, dict]], record: dict) 
 
     for set_name, items in expected.items():
         for key, item in items.items():
-            ruled = [reason for reason in rule if _reason_matches(reason, item["ayah"])]
-            if ruled and key in graded_keys[set_name]:
+            if verdict_frame.covers(rule, item["ayah"]) and key in graded_keys[set_name]:
                 raise ValueError(
                     f"ungradable item {key!r} of set {set_name!r} matches the signed "
-                    f"rule {ruled} but is graded in the grade files"
+                    f"rule but is graded in the grade files"
                 )
 
     for set_name, items in expected.items():
         expected_keys = set(items)
         present = graded_keys[set_name] | declared[set_name]
+        if set_name == CONFIRM_1:
+            present |= set(listed)
         if present != expected_keys:
             missing = sorted(expected_keys - present)
             extra = sorted(present - expected_keys)
@@ -1348,6 +1326,8 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
             ref, f"decode_manifest confirm_1_manifests[{model}]")
         confirm_manifests[model] = _parse_json(
             payload, f"decode_manifest confirm_1_manifests[{model}]")
+        verdict_frame.check_pins(
+            confirm_manifests[model], record, f"confirm_1 manifest for {model}")
 
     for model in verdict_sites.FLAG_TASHKEEL_MODELS:
         ref = sites.decode_manifest(verdict_sites.SiteKey("flag_tashkeel", model, ""))
@@ -1400,52 +1380,42 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
         raise ValueError("frame_list is missing from the site header")
     frame_rows = _parse_jsonl(
         payload_for(frame_ref, "frame_list"), "frame_list")
-    declared_reasons = {}
-    for set_name, key, reason in grades.ungradable:
-        if set_name != CONFIRM_1:
-            continue
-        if key in declared_reasons:
-            raise ValueError(f"frame: confirm.1 ungradable declaration for {key} repeats")
-        declared_reasons[key] = reason
-    placement_fields = {"key", "surah", "ayah", "start_word", "words", "gating"}
-    placements = {}
-    listed_reasons = {}
-    seen_keys = set()
-    for row in frame_rows:
-        if not isinstance(row, dict):
-            raise ValueError("frame_list row is malformed")
-        key = row.get("key")
-        if not isinstance(key, str):
-            raise ValueError("frame_list row is malformed")
-        if key in seen_keys:
-            raise ValueError(f"frame_list has duplicate key {key}")
-        seen_keys.add(key)
-        if set(row) == {"key", "reason"}:
-            if not isinstance(row["reason"], str):
-                raise ValueError(f"frame_list reason row for {key} is malformed")
-            listed_reasons[key] = row["reason"]
-        elif set(row) == placement_fields:
-            placements[key] = row
-        else:
-            raise ValueError("frame_list row is malformed")
-    if listed_reasons != declared_reasons:
-        raise ValueError(
-            "frame_list reason rows are not the confirmed ungradable declarations: "
-            f"listed={sorted(listed_reasons)} declared={sorted(declared_reasons)}"
-        )
-    for model in MODELS:
-        inside = sorted(set(listed_reasons) & set(items_by_model[model]))
-        if inside:
+
+    expected_provenance = {
+        "list_sha256": frame_ref["sha256"],
+        "base_manifest_sha256": confirm_refs["base"]["sha256"],
+        "h448_manifest_sha256": confirm_refs["h448"]["sha256"],
+    }
+    for arm in ARMS:
+        relative = verdict_frame.arm_provenance_path(confirm_refs[arm]["path"])
+        provenance_path = Path(freeze_guard.REPO_ROOT) / relative
+        try:
+            provenance_payload = freeze_guard._require_committed_document(provenance_path)
+        except RuntimeError as error:
             raise ValueError(
-                f"frame_list reason row {inside[0]} appears in the confirm_1 manifest for "
-                f"{model}"
-            )
+                f"{arm} confirm_1_frame provenance {relative}: {error}") from error
+        provenance = _parse_json(provenance_payload, f"{arm} confirm_1_frame provenance")
+        verdict_frame.check_provenance(provenance, expected_provenance, arm)
+
+    grade_rows = grades.rows(GradeKey(CONFIRM_1, "h448", "strict", "off", "checks"))
+    graded_keys = {row["key"] for row in grade_rows}
+    frame_groups = verdict_frame.groups(
+        universe, record["ungradable"]["rule"], frame_rows, graded_keys)
+    placement_fields = frozenset(
+        {"key", "surah", "ayah", "start_word", "words", "gating"})
+    placements = {
+        row["key"]: row for row in frame_rows
+        if isinstance(row, dict) and set(row) == placement_fields
+    }
     for model in MODELS:
-        extra = set(items_by_model[model]) - set(placements)
-        if extra:
+        actual = set(items_by_model[model])
+        expected_keys = set(placements)
+        if actual != expected_keys:
+            missing = sorted(expected_keys - actual)
+            extra = sorted(actual - expected_keys)
             raise ValueError(
-                f"confirm_1 manifest for {model} frame holds an item the frame list does "
-                f"not: {sorted(extra)[:3]}"
+                f"frame: confirm_1 manifest for {model} does not hold exactly the frame "
+                f"placements: missing={missing[:3]} extra={extra[:3]}"
             )
     frame = {}
     for key, frame_row in placements.items():
@@ -1516,7 +1486,6 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
             "gating": frame_row["gating"],
         }
 
-    grade_rows = grades.rows(GradeKey(CONFIRM_1, "h448", "strict", "off", "checks"))
     grade_words = {(row["key"], row["word"]) for row in grade_rows}
     frame_words = {
         (key, int(word)) for key, item in frame.items() for word in item["margins"]
@@ -1528,7 +1497,12 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
 
     _check_ship_a_manifests(sites, identities, cache)
     _check_order(confirm_refs, frame_ref)
-    return {"manifests": confirm_manifests, "items": items_by_model, "frame": frame}
+    return {
+        "manifests": confirm_manifests,
+        "items": items_by_model,
+        "frame": frame,
+        "listed": frozenset(frame_groups.listed),
+    }
 
 
 def run(run_dir) -> dict:
@@ -1538,16 +1512,20 @@ def run(run_dir) -> dict:
         Path(freeze_guard.FREEZE_RECORD).read_bytes()
     ).hexdigest()
     _check_statistics(record)
+    amendments = verdict_amendments.read_amendments()
     grades = verdict_grades.read_run(run_dir, record, record_sha256)
     expected = _expected_universe(record)
-    _check_universe(grades, expected, record)
     sites = None
     confirm_1 = None
+    listed = frozenset()
     if (Path(run_dir) / verdict_sites.SITES_FILE).is_file():
         sites = verdict_sites.read_sites(run_dir, record, record_sha256)
         confirm_1 = _check_site_manifests(
             sites, record, grades, expected[CONFIRM_1])
+        listed = confirm_1["listed"]
+    _check_universe(grades, expected, record, listed=listed)
     values, unavailable = _compute_rows(grades, record, sites, confirm_1=confirm_1)
+    values.update(verdict_arm_logs.arm_lines(record))
     if sites is not None:
         _check_take_margins(sites, record)
     if sites is None:
@@ -1562,6 +1540,11 @@ def run(run_dir) -> dict:
         "schema": SCHEMA,
         "freeze_record_sha256": record_sha256,
         "statistics": record["statistics"],
+        "documents": {
+            "freeze": record["documents"],
+            "amendments": amendments,
+        },
+        "attestation": verdict_amendments.attestation(record),
         "rows": _publish(rows),
         "verdicts": _verdicts(values),
         "citations": CITATIONS,

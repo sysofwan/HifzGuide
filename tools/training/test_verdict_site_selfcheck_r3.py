@@ -32,6 +32,7 @@ import json
 import pytest
 
 from training import clean_tlog_freeze
+from training import confirm_decode
 from training import decoding
 from training import freeze_calc
 from training import verdict_readout
@@ -132,7 +133,7 @@ def test_the_frame_rule_holds_on_the_committed_base_look_manifest():
     metadata: key, (surah, ayah), gating and start_word = the smallest margins word."""
     look = verdict_readout._jsonl_rows(real.load_input("fresh_look_manifest"), compressed=False)
     frozen = {f"{r['split']}:{r['shard_file']}:{r['row']}": (
-        verdict_readout._parse_ayah(r.get("assigned_label")), r.get("stratum") == "gating")
+        confirm_decode.parse_ayah(r.get("assigned_label")), r.get("stratum") == "gating")
         for r in look}
     items = json.loads(gzip.decompress(real.load_input("dial_manifest_base_look")))["items"]
     assert len(items) == 4779

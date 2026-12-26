@@ -14,8 +14,9 @@ PER_PAIR (its catch side says it needs ``sites.json``) and CONFIRM_1_FRAME (grad
 computed in every run.
 
 **Rows that still wait, with sites or without**, are named with what they wait for:
-``HARAKA_AGREEMENT`` and ``STILL_LEARNING`` name ``metrics.jsonl`` (the arms' training logs, which
-nobody opens in this task); ``G7``, ``RESIDUE_TRIGGERS``, ``RULE_2`` .. ``RULE_5`` name ``PR 3b``.
+``G7``, ``RESIDUE_TRIGGERS``, ``RULE_2`` .. ``RULE_5`` name ``PR 3b``. (PR 3b-i computes
+``HARAKA_AGREEMENT`` and ``STILL_LEARNING`` from the arms' committed logs, with and without site
+files: ``test_verdict_readout_arm_logs.py``.)
 
 All lines are confirm.1 gating, each model's own graded words, one ``SetDraw`` over the set's
 surahs (the PR 2 draw), strict view = the model's ship file (control flag off, labels_sukun flag
@@ -81,8 +82,7 @@ UNIVERSE = o.universe_of(o.gating(fx.all_rows()[(CONFIRM, "h448", "strict", "off
 SITE_ROWS = ("G1", "G2", "X1", "X2", "S1", "S2", "S3", "S4", "A8", "FINAL_WASL", "NONE_STRATUM",
              "TASHKEEL_CELL", "PER_MARK", "PLANTS", "TAU_S_REPORTED", "OP_CLASSES")
 GRADE_ONLY = ("PER_PAIR", "CONFIRM_1_FRAME")
-WAITING = {"HARAKA_AGREEMENT": "metrics.jsonl", "STILL_LEARNING": "metrics.jsonl",
-           "G7": "PR 3b", "RESIDUE_TRIGGERS": "PR 3b", "RULE_2": "PR 3b", "RULE_3": "PR 3b",
+WAITING = {"G7": "PR 3b", "RESIDUE_TRIGGERS": "PR 3b", "RULE_2": "PR 3b", "RULE_3": "PR 3b",
            "RULE_4": "PR 3b", "RULE_5": "PR 3b"}
 OP_CLASSES = ("sub_haraka", "sub_soft", "omit_haraka", "sukun", "other")
 

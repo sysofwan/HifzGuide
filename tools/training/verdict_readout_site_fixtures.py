@@ -827,6 +827,10 @@ class Manifests:
             identity = head["models"][model]["identity"]
             self.confirm_1[model] = data.world.manifest(
                 model, identity, fingerprint(rec, "flag_tashkeel", model, ""))
+            # what ``confirm_decode`` writes beside the producer: the freeze's two pins
+            self.confirm_1[model]["pins"] = {
+                "muraja_commit": rec["pins"]["muraja_commit"],
+                "harness_binary_sha256": rec["pins"]["harness_binary_sha256"]}
             self.ship_a[model] = {"producer": ship_a_producer(model, identity)}
             margin_of = {(row["site_id"], row["intent"]): row["margin"]
                          for row in data.rows("takes", model)}
@@ -875,6 +879,36 @@ class Manifests:
         frozen = MANIFEST_INPUTS.get((kind, model))
         sha = rec["inputs"][frozen]["sha256"] if frozen else self.sha(path)
         return {"path": path, "sha256": sha}
+
+
+def arm_provenance_path(model: str) -> str:
+    """Where an arm's confirm.1 decode provenance sits: beside its manifest, named ``provenance.``
+    plus the manifest's name (so the lineage guard's ``provenance*.json`` scan covers it)."""
+    return f"{MANIFEST_DIR}/provenance.{model}.confirm_1.json"
+
+
+def basename_provenance_path(model: str) -> str:
+    """The sidecar a reader would look for if it derived the name from the manifest's BASENAME
+    rather than from the arm: ``provenance.`` plus the basename minus ``.json.gz`` / ``.json``."""
+    manifest = confirm_1_path(model)
+    directory, _, name = manifest.rpartition("/")
+    for suffix in (".json.gz", ".json"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return f"{directory}/provenance.{name}.json"
+
+
+def arm_provenance(manifests: "Manifests") -> dict:
+    """Each arm's provenance as the arm launcher writes it: a ``lineage`` manifest whose
+    ``data_slices`` hold the ``confirm_1_frame`` digests (list, base's and h448's manifests)."""
+    frame = {"list_sha256": manifests.sha(FRAME_LIST),
+             "base_manifest_sha256": manifests.sha(confirm_1_path("base")),
+             "h448_manifest_sha256": manifests.sha(confirm_1_path("h448"))}
+    return {arm: {"kind": "eval", "source": "tlog", "parents": [], "label_files": [],
+                  "data_slices": [{"role": "fresh.confirm.1"},
+                                  {"confirm_1_frame": dict(frame)}]}
+            for arm in ARMS}
 
 
 def ship_a_producer(model: str, identity: dict) -> dict:
@@ -956,7 +990,8 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
             manifest_edit=None, frame_edit=None, order: str = "base_first", tamper=(),
             remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None,
             producer_edit=None, untracked=(), resealed=(), replaced=(), checkout_edit=None,
-            grade_header_edit=None, readded=(), merge_adds=()):
+            grade_header_edit=None, readded=(), merge_adds=(), provenance_edit=None,
+            provenance_aliases: bool = False, **checkout_options):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
     ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
@@ -982,7 +1017,12 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     two branches from the same baseline, the merge keeping the header's bytes (two reachable
     additions hidden from Git's default history simplification). ``checkout_edit(files)`` edits
     the other committed files (path -> bytes, e.g. the #379 plant directory) and
-    ``grade_header_edit(header)`` the PR 2 grade header (its ``ungradable`` declarations)."""
+    ``grade_header_edit(header)`` the PR 2 grade header (its ``ungradable`` declarations).
+    ``provenance_edit(provenances)`` edits the arms' confirm.1 decode provenance (dicts by arm;
+    set one to ``None`` to leave its file out) before it is committed with the arm's manifest;
+    ``provenance_aliases`` also commits each arm's provenance under the name
+    ``basename_provenance_path`` gives (a no-op while the manifests carry their canonical
+    names); ``checkout_options`` go to ``fx.checkout`` (the amendments, the arm logs)."""
     from training import verdict_readout, verdict_sites
     from training import verdict_readout_world as world
 
@@ -1005,9 +1045,27 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
         checkout_edit(data.checkout_files)
     arms = {confirm_1_path(arm) for arm in ARMS}
     baselines = {confirm_1_path("base"), confirm_1_path("h448")}
+    # what the modes below would seal: known now, so the arms' provenance digests follow it
+    for path in (*resealed, *replaced, *readded):
+        manifests.sealed[path] = respelled(path, manifests.bytes[path])
+    provenances = arm_provenance(manifests)
+    if provenance_edit is not None:
+        provenance_edit(provenances)
+    for arm, provenance in provenances.items():
+        if provenance is not None:
+            manifests.bytes[arm_provenance_path(arm)] = _jsonl([provenance]).rstrip(b"\n") + b"\n"
+    if provenance_aliases:
+        for arm in ARMS:
+            if arm_provenance_path(arm) in manifests.bytes:
+                manifests.bytes.setdefault(
+                    basename_provenance_path(arm), manifests.bytes[arm_provenance_path(arm)])
+    arm_provenances = {arm_provenance_path(arm) for arm in ARMS} | (
+        {basename_provenance_path(arm) for arm in ARMS} if provenance_aliases else set())
     late_paths = {"base_first": arms, "arms_first": baselines, "same_commit": set(),
                   "h448_late": arms | {confirm_1_path("h448")},
                   "frame_late": arms | {FRAME_LIST}}[order]
+    late_paths = late_paths | (arm_provenances if confirm_1_path("control") in late_paths
+                               else set())
     early = {**data.checkout_files, **{p: b for p, b in manifests.bytes.items()
                                        if p not in late_paths and p not in untracked}}
     late = {p: b for p, b in manifests.bytes.items()
@@ -1017,7 +1075,8 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
         target = tmp_path / "checkout" / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(payload)
-    with signed(data.signed), fx.checkout(tmp_path, rec=rec, inputs=inputs) as (root, sha), \
+    with signed(data.signed), fx.checkout(tmp_path, rec=rec, inputs=inputs,
+                                          **checkout_options) as (root, sha), \
             pytest.MonkeyPatch.context() as patch:
         world.install(patch, whole=data.world.knobs["whole_ayah"])
         merge_adds = tuple(merge_adds)

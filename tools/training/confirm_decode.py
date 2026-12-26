@@ -92,7 +92,7 @@ def manifest_name(model: str) -> str:
     return f"{model}.confirm_1.json.gz"
 
 
-def _parse_ayah(label) -> tuple[int, int] | None:
+def parse_ayah(label) -> tuple[int, int] | None:
     """``label``'s ``(surah, ayah)`` pair, or None when it names no ayah."""
     if not isinstance(label, str):
         return None
@@ -100,30 +100,16 @@ def _parse_ayah(label) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
-def named_ayat(rule: Sequence[str]) -> frozenset[tuple[int, int]]:
-    """The ``(surah, ayah)`` pairs named by the freeze's ``ungradable.rule``.
+#: Locked ``test_verdict_readout_real_producer`` still calls the old private name.
+_parse_ayah = parse_ayah
+
+
+def rule_entries(rule: Sequence[str]) -> dict[tuple[int, int], str]:
+    """The named ``(surah, ayah)`` pairs of ``ungradable.rule``, each mapped to its entry.
 
     ``"no_ayah"`` names no pair; ``"55:17"`` and ``"90:8-10"`` name one ayah and an inclusive
     range. Anything else is refused rather than silently exempting a row.
     """
-    pairs: set[tuple[int, int]] = set()
-    for entry in rule:
-        if entry == "no_ayah":
-            continue
-        match = _AYAH_RANGE.fullmatch(str(entry).strip())
-        if match is None:
-            raise ValueError(
-                f"ungradable rule entry {entry!r} is not 'no_ayah' or surah:ayah[-ayah]")
-        surah, low = int(match.group(1)), int(match.group(2))
-        high = int(match.group(3)) if match.group(3) is not None else low
-        if high < low:
-            raise ValueError(f"ungradable rule entry {entry!r} has a reversed ayah range")
-        pairs.update((surah, ayah) for ayah in range(low, high + 1))
-    return frozenset(pairs)
-
-
-def _rule_reasons(rule: Sequence[str]) -> dict[tuple[int, int], str]:
-    """The named ``(surah, ayah)`` pairs of ``ungradable.rule``, each mapped to its entry."""
     reasons: dict[tuple[int, int], str] = {}
     for entry in rule:
         if entry == "no_ayah":
@@ -141,18 +127,23 @@ def _rule_reasons(rule: Sequence[str]) -> dict[tuple[int, int], str]:
     return reasons
 
 
+def named_ayat(rule: Sequence[str]) -> frozenset[tuple[int, int]]:
+    """The ``(surah, ayah)`` pairs named by the freeze's ``ungradable.rule``."""
+    return frozenset(rule_entries(rule))
+
+
 def _exclude_named_ayat(frame: Frame, rule: Sequence[str]) -> Frame:
     """Leave out an otherwise-kept row of a named ayah, under the rule entry that names it.
 
     A row the carve already left out keeps the carve's reason; the named rows never count
     toward the gating budget (amendment 3 C1).
     """
-    reasons = _rule_reasons(rule)
+    reasons = rule_entries(rule)
     kept = []
     removed = []
     counts: Counter[str] = Counter()
     for record in frame.rows:
-        reason = reasons.get(_parse_ayah(record.row.get("assigned_label")))
+        reason = reasons.get(parse_ayah(record.row.get("assigned_label")))
         if reason is None:
             kept.append(record)
         else:
@@ -178,7 +169,7 @@ def check_gating_budget(frame: Frame, *, gating_rows: int, rule: Sequence[str]) 
     for left in frame.left_out:
         if left.row.get("stratum") != "gating":
             continue
-        ayah = _parse_ayah(left.row.get("assigned_label"))
+        ayah = parse_ayah(left.row.get("assigned_label"))
         if ayah is None or ayah in named:
             continue
         counted += 1

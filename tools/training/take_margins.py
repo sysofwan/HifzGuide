@@ -11,7 +11,7 @@ refuses an existing ``--out`` or sibling provenance (the artifact is committed) 
 ``--out`` basename other than ``<model>.take_margins.json``, verifies the
 site list, take references and the model's frozen take manifest against the freeze record's
 digests, and checks the loaded producer against the frozen weights and decode fingerprint
-before any take is scored. It writes ``<model>.take_margins.provenance.json`` beside the
+before any take is scored. It writes ``provenance.<model>.take_margins.json`` beside the
 artifact binding the producer, inputs and artifact; the artifact itself keeps its two keys. A
 refusal after scoring removes the artifact this run published, leaving neither final file.
 
@@ -141,9 +141,9 @@ def _require_producer(model: str, producer: Mapping, record: Mapping) -> None:
 
 
 def _provenance_path(out: Path) -> Path:
-    """``<model>.take_margins.provenance.json`` beside ``<model>.take_margins.json``."""
+    """``provenance.<model>.take_margins.json`` beside ``<model>.take_margins.json``."""
     name = out.name[:-len(".json")] if out.name.endswith(".json") else out.name
-    return out.with_name(f"{name}.provenance.json")
+    return out.with_name(f"provenance.{name}.json")
 
 
 def _parents(model: str, producer: Mapping) -> list[dict]:

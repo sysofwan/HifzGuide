@@ -939,7 +939,7 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
             manifest_edit=None, frame_edit=None, order: str = "base_first", tamper=(),
             remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None,
             producer_edit=None, untracked=(), resealed=(), replaced=(), checkout_edit=None,
-            grade_header_edit=None):
+            grade_header_edit=None, readded=()):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
     ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
@@ -959,7 +959,9 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     ``untracked`` the run names its digest but the file is never committed; in ``resealed`` the
     working tree holds a respelled copy (the same content, other bytes), uncommitted, and the
     header and site files name THAT copy's digest; in ``replaced`` the respelled copy is committed
-    after the arms' manifests. ``checkout_edit(files)`` edits the other committed files (path ->
+    after the arms' manifests; in ``readded`` the committed file is deleted and the respelled
+    copy added back at the same path in a later commit (two additions of one path), and the header
+    and site files name that copy's digest. ``checkout_edit(files)`` edits the other committed files (path ->
     bytes, e.g. the #379 plant directory) and ``grade_header_edit(header)`` the PR 2 grade header
     (its ``ungradable`` declarations)."""
     from training import verdict_readout, verdict_sites
@@ -1008,6 +1010,12 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
             manifests.sealed[path] = respelled(path, manifests.bytes[path])
         if replaced:
             _commit(root, {path: manifests.sealed[path] for path in replaced}, "replacement")
+        for path in readded:
+            manifests.sealed[path] = respelled(path, manifests.bytes[path])
+            (root / path).unlink()
+            fx._git(root, "add", "-A")
+            fx._git(root, "commit", "-qm", "delete")
+            _commit(root, {path: manifests.sealed[path]}, "re-add")
         for path in resealed:
             manifests.sealed[path] = respelled(path, manifests.bytes[path])
             (root / path).write_bytes(manifests.sealed[path])

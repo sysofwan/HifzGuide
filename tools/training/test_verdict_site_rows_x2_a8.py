@@ -223,14 +223,21 @@ def test_x2_reports_each_models_own_accuracy_coverage_and_the_prior(readout):
         rows = SCORED[model]
         reached = [r for r in rows if r["reached"]]
         got = dict(value["models"][model])
-        assert set(got) == {"words", "accuracy_pts", "coverage_pts", "own_reached_accuracy_pts",
-                            "both_reached"}  # both_reached: pinned by test_verdict_site_untidy_inputs
-        got.pop("both_reached")
-        assert got == pytest.approx({
+        keys = {"words", "accuracy_pts", "coverage_pts", "own_reached_accuracy_pts",
+                "both_reached"}  # both_reached: pinned by test_verdict_site_untidy_inputs
+        expected = {
             "words": len(rows),
             "accuracy_pts": 100 * sum(r["correct"] for r in rows) / len(rows),
             "coverage_pts": 100 * len(reached) / len(rows),
-            "own_reached_accuracy_pts": 100 * sum(r["correct"] for r in reached) / len(reached)})
+            "own_reached_accuracy_pts": 100 * sum(r["correct"] for r in reached) / len(reached)}
+        if model == "labels_sukun":  # r7: its `checks` accuracy sits beside the stripped one
+            keys.add("accuracy_checks_stream")
+            checks = x2_rows(WORLD, model, "checks")
+            expected["accuracy_checks_stream"] = (
+                100 * sum(r["correct"] for r in checks) / len(checks))
+        assert set(got) == keys
+        got.pop("both_reached")
+        assert got == pytest.approx(expected)
     sites = WORLD.x2_sites()
     assert value["context_prior_accuracy_pts"] == pytest.approx(100 * sum(
         PRIORS.guess_context(site) == site.reference_vowels for site in sites.values())

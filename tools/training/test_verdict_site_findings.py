@@ -54,7 +54,8 @@ from training import verdict_sites
     (11, 20, 10, 20, 5.0, True),        # 0.55 - 0.5 = 0.05000000000000004 in binary floats
     (12, 20, 10, 20, 5.0, False),
     (1, 10, 0, 10, 10.0, True),
-    (1, 3, 0, 3, 100 / 3, False),       # a float cannot name one third exactly: stay on the safe side
+    (1, 3, 0, 3, 33.3333, False),       # one third is above 33.3333 points ...
+    (1, 3, 0, 3, 33.3334, True),        # ... and below 33.3334
     (0, 7, 0, 7, 0.0, True),
     (30, 100, 31, 100, 1.0, True)])
 def test_an_inclusive_ceiling_is_decided_in_exact_rationals(

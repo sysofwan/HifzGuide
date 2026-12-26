@@ -15,7 +15,10 @@ real git repository, ``verdict_readout_site_fixtures.readout``)
 * **A confirm.1 manifest is** ``{"producer": {"identity", "fingerprint"}, "items": [...]}``; its
   ``identity`` must be the header's model identity (``ValueError`` naming ``identity``) and its
   ``fingerprint`` the freeze's ``decode.fresh_look`` (``ValueError`` naming ``fingerprint``),
-  both compared with ``tau_s`` and ``reported_tau_s`` left out of the fingerprint. The header's
+  both compared whole: labels_sukun's fingerprint must carry ``tau_s`` (the record's 0.5) and
+  ``reported_tau_s`` (the record's list) and base, h448 and control neither, else a ``ValueError``
+  naming ``tau_s`` (stripped only to match the rest of the fingerprint, and to compare a
+  ``tau_s_words`` variant file with its manifest). The header's
   ``confirm_1_manifests[model]`` is that file; its digest must be the file's.
 * **The frame.** ``frame_list`` (header) is a committed JSONL file of ``{key, surah, ayah,
   start_word, words, gating}`` rows. All four models' manifests carry the identical frame (key,
@@ -84,6 +87,34 @@ def test_a_manifest_decoded_by_another_engine_than_the_freezes_is_refused(tmp_pa
 
     with pytest.raises(ValueError, match="fingerprint"):
         sfx.readout(tmp_path, manifest_edit=other)
+
+
+def tau_s_edit(model, change):
+    def edit(manifests):
+        change(manifests[model]["producer"]["fingerprint"])
+
+    return edit
+
+
+@pytest.mark.parametrize("case", [
+    "wrong_value", "missing_value", "wrong_reported_list", "missing_reported_list"])
+def test_labels_sukuns_manifest_must_carry_the_records_tau_s_and_reported_list(tmp_path, case):
+    change = {
+        "wrong_value": lambda fp: fp.update(tau_s=0.9),
+        "missing_value": lambda fp: fp.pop("tau_s"),
+        "wrong_reported_list": lambda fp: fp.update(reported_tau_s=[0.1]),
+        "missing_reported_list": lambda fp: fp.pop("reported_tau_s"),
+    }[case]
+    with pytest.raises(ValueError, match="tau_s"):
+        sfx.readout(tmp_path, manifest_edit=tau_s_edit("labels_sukun", change))
+
+
+@pytest.mark.parametrize(("model", "stray"), [
+    ("base", {"tau_s": 0.5}), ("h448", {"tau_s": 0.5}), ("control", {"tau_s": 0.5}),
+    ("control", {"reported_tau_s": [0.1, 0.9]})])
+def test_a_manifest_of_a_model_without_the_dial_must_carry_no_tau_s(tmp_path, model, stray):
+    with pytest.raises(ValueError, match="tau_s"):
+        sfx.readout(tmp_path, manifest_edit=tau_s_edit(model, lambda fp: fp.update(stray)))
 
 
 def test_a_header_digest_that_is_not_the_manifests_is_refused(tmp_path):

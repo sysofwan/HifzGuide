@@ -1171,14 +1171,41 @@ def _check_take_margins(sites, record: dict) -> None:
             )
 
 
+def _tree_has_path(commit: str, path: str) -> bool:
+    result = subprocess.run(
+        ["git", "-C", str(freeze_guard.REPO_ROOT), "cat-file", "-e", f"{commit}:{path}"],
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
+def _commit_parents(commit: str) -> list[str]:
+    result = subprocess.run(
+        ["git", "-C", str(freeze_guard.REPO_ROOT), "rev-list", "--parents", "-n", "1", commit],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise ValueError(f"ancestor: cannot read the parents of commit {commit[:12]}")
+    return result.stdout.split()[1:]
+
+
 def _added_commit(path: str) -> str:
     result = subprocess.run(
         ["git", "-C", str(freeze_guard.REPO_ROOT), "--literal-pathspecs", "log",
-         "--full-history", "--no-renames", "--diff-filter=A", "--format=%H", "--", path],
+         "--full-history", "--format=%H", "--", path],
         capture_output=True, text=True,
     )
-    commits = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    if result.returncode != 0 or not commits:
+    candidates = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if result.returncode != 0:
+        raise ValueError(
+            f"ancestor: cannot find the commit that added the confirm_1 manifest {path}"
+        )
+    commits = [
+        commit for commit in candidates
+        if _tree_has_path(commit, path)
+        and all(not _tree_has_path(parent, path) for parent in _commit_parents(commit))
+    ]
+    if not commits:
         raise ValueError(
             f"ancestor: cannot find the commit that added the confirm_1 manifest {path}"
         )

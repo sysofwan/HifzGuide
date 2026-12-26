@@ -887,6 +887,18 @@ def arm_provenance_path(model: str) -> str:
     return f"{MANIFEST_DIR}/provenance.{model}.confirm_1.json"
 
 
+def basename_provenance_path(model: str) -> str:
+    """The sidecar a reader would look for if it derived the name from the manifest's BASENAME
+    rather than from the arm: ``provenance.`` plus the basename minus ``.json.gz`` / ``.json``."""
+    manifest = confirm_1_path(model)
+    directory, _, name = manifest.rpartition("/")
+    for suffix in (".json.gz", ".json"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return f"{directory}/provenance.{name}.json"
+
+
 def arm_provenance(manifests: "Manifests") -> dict:
     """Each arm's provenance as the arm launcher writes it: a ``lineage`` manifest whose
     ``data_slices`` hold the ``confirm_1_frame`` digests (list, base's and h448's manifests)."""
@@ -979,7 +991,7 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
             remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None,
             producer_edit=None, untracked=(), resealed=(), replaced=(), checkout_edit=None,
             grade_header_edit=None, readded=(), merge_adds=(), provenance_edit=None,
-            **checkout_options):
+            provenance_aliases: bool = False, **checkout_options):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
     ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
@@ -1008,7 +1020,9 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     ``grade_header_edit(header)`` the PR 2 grade header (its ``ungradable`` declarations).
     ``provenance_edit(provenances)`` edits the arms' confirm.1 decode provenance (dicts by arm;
     set one to ``None`` to leave its file out) before it is committed with the arm's manifest;
-    ``checkout_options`` go to ``fx.checkout`` (the amendments, the arm logs)."""
+    ``provenance_aliases`` also commits each arm's provenance under the name
+    ``basename_provenance_path`` gives (a no-op while the manifests carry their canonical
+    names); ``checkout_options`` go to ``fx.checkout`` (the amendments, the arm logs)."""
     from training import verdict_readout, verdict_sites
     from training import verdict_readout_world as world
 
@@ -1040,7 +1054,13 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     for arm, provenance in provenances.items():
         if provenance is not None:
             manifests.bytes[arm_provenance_path(arm)] = _jsonl([provenance]).rstrip(b"\n") + b"\n"
-    arm_provenances = {arm_provenance_path(arm) for arm in ARMS}
+    if provenance_aliases:
+        for arm in ARMS:
+            if arm_provenance_path(arm) in manifests.bytes:
+                manifests.bytes.setdefault(
+                    basename_provenance_path(arm), manifests.bytes[arm_provenance_path(arm)])
+    arm_provenances = {arm_provenance_path(arm) for arm in ARMS} | (
+        {basename_provenance_path(arm) for arm in ARMS} if provenance_aliases else set())
     late_paths = {"base_first": arms, "arms_first": baselines, "same_commit": set(),
                   "h448_late": arms | {confirm_1_path("h448")},
                   "frame_late": arms | {FRAME_LIST}}[order]

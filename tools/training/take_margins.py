@@ -7,11 +7,13 @@ drop takes included (the app grades every take against the mushaf).
 
 A WAV that is not the manifest's, a site with no reference, a take that cannot be aligned or a
 non-finite margin is a ``ValueError`` naming the take: no item is dropped or padded. ``main``
-refuses an existing ``--out`` or sibling provenance (the artifact is committed), verifies the
+refuses an existing ``--out`` or sibling provenance (the artifact is committed) and any
+``--out`` basename other than ``<model>.take_margins.json``, verifies the
 site list, take references and the model's frozen take manifest against the freeze record's
 digests, and checks the loaded producer against the frozen weights and decode fingerprint
 before any take is scored. It writes ``<model>.take_margins.provenance.json`` beside the
-artifact binding the producer, inputs and artifact; the artifact itself keeps its two keys.
+artifact binding the producer, inputs and artifact; the artifact itself keeps its two keys. A
+refusal after scoring removes the artifact this run published, leaving neither final file.
 
 Usage (from ``tools/``)::
 
@@ -229,6 +231,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="the checkout holding the committed sites and take references")
     args = parser.parse_args(argv)
     out = Path(args.out)
+    expected_name = f"{args.model}.take_margins.json"
+    if out.name != expected_name:
+        raise ValueError(
+            f"--out basename {out.name!r} is not {expected_name!r} for model {args.model!r}")
     provenance_path = _provenance_path(out)
     for path in (out, provenance_path):
         if path.exists() or path.is_symlink():
@@ -251,19 +257,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     write_take_margins(artifact, out)
     sites_path = repo / SPECS["deliberate_sites"]
     references_path = repo / SPECS["deliberate_take_references"]
-    lineage.write_provenance(
-        provenance_path.parent, kind="eval", source="deliberate_takes",
-        parents=_parents(args.model, producer),
-        data_slices=[
-            {"producer": dict(producer)},
-            {"input": f"deliberate_decodes_{args.model}", "path": str(Path(args.manifest)),
-             "sha256": manifest_digest},
-            {"input": "deliberate_sites", "path": str(sites_path),
-             "sha256": hashlib.sha256(data["deliberate_sites"]).hexdigest()},
-            {"input": "deliberate_take_references", "path": str(references_path),
-             "sha256": hashlib.sha256(data["deliberate_take_references"]).hexdigest()},
-        ],
-        label_files=[out], filename=provenance_path.name, repo=repo)
+    try:
+        lineage.write_provenance(
+            provenance_path.parent, kind="eval", source="deliberate_takes",
+            parents=_parents(args.model, producer),
+            data_slices=[
+                {"producer": dict(producer)},
+                {"input": f"deliberate_decodes_{args.model}", "path": str(Path(args.manifest)),
+                 "sha256": manifest_digest},
+                {"input": "deliberate_sites", "path": str(sites_path),
+                 "sha256": hashlib.sha256(data["deliberate_sites"]).hexdigest()},
+                {"input": "deliberate_take_references", "path": str(references_path),
+                 "sha256": hashlib.sha256(data["deliberate_take_references"]).hexdigest()},
+            ],
+            label_files=[out], filename=provenance_path.name, repo=repo)
+    except BaseException:
+        out.unlink(missing_ok=True)
+        provenance_path.unlink(missing_ok=True)
+        raise
     return 0
 
 

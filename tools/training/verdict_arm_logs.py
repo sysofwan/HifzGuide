@@ -2,7 +2,8 @@
 
 The logs are ``tools/training/arm_runs/<arm>/metrics.jsonl``, pinned by SHA-256 and read as
 committed, unmodified files.  A logged row is a training row (it carries ``total``); evaluation
-rows (no ``total``) are ignored.  Exact arithmetic uses each JSON number's shortest decimal text.
+rows (no ``total``) are ignored.  Decimal tokens are decoded losslessly and the arithmetic is
+exact on those decimals.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import hashlib
 import json
 import math
 from collections.abc import Iterable, Mapping
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -45,11 +47,14 @@ def windows(registered_steps: int) -> tuple[tuple[int, int], tuple[int, int]]:
     )
 
 
-def _number(value, label: str) -> Fraction:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+def _exact(value, label: str) -> Fraction:
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"{label} {value!r} is not finite")
+        return Fraction(value)
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)):
         raise ValueError(f"{label} {value!r} is not a finite number")
-    if not math.isfinite(value):
-        raise ValueError(f"{label} {value!r} is not finite")
     return Fraction(str(value))
 
 
@@ -87,7 +92,7 @@ def still_learning(rows: Iterable[Mapping], registered_steps: int,
                 raise ValueError(f"missing logged row for step {step} in the kl_tlog window")
             if "kl_tlog" not in row:
                 raise ValueError(f"step {step} carries no kl_tlog")
-            values.append(_number(row["kl_tlog"], f"step {step} kl_tlog"))
+            values.append(_exact(row["kl_tlog"], f"step {step} kl_tlog"))
         mean = sum(values, Fraction(0)) / len(values)
         return {"window": [lo, hi], "rows": len(steps), "mean": float(mean)}, mean
 
@@ -106,9 +111,7 @@ def still_learning(rows: Iterable[Mapping], registered_steps: int,
 
 
 def _share(value, step: int, key: str) -> Fraction:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError(f"haraka: step {step} {key} {value!r} is not a finite share")
-    return Fraction(str(value))
+    return _exact(value, f"haraka: step {step} {key}")
 
 
 def _block(selected: list[tuple[int, Mapping]], window: list[int]) -> dict:
@@ -212,7 +215,7 @@ def read_log(arm: str) -> list[dict]:
         if not line.strip():
             continue
         try:
-            rows.append(json.loads(line))
+            rows.append(json.loads(line, parse_float=Decimal))
         except json.JSONDecodeError as error:
             raise ValueError(f"{relative} line {number}: cannot parse JSON: {error}") from error
     return rows

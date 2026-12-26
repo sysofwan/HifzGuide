@@ -1278,6 +1278,14 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
         raise ValueError(
             f"confirm_1_manifests must name exactly {MODELS}, got {confirm_refs!r}"
         )
+    for arm in ARMS:
+        basename = Path(confirm_refs[arm]["path"]).name
+        canonical = (f"{arm}.confirm_1.json", f"{arm}.confirm_1.json.gz")
+        if basename not in canonical:
+            raise ValueError(
+                f"confirm_1_manifests[{arm}] path {confirm_refs[arm]['path']!r} must be "
+                f"named {canonical[0]} or {canonical[1]}"
+            )
     cache: dict = {}
 
     def payload_for(ref: dict, what: str) -> bytes:

@@ -43,6 +43,7 @@ DECODE_CALLS = ("Decoder.load", "Decoder", "load_student_from_checkpoint", "load
 MUST_GUARD = (
     "tadabur/truth_panel_xcheck.py",    # the #340 truth panel, h448 or any --checkpoint
     "training/confidence_dial_fresh.py",  # fresh.look
+    "training/confirm_decode.py",       # fresh.confirm.1: base and h448 only (#410, PR A)
     "training/take_decode.py",          # deliberate takes (#409): base and h448 now, arms in #410
     "training/nonpro_decode.py",        # qdat (and the other non-professional corpora)
     "training/aug_readout_decode.py",   # qdat among #95's readout sets
@@ -307,6 +308,17 @@ def test_pool_stream_decodes_the_ship_a_clips_under_that_name():
         if keyword.arg == "evaluation_set" and isinstance(keyword.value, ast.Constant)
     }
     assert names == {"ship_a_clips"}
+
+
+def test_the_confirm_1_producer_decodes_under_that_name_and_no_other():
+    """#410's first PR decodes the sealed verdict slice for the two baselines; its one loader
+    names ``fresh.confirm.1`` (the guard then needs the committed freeze, even for a baseline)."""
+    names = {
+        keyword.value.value
+        for call in decode_calls()["training/confirm_decode.py"] for keyword in call.keywords
+        if keyword.arg == "evaluation_set" and isinstance(keyword.value, ast.Constant)
+    }
+    assert names == {"fresh.confirm.1"}
 
 
 def _non_evaluation_names(tree: ast.AST) -> list[int]:

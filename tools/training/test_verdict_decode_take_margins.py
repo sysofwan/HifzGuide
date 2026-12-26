@@ -43,7 +43,7 @@ import soundfile as sf
 
 from tadabur import tlog_ident
 from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, PHONEME_CHAR_TO_ID
-from training import freeze_inputs, take_decode, take_margins, truth_baseline
+from training import freeze_guard, freeze_inputs, take_decode, take_margins, truth_baseline
 from training.confidence_dial import word_margins
 
 SPECS = {spec.name: spec.path for spec in freeze_inputs.INPUT_SPECS}
@@ -234,6 +234,12 @@ def test_main_loads_through_the_guarded_take_decode_loader(world, tmp_path, monk
         return world.decoder()
 
     monkeypatch.setattr(take_decode, "load_decoder", load)
+    # ``main`` checks the sites and references against the freeze (selfcheck r1 S1.4); the
+    # synthetic repo's own digests stand in for the freeze's.
+    record = {"inputs": {name: {"path": SPECS[name], "sha256": _sha(
+        (world.repo / SPECS[name]).read_bytes())}
+        for name in ("deliberate_sites", "deliberate_take_references")}}
+    monkeypatch.setattr(freeze_guard, "_validated_freeze", lambda: record)
     out = tmp_path / "out" / f"{model}.take_margins.json"
     take_margins.main(["--model", model, "--manifest", str(world.manifest),
                        "--audio-dir", str(world.audio), "--repo", str(world.repo),

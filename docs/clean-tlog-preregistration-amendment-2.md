@@ -115,12 +115,28 @@ parent.
 - The freeze's power product leaves out X2 and G7, so 0.549 stands.
 - `docs/x2-sizing.md` projects the old rule. It is the evidence for B1, not a rule.
 
+**"Opened" and the exclusion reads of B4.** Three places say fresh.confirm.1 was not opened before the freeze:
+- parent acceptance criteria: "Freeze (§6) committed before any arm is decoded on an evaluation set and before
+  fresh.confirm.1 is opened.";
+- amendment 1 A5, condition 3: "and fresh.confirm.1 has not been opened.";
+- the freeze record: `preconditions.fresh_confirm_1_not_opened: true`.
+
+Read literally, they are not exact: B4's exclusion reads parsed the manifest file. No one listened to, decoded or
+scored a fresh.confirm.1 row. None of the three is edited, and this amendment does not rule that they hold as written.
+The owner is asked on #348 which meaning applies, and the answer is recorded there before the readout runs. The readout
+prints the attestation with this disclosure beside it.
+
 **How the readout applies it.**
 - The freeze files stay byte-identical, and the readout reads them as they are.
 - It applies B1–B3 in code.
 - A file cannot carry its own digest. The SHA-256 of this file as merged is posted on #348 at the merge. The readout
   pins that value, reports it beside the freeze's `documents` digests, and refuses to run if the committed file
   differs.
+
+**Before the next step.** Until this amendment is merged on `main`:
+- #410 decodes no arm, on any evaluation set. The freeze guard does not check for this amendment, so whoever launches
+  #410 checks it.
+- Nobody opens an arm's `metrics.jsonl`. The one earlier read (B4) cannot be undone. It is disclosed, not excused.
 
 ## B6. What does not change
 

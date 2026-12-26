@@ -1173,8 +1173,8 @@ def _check_take_margins(sites, record: dict) -> None:
 
 def _added_commit(path: str) -> str:
     result = subprocess.run(
-        ["git", "-C", str(freeze_guard.REPO_ROOT), "log", "--diff-filter=A",
-         "--format=%H", "--", path],
+        ["git", "-C", str(freeze_guard.REPO_ROOT), "--literal-pathspecs", "log",
+         "--full-history", "--no-renames", "--diff-filter=A", "--format=%H", "--", path],
         capture_output=True, text=True,
     )
     commits = [line.strip() for line in result.stdout.splitlines() if line.strip()]
@@ -1254,6 +1254,13 @@ def _check_order(confirm_refs: dict, frame_ref: dict) -> None:
                 f"ancestor: the {arm} confirm_1 manifest changed after its adding commit "
                 f"{arm_commit[:12]}"
             )
+
+
+def _positive_frame_int(row: dict, field: str, key: str) -> int:
+    value = row[field]
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"frame item {key} {field} {value!r} is not a positive integer")
+    return value
 
 
 def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
@@ -1423,10 +1430,8 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
         base_margins = items_by_model["base"][key].get("margins")
         if not isinstance(base_margins, dict):
             raise ValueError(f"frame item {key} has no margins")
-        start_word = int(frame_row["start_word"])
-        words = int(frame_row["words"])
-        if words <= 0:
-            raise ValueError(f"frame item {key} words {frame_row['words']!r} is not positive")
+        start_word = _positive_frame_int(frame_row, "start_word", key)
+        words = _positive_frame_int(frame_row, "words", key)
         expected_words = {str(word) for word in range(start_word, start_word + words)}
         for model in MODELS:
             item = items_by_model[model][key]
@@ -1473,7 +1478,7 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
                 f"confirm.1 manifest's {frozen_item['gating']!r}"
             )
         if (not base_margins
-                or int(frame_row["start_word"]) != min(int(word) for word in base_margins)):
+                or start_word != min(int(word) for word in base_margins)):
             raise ValueError(
                 f"frame item {key} start_word {frame_row['start_word']!r} is not the "
                 f"smallest margins word"

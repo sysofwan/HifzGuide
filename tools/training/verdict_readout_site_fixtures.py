@@ -934,12 +934,29 @@ def _commit(root: Path, files: dict[str, bytes], message: str) -> None:
     fx._git(root, "commit", "-qm", message)
 
 
+def _merge_added(root: Path, path: str, canonical: bytes, other: bytes) -> None:
+    """Add ``path`` independently on two branches from HEAD, merging to ``canonical``."""
+    fx._git(root, "checkout", "-qb", "merge-other")
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(other)
+    fx._git(root, "add", "-A")
+    fx._git(root, "commit", "-qm", f"add {path} on another branch")
+    fx._git(root, "checkout", "-q", "-")
+    target.write_bytes(canonical)
+    fx._git(root, "add", "-A")
+    fx._git(root, "commit", "-qm", f"add {path}")
+    fx._git(root, "merge", "--no-ff", "--no-commit", "-X", "ours", "merge-other")
+    fx._git(root, "commit", "-qm", f"merge {path}")
+    fx._git(root, "branch", "-q", "-D", "merge-other")
+
+
 def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=None,
             header_edit=None, input_edit=None, signed_edit=None, sites: bool = True,
             manifest_edit=None, frame_edit=None, order: str = "base_first", tamper=(),
             remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None,
             producer_edit=None, untracked=(), resealed=(), replaced=(), checkout_edit=None,
-            grade_header_edit=None, readded=()):
+            grade_header_edit=None, readded=(), merge_adds=()):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
     ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
@@ -961,9 +978,11 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     header and site files name THAT copy's digest; in ``replaced`` the respelled copy is committed
     after the arms' manifests; in ``readded`` the committed file is deleted and the respelled
     copy added back at the same path in a later commit (two additions of one path), and the header
-    and site files name that copy's digest. ``checkout_edit(files)`` edits the other committed files (path ->
-    bytes, e.g. the #379 plant directory) and ``grade_header_edit(header)`` the PR 2 grade header
-    (its ``ungradable`` declarations)."""
+    and site files name that copy's digest; in ``merge_adds`` the path is added independently on
+    two branches from the same baseline, the merge keeping the header's bytes (two reachable
+    additions hidden from Git's default history simplification). ``checkout_edit(files)`` edits
+    the other committed files (path -> bytes, e.g. the #379 plant directory) and
+    ``grade_header_edit(header)`` the PR 2 grade header (its ``ungradable`` declarations)."""
     from training import verdict_readout, verdict_sites
     from training import verdict_readout_world as world
 
@@ -1001,8 +1020,17 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     with signed(data.signed), fx.checkout(tmp_path, rec=rec, inputs=inputs) as (root, sha), \
             pytest.MonkeyPatch.context() as patch:
         world.install(patch, whole=data.world.knobs["whole_ayah"])
-        if late:
-            _commit(root, late, "confirm.1 decodes")
+        merge_adds = tuple(merge_adds)
+        if any(path not in late for path in merge_adds):
+            raise ValueError("merge_adds must name late committed files")
+        normal_late = {p: b for p, b in late.items() if p not in merge_adds}
+        if normal_late:
+            _commit(root, normal_late, "confirm.1 decodes")
+        for path in merge_adds:
+            other = respelled(path, late[path])
+            if other == late[path]:
+                other = late[path] + b"\n"
+            _merge_added(root, path, late[path], other)
         for path in untracked:
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_bytes(manifests.bytes[path])

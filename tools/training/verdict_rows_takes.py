@@ -78,6 +78,10 @@ def _registered_sites(record, deliberate, load_input) -> tuple[list[str], list[s
 
 def values(record, sites: Sites, load_input) -> dict:
     deliberate = _jsonl(load_input("deliberate_sites"))
+    prescribed = {
+        row["site_id"]: row["prescribed"]
+        for row in _jsonl(load_input("deliberate_take_references"))
+    }
     mid_sites, final_sites = _registered_sites(record, deliberate, load_input)
     mid_universe = sorted(set(mid_sites))
     expected_pairs = {
@@ -100,7 +104,6 @@ def values(record, sites: Sites, load_input) -> dict:
                 f"takes file {tuple(key)} does not hold exactly the kept takes of the site "
                 f"list: missing={missing[:5]} extra={extra[:5]}"
             )
-        by_site_row = {}
         for row in rows:
             expected_stratum = strata.get(row["site_id"])
             if row["stratum"] != expected_stratum:
@@ -108,12 +111,12 @@ def values(record, sites: Sites, load_input) -> dict:
                     f"takes file {tuple(key)} site {row['site_id']} stratum "
                     f"{row['stratum']!r} is not the frozen site's {expected_stratum!r}"
                 )
-            by_site_row.setdefault(row["site_id"], {})[row["intent"]] = row
-        for site_id, intents in by_site_row.items():
-            if intents["correct"]["prescribed"] != intents["drop"]["prescribed"]:
+            expected_prescribed = prescribed.get(row["site_id"])
+            if row["prescribed"] != expected_prescribed:
                 raise ValueError(
-                    f"takes file {tuple(key)} site {site_id} prescribed mark differs "
-                    f"between its two takes"
+                    f"takes file {tuple(key)} site {row['site_id']} prescribed "
+                    f"{row['prescribed']!r} is not the frozen reference's "
+                    f"{expected_prescribed!r}"
                 )
 
     draw = verdict_stats.SetDraw(mid_universe)

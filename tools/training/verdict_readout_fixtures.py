@@ -438,7 +438,8 @@ def write(run_dir: Path, rec: dict, record_sha256: str, *, edit=None, header_edi
 @contextlib.contextmanager
 def checkout(tmp_path: Path, *, rec: dict | None = None, state: str = "committed",
              inputs: dict[str, bytes] | None = None, amendments: dict | None = None,
-             amendment_tamper=(), amendment_uncommitted=(), arm_logs: dict | None = None, arm_log_pins: dict | None = None,
+             amendment_tamper=(), amendment_uncommitted=(), arm_logs: dict | None = None,
+             arm_log_pins: dict | None = None,
              arm_log_uncommitted=(), run_configs: dict | None = None):
     """A throwaway checkout the freeze guard is pointed at, yielding ``(root, record_sha256)``.
 

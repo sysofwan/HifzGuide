@@ -317,7 +317,7 @@ def _expected_universe(record: dict) -> dict[str, dict[str, dict]]:
     expected: dict[str, dict[str, dict]] = {CONFIRM_1: {}, QDAT: {}}
     for row in manifest:
         key = f"{row['split']}:{row['shard_file']}:{row['row']}"
-        ayah = confirm_decode._parse_ayah(row.get("assigned_label"))
+        ayah = confirm_decode.parse_ayah(row.get("assigned_label"))
         expected[CONFIRM_1][key] = {
             "cluster": ayah[0] if ayah is not None else None,
             "gating": row.get("stratum") == "gating",
@@ -327,7 +327,7 @@ def _expected_universe(record: dict) -> dict[str, dict[str, dict]]:
         expected[QDAT][row["key"]] = {
             "cluster": row["reciter"],
             "gating": True,
-            "ayah": confirm_decode._parse_ayah(row.get("surah_ayah")),
+            "ayah": confirm_decode.parse_ayah(row.get("surah_ayah")),
         }
     return expected
 

@@ -47,10 +47,6 @@ class Rule:
     entries: Mapping[tuple[int, int], str]
     no_ayah: bool
 
-    @property
-    def reasons(self) -> frozenset[str]:
-        return frozenset(self.entries.values())
-
 
 @dataclass(frozen=True)
 class Groups:
@@ -63,7 +59,7 @@ class Groups:
 
 def parse_rule(rule: Sequence[str]) -> Rule:
     """Parse the freeze's ``ungradable.rule`` with ``confirm_decode``'s parser."""
-    entries = confirm_decode._rule_reasons(rule)
+    entries = confirm_decode.rule_entries(rule)
     return Rule(confirm_decode.named_ayat(rule), entries, "no_ayah" in rule)
 
 
@@ -116,17 +112,10 @@ def groups(universe: Mapping[str, Mapping], rule: Sequence[str],
             reason = row["reason"]
             if not isinstance(reason, str):
                 _refuse(f"list reason for {key!r} is not a string")
-            if reason in LISTED_REASONS:
-                pass
-            elif reason == "no_ayah":
-                if not (parsed_rule.no_ayah and ayah is None):
-                    _refuse(f"list reason 'no_ayah' does not cover {key!r}")
-            elif reason in parsed_rule.reasons:
-                if parsed_rule.entries.get(ayah) != reason:
-                    _refuse(f"list reason {reason!r} does not cover {key!r}")
-            else:
-                _refuse(f"unknown list reason {reason!r} for {key!r}")
             if covers(parsed_rule, ayah):
+                if reason not in LISTED_REASONS and not reason_matches(
+                        parsed_rule, reason, ayah):
+                    _refuse(f"list reason {reason!r} does not cover {key!r}")
                 if key in graded:
                     _refuse(f"rule row {key!r} is graded")
                 rule_keys.add(key)

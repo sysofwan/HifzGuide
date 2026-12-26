@@ -83,7 +83,7 @@ def test_a_manifest_that_belongs_to_another_model_is_refused(tmp_path):
 
 def test_a_manifest_decoded_by_another_engine_than_the_freezes_is_refused(tmp_path):
     def other(manifests):
-        manifests["control"]["producer"]["fingerprint"]["batch_size"] = 99
+        manifests["control"]["producer"]["fingerprints"]["checks"]["batch_size"] = 99
 
     with pytest.raises(ValueError, match="fingerprint"):
         sfx.readout(tmp_path, manifest_edit=other)
@@ -91,7 +91,7 @@ def test_a_manifest_decoded_by_another_engine_than_the_freezes_is_refused(tmp_pa
 
 def tau_s_edit(model, change):
     def edit(manifests):
-        change(manifests[model]["producer"]["fingerprint"])
+        change(manifests[model]["producer"]["fingerprints"]["checks"])
 
     return edit
 

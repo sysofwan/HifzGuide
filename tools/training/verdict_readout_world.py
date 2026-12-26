@@ -391,7 +391,32 @@ class World:
                      "checks": checks_of(self.decode(row["key"], model, variant=f"tau_s={tau}"))}
                     for tau in sorted(TAUS, key=float)]
             items.append(item)
-        return {"producer": {"identity": identity, "fingerprint": fingerprint}, "items": items}
+        return {"producer": producer_block(model, identity, fingerprint), "items": items}
+
+
+#: The hub reference of the base model, as the committed producer blocks name it.
+BASE_MODEL_REF = "obadx/muaalem-model-v3_2"
+
+
+def producer_block(model: str, identity: dict, checks: dict) -> dict:
+    """A decode manifest's producer block with the keys and value types of the committed ones
+    (``confidence_dial_produce.producer_record``): ``model``, ``model_ref``, ``identity`` (a hub
+    revision for base, a checkpoint digest for the rest) and ``fingerprints`` with the ``checks``
+    decode and the ``posteriors`` decode, both carrying the decoder's ``model`` and ``policy`` on
+    top of the freeze record's five fields. ``identity`` is the header's model identity;
+    ``checks`` the record's decode fingerprint (labels_sukun's with its tau_s fields)."""
+    if model == "base":
+        ref, real = BASE_MODEL_REF, {"hub_revision": identity.get("revision")}
+        loaded = f"{ref}@{identity.get('revision')}"
+    else:
+        ref = f"/root/repos/HifzGuide/tools/runs/{model}/checkpoint.pt"
+        real, loaded = {"checkpoint_sha256": identity.get("sha256")}, ref
+    decoder = {"model": loaded, "policy": "fp32-features-v1"}
+    posteriors = {name: value for name, value in checks.items()
+                  if name not in ("tau_s", "reported_tau_s")}
+    return {"model": model, "model_ref": ref, "identity": {**real, "model_ref": ref},
+            "fingerprints": {"checks": {**checks, **decoder},
+                             "posteriors": {**posteriors, **decoder, "mode": "whole-spans"}}}
 
 
 def manifest_bytes(manifest: dict) -> bytes:

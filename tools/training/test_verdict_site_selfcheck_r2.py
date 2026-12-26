@@ -323,7 +323,7 @@ def test_a_non_frozen_manifest_of_another_model_is_refused(tmp_path, kind, model
 
 @pytest.mark.parametrize(("kind", "model"), MANIFEST_CASES)
 def test_a_non_frozen_manifest_of_another_engine_is_refused(tmp_path, kind, model):
-    change = edit_producer(kind, model, lambda p: p["fingerprint"].update(mode="wrong-engine"))
+    change = edit_producer(kind, model, lambda p: p["fingerprints"]["checks"].update(mode="wrong-engine"))
     with pytest.raises(ValueError, match="fingerprint"):
         sfx.readout(tmp_path, producer_edit=change)
 
@@ -333,10 +333,10 @@ def test_a_non_frozen_manifest_of_another_engine_is_refused(tmp_path, kind, mode
     ("takes", "control", "tau_s_stray"), ("plants", "control", "reported_stray")])
 def test_a_non_frozen_manifest_binds_tau_s_like_the_confirm_1_ones(tmp_path, kind, model, defect):
     change = {
-        "tau_s_missing": lambda p: p["fingerprint"].pop("tau_s"),
-        "tau_s_wrong": lambda p: p["fingerprint"].update(tau_s=0.9),
-        "tau_s_stray": lambda p: p["fingerprint"].update(tau_s=0.5),
-        "reported_stray": lambda p: p["fingerprint"].update(reported_tau_s=[0.1, 0.9]),
+        "tau_s_missing": lambda p: p["fingerprints"]["checks"].pop("tau_s"),
+        "tau_s_wrong": lambda p: p["fingerprints"]["checks"].update(tau_s=0.9),
+        "tau_s_stray": lambda p: p["fingerprints"]["checks"].update(tau_s=0.5),
+        "reported_stray": lambda p: p["fingerprints"]["checks"].update(reported_tau_s=[0.1, 0.9]),
     }[defect]
     with pytest.raises(ValueError, match="tau_s"):
         sfx.readout(tmp_path, producer_edit=edit_producer(kind, model, change))

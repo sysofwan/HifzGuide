@@ -853,8 +853,8 @@ class Manifests:
                 continue
             if (kind, model) in MANIFEST_INPUTS or path in self.bytes:
                 continue
-            producer = {"identity": head["models"][model]["identity"],
-                        "fingerprint": fingerprint(rec, kind, model, "")}
+            producer = world.producer_block(model, head["models"][model]["identity"],
+                                            fingerprint(rec, kind, model, ""))
             manifest = {"producer": producer}
             if kind == "takes":
                 manifest["items"] = data.take_items

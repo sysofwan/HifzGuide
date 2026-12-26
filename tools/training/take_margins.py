@@ -29,12 +29,14 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from tadabur import tlog_ident
 from tadabur.recording import decode_take, require_16_khz_mono_wav
-from tadabur.tlog_index import write_bytes
+from tadabur.tlog_index import repo_relative, write_bytes, write_json
 from training import freeze_calc, freeze_guard, freeze_inputs, lineage, take_decode, truth_baseline
 from training.confidence_dial import word_margins
 from training.confidence_dial_produce import producer_record
@@ -208,13 +210,49 @@ def take_margins(decoder, *, manifest_path: Path, repo: Path, audio_dir: Path) -
                          references_bytes=data["deliberate_take_references"])
 
 
+def _artifact_bytes(artifact: Mapping) -> bytes:
+    """``artifact`` as deterministic JSON; a non-finite margin is refused unwritten."""
+    payload = json.dumps(dict(artifact), ensure_ascii=False, sort_keys=True, indent=1,
+                          allow_nan=False) + "\n"
+    return payload.encode("utf-8")
+
+
 def write_take_margins(artifact: Mapping, path: Path) -> Path:
     """Write ``artifact`` as deterministic JSON; a non-finite margin is refused unwritten."""
     path = Path(path)
-    payload = json.dumps(dict(artifact), ensure_ascii=False, sort_keys=True, indent=1,
-                          allow_nan=False) + "\n"
-    write_bytes(path, payload.encode("utf-8"))
+    write_bytes(path, _artifact_bytes(artifact))
     return path
+
+
+def _provenance_manifest(*, model: str, producer: Mapping, manifest_path: Path,
+                         manifest_digest: str, sites_path: Path, sites_digest: str,
+                         references_path: Path, references_digest: str, artifact_path: Path,
+                         artifact_digest: str, repo: Path) -> dict:
+    """The eval provenance for the artifact, matching :func:`lineage.write_provenance`."""
+    manifest = {
+        "kind": "eval",
+        "source": "deliberate_takes",
+        "parents": [dict(parent) for parent in _parents(model, producer)],
+        "data_slices": [
+            {"producer": dict(producer)},
+            {"input": f"deliberate_decodes_{model}", "path": str(Path(manifest_path)),
+             "sha256": manifest_digest},
+            {"input": "deliberate_sites", "path": str(sites_path),
+             "sha256": sites_digest},
+            {"input": "deliberate_take_references", "path": str(references_path),
+             "sha256": references_digest},
+        ],
+        "label_files": [{"path": repo_relative(artifact_path, repo),
+                         "sha256": artifact_digest}],
+    }
+    lineage.require_clean(manifest)
+    return manifest
+
+
+def _publish(source: Path, destination: Path, created: list[Path]) -> None:
+    """Create ``destination`` from ``source`` without replacing an existing file."""
+    os.link(source, destination)
+    created.append(destination)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -254,27 +292,32 @@ def main(argv: Sequence[str] | None = None) -> int:
                              sites_bytes=data["deliberate_sites"],
                              references_bytes=data["deliberate_take_references"],
                              manifest_bytes=manifest_bytes)
-    write_take_margins(artifact, out)
+    artifact_bytes = _artifact_bytes(artifact)
+    artifact_digest = hashlib.sha256(artifact_bytes).hexdigest()
     sites_path = repo / SPECS["deliberate_sites"]
     references_path = repo / SPECS["deliberate_take_references"]
-    try:
-        lineage.write_provenance(
-            provenance_path.parent, kind="eval", source="deliberate_takes",
-            parents=_parents(args.model, producer),
-            data_slices=[
-                {"producer": dict(producer)},
-                {"input": f"deliberate_decodes_{args.model}", "path": str(Path(args.manifest)),
-                 "sha256": manifest_digest},
-                {"input": "deliberate_sites", "path": str(sites_path),
-                 "sha256": hashlib.sha256(data["deliberate_sites"]).hexdigest()},
-                {"input": "deliberate_take_references", "path": str(references_path),
-                 "sha256": hashlib.sha256(data["deliberate_take_references"]).hexdigest()},
-            ],
-            label_files=[out], filename=provenance_path.name, repo=repo)
-    except BaseException:
-        out.unlink(missing_ok=True)
-        provenance_path.unlink(missing_ok=True)
-        raise
+    manifest = _provenance_manifest(
+        model=args.model, producer=producer, manifest_path=Path(args.manifest),
+        manifest_digest=manifest_digest, sites_path=sites_path,
+        sites_digest=hashlib.sha256(data["deliberate_sites"]).hexdigest(),
+        references_path=references_path,
+        references_digest=hashlib.sha256(data["deliberate_take_references"]).hexdigest(),
+        artifact_path=out, artifact_digest=artifact_digest, repo=repo)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".take_margins-", dir=out.parent) as scratch:
+        staged = Path(scratch)
+        staged_artifact = staged / out.name
+        staged_provenance = staged / provenance_path.name
+        staged_artifact.write_bytes(artifact_bytes)
+        write_json(manifest, staged_provenance)
+        created: list[Path] = []
+        try:
+            _publish(staged_artifact, out, created)
+            _publish(staged_provenance, provenance_path, created)
+        except BaseException:
+            for path in created:
+                path.unlink(missing_ok=True)
+            raise
     return 0
 
 

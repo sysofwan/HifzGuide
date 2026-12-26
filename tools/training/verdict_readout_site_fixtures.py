@@ -79,6 +79,8 @@ MANIFEST_SET = {"look_words": "fresh_look", "panel": "fresh_look", "takes": "del
                 "plants": "plants"}
 MANIFEST_DIR = "tools/tadabur/verdict_decodes"
 FRAME_LIST = "tools/tadabur/verdict_decodes/confirm_1_frame.jsonl"
+#: Ship A's own decode settings that the manifest, not the site file, carries (architect r30 §4).
+SHIP_A_PRODUCER = {"segment_margin_s": 0.5, "block": 0}
 #: Where the real freeze record keeps the inputs the A8 and #341 populations are derived from;
 #: the synthetic checkout uses the same layout, so a reader may go by record name or by path.
 REAL_PATHS = {
@@ -234,6 +236,18 @@ def take_log(sites: list[dict]) -> list[dict]:
                              "kept": kept, "audio_filename": f"{name}_{intent}_t{take_n:02d}.wav",
                              "recorded_at": stamp})
     return rows
+
+
+def take_manifest_items(sites: list[dict]) -> list[dict]:
+    """The items of a take decode manifest: one per kept take of the log, in log order, named
+    ``{site_id}#{intent}#{take_n}`` and carrying the take's wav digest (``wav_sha256``)."""
+    return [{"key": f"{row['site_id']}#{row['intent']}#{row['take_n']}",
+             "site_id": row["site_id"], "intent": row["intent"], "take_n": row["take_n"],
+             "wav_sha256": row["sha256"]} for row in take_log(sites) if row["kept"]]
+
+
+def take_margins_path(model: str) -> str:
+    return f"{MANIFEST_DIR}/{model}.take_margins.json"
 
 
 def take_row(model: str, site: dict, intent: str, i: int, knobs: dict) -> dict:
@@ -687,6 +701,11 @@ class Data:
                 "ayat": self.world_seen()}, sort_keys=True).encode("utf-8"),
             "quran_db": b"synthetic quran.db: the readout's providers are patched\n",
         }
+        # The frozen baseline take manifests: gzipped JSON whose items name each kept take's wav.
+        self.take_items = take_manifest_items(sites)
+        for model in ("base", "h448"):
+            self.inputs[f"deliberate_decodes_{model}"] = _gz(
+                json.dumps({"items": self.take_items}, sort_keys=True).encode("utf-8"))
         self.checkout_files = {f"{PLANT_DIR}/{name}": (directory / name).read_bytes()
                                for name in PLANT_FILES}
         self.extra_files = {REGISTRY_FILE: _jsonl(exposure_registry_rows(untidy))}
@@ -772,22 +791,33 @@ class Manifests:
     """Every generated decode manifest of a run: bytes by repo-relative path, the confirm.1 ones
     as dicts too (``confirm_1[model]``), the frame list and which commit each sits in."""
 
-    def __init__(self, data: Data, rec: dict, head: dict, *, manifest_edit=None, frame_edit=None):
+    def __init__(self, data: Data, rec: dict, head: dict, *, manifest_edit=None, frame_edit=None,
+                 ship_a_edit=None, take_margins_edit=None):
         from training import verdict_readout_world as world
 
         self.confirm_1: dict[str, dict] = {}
+        self.ship_a: dict[str, dict] = {}
+        self.take_margins: dict[str, dict] = {}
         self.bytes: dict[str, bytes] = {}
         for model in MODELS:
             identity = head["models"][model]["identity"]
             self.confirm_1[model] = data.world.manifest(
                 model, identity, fingerprint(rec, "flag_tashkeel", model, ""))
+            self.ship_a[model] = {"producer": ship_a_producer(model, identity)}
+            self.take_margins[model] = {
+                "wav_sha256": [item["wav_sha256"] for item in data.take_items],
+                "margins": {item["key"]: float(i % 13 + 3)
+                            for i, item in enumerate(data.take_items)}}
         self.frame = world.frame_list()
-        if manifest_edit is not None:
-            manifest_edit(self.confirm_1)
+        for edit, manifests in ((manifest_edit, self.confirm_1), (ship_a_edit, self.ship_a),
+                                (take_margins_edit, self.take_margins)):
+            if edit is not None:
+                edit(manifests)
         if frame_edit is not None:
             frame_edit(self.frame)
         for model in MODELS:
             self.bytes[confirm_1_path(model)] = world.manifest_bytes(self.confirm_1[model])
+            self.bytes[take_margins_path(model)] = world.manifest_bytes(self.take_margins[model])
         self.bytes[FRAME_LIST] = _jsonl(self.frame)
         for kind, model, variant in data.files:
             if variant:
@@ -799,7 +829,12 @@ class Manifests:
                 continue
             producer = {"identity": head["models"][model]["identity"],
                         "fingerprint": fingerprint(rec, kind, model, "")}
-            self.bytes[path] = world.manifest_bytes({"producer": producer})
+            manifest = {"producer": producer}
+            if kind == "takes":
+                manifest["items"] = data.take_items
+            if kind == "ship_a":
+                manifest = self.ship_a[model]
+            self.bytes[path] = world.manifest_bytes(manifest)
 
     def sha(self, path: str) -> str:
         return _sha(self.bytes[path])
@@ -814,6 +849,17 @@ class Manifests:
         return {"path": path, "sha256": sha}
 
 
+def ship_a_producer(model: str, identity: dict) -> dict:
+    """The producer block of a Ship A decode manifest: the engine's fingerprint and the values
+    the readout binds from the manifest (architect r30 §4), never from the site file. A hub
+    model (base) has a revision, not a checkpoint digest, to name."""
+    producer = {"identity": identity, "fingerprint": dict(SHIP_A_ENGINE), **SHIP_A_PRODUCER,
+                "sukun_stripped": model == "labels_sukun"}
+    if "sha256" in identity:
+        producer["checkpoint_sha256"] = identity["sha256"]
+    return producer
+
+
 def confirm_1_path(model: str) -> str:
     return f"{MANIFEST_DIR}/{model}.confirm_1.json"
 
@@ -823,9 +869,11 @@ def site_files(data: Data, rec: dict, manifests: "Manifests") -> dict:
 
     files = {}
     for (kind, model, variant), entry in data.files.items():
+        margins = take_margins_path(model)
+        extra = ({"path": margins, "sha256": manifests.sha(margins)},) if kind == "takes" else ()
         files[verdict_sites.SiteKey(kind, model, variant)] = verdict_sites.SiteFile(
             [dict(row) for row in entry["rows"]], manifests.reference(rec, kind, model),
-            fingerprint(rec, kind, model, variant))
+            fingerprint(rec, kind, model, variant), *extra)
     return files
 
 
@@ -851,12 +899,14 @@ def _commit(root: Path, files: dict[str, bytes], message: str) -> None:
 def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=None,
             header_edit=None, input_edit=None, signed_edit=None, sites: bool = True,
             manifest_edit=None, frame_edit=None, order: str = "base_first", tamper=(),
-            remove=(), keep_installed: bool = False):
+            remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
     ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
     ``manifest_edit(confirm_1_manifests)`` and ``frame_edit(frame_list)`` change the confirm.1
-    decode manifests and the committed frame list before they are hashed and committed.
+    decode manifests and the committed frame list before they are hashed and committed;
+    ``ship_a_edit(manifests)`` and ``take_margins_edit(artifacts)`` do the same for the Ship A
+    decode manifests and the take-margins artifacts (dicts by model).
 
     ``order`` is where the confirm.1 manifests sit in the history: ``base_first`` (base's and
     h448's in the first commit, the arms' after the freeze), ``arms_first`` (the baselines' after
@@ -877,7 +927,8 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     rec = record(data, rec_edit=rec_edit)
     sha = hashlib.sha256(fx.record_text(rec).encode("utf-8")).hexdigest()
     head = header(rec, sha)
-    manifests = Manifests(data, rec, head, manifest_edit=manifest_edit, frame_edit=frame_edit)
+    manifests = Manifests(data, rec, head, manifest_edit=manifest_edit, frame_edit=frame_edit,
+                          ship_a_edit=ship_a_edit, take_margins_edit=take_margins_edit)
     arms = {confirm_1_path(arm) for arm in ARMS}
     baselines = {confirm_1_path("base"), confirm_1_path("h448")}
     late_paths = {"base_first": arms, "arms_first": baselines, "same_commit": set(),

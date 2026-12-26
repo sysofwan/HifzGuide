@@ -59,6 +59,7 @@ KNOBS = {
     "cut": None,                   # (key, word): that word is missing from every decode
     "seen_positions": SEEN_POSITIONS,  # which items of each cluster sit on seen ayat
     "haraka_every": 6,             # base heard a haraka at every n-th slot outside an ambiguous word
+    "per_mark_extras": False,      # also give the sukun sites outside the S3 slots their own marks
 }
 HARAKAS = ("fatha", "damma", "kasra")
 
@@ -213,6 +214,36 @@ class World:
         pool = [s for s in self.slots if s["base_heard"] is None]
         for m, slot in enumerate(pool):
             slot["pool_n"] = m
+        self.extras = self._extras() if self.knobs["per_mark_extras"] else []
+
+    def _extras(self) -> list[dict]:
+        """The sukun sites of the gating items that are no S3 slot (a waqf-final carrier, a
+        geminate, a site in an ungraded word), outside the ambiguous X2 words: the per-mark
+        line reads them, so with ``per_mark_extras`` they get marks of their own."""
+        taken = {(s["key"], s["index"]) for s in self.slots}
+        out = []
+        for item in self.items:
+            if not item["gating"]:
+                continue
+            reference, offsets = reference_of(item["key"])
+            ambiguous = _assignment()[item["key"]]["ambiguous"]
+            for site in sukun_reference.sukun_sites(reference, offsets):
+                if (item["key"], site.index) in taken \
+                        or bisect_right(offsets, site.index) in ambiguous:
+                    continue
+                out.append({"key": item["key"], "index": site.index, "case": site.case,
+                            "n": len(out)})
+        return out
+
+    def extra_mark(self, extra: dict, model: str) -> str | None:
+        """What ``model`` commits at an extra site: a sukun, a haraka, ``"collapse"`` (a
+        geminate decoded as one consonant) or nothing."""
+        shift = fx.MODELS.index(model)
+        if extra["case"] == sukun_reference.GEMINATE:
+            return "collapse" if (extra["n"] + shift) % 3 == 0 else None
+        if model == "labels_sukun":
+            return "sukun" if extra["n"] % 2 == 0 else None
+        return HARAKAS[0] if (extra["n"] + shift) % 4 == 0 else None
 
     # --- the spec -----------------------------------------------------------------------
 
@@ -270,6 +301,16 @@ class World:
                 ops.append(("insert", slot["index"] + 1, SUKUN_MARK))
             elif mark is not None:
                 ops.append(("insert", slot["index"] + 1, HARAKA_CHARS[mark]))
+        for extra in self.extras:
+            mark = self.extra_mark(extra, model)
+            if extra["key"] != item_key or mark is None:
+                continue
+            if mark == "collapse":
+                ops.append(("cut", extra["index"] + 1, extra["index"] + 2))
+            elif mark == "sukun" and stream != "checks_sukun_stripped":
+                ops.append(("insert", extra["index"] + 1, SUKUN_MARK))
+            elif mark != "sukun":
+                ops.append(("insert", extra["index"] + 1, HARAKA_CHARS[mark]))
         right = self.correct_words(model, stream)
         for key, word in self.words:
             if key == item_key and (key, word) not in right:

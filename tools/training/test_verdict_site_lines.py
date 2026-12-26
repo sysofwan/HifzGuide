@@ -406,7 +406,7 @@ def catch_expected(model, kind, flag):
         num[row["id"]] = row["weight"] * float(word["graded"] and word[flag])
     point = 100 * sum(num.values()) / sum(den.values())
     reps = 100 * so.cell_ratio(CELLS, num, den)
-    return (len(den), sum(1 for i in den if num[i] > 0), point, *so.interval(point, reps))
+    return (len(den), sum(1 for i in den if num[i] > 0), *so.interval(point, reps))
 
 
 @pytest.mark.parametrize("model", sfx.MODELS)

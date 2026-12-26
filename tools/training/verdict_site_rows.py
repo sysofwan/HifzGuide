@@ -27,6 +27,8 @@ _CONFIRM_1_REASON = (
 def compute(grades, record, sites: Sites, draw, load_input, *,
             x2_comparator: str, x2_ceiling_pts: float, confirm_1=None) -> tuple[dict, dict]:
     """Compute every site row and site-backed reported line; return ``(values, unavailable)``."""
+    if confirm_1 is not None:
+        load_input("quran_db")  # digest-checked before S2/S3/per-mark/X2 read the database
     look_key_rows = _jsonl(load_input("look_mistake_key"))
     look_verdict_rows = _jsonl(load_input("look_mistake_verdicts"))
     key_ids = {row["id"] for row in look_key_rows}

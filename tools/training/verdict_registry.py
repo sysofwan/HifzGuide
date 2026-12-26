@@ -69,6 +69,7 @@ SUBLINES: dict[str, tuple[str, ...]] = {
     "G8": ("candidates", "models", "displayed", "invariant_across_dial"),
     "G9": ("candidates", "models", "displayed", "invariant_across_dial"),
     "H4": ("candidates", "models"),
+    "PER_PAIR": ("models", "catch_label", "unavailable"),
 }
 
 
@@ -105,5 +106,20 @@ def check_sublines(rows) -> None:
         for name in names:
             if name not in value and name not in deferred:
                 problems.append(f"{row_id}.{name}")
+    per_pair = rows.get("PER_PAIR")
+    if isinstance(per_pair, dict) and per_pair.get("status") == "computed":
+        value = per_pair.get("value")
+        value = value if isinstance(value, dict) else {}
+        # Without sites.json the catch side is a top-level string naming what it waits for;
+        # with sites it is per model (R1.8).
+        if "catch" not in value:
+            models = value.get("models")
+            if not isinstance(models, dict):
+                problems.append("PER_PAIR.catch")
+            else:
+                for model in sorted(models):
+                    entry = models[model]
+                    if not isinstance(entry, dict) or "catch" not in entry:
+                        problems.append(f"PER_PAIR.{model}.catch")
     if problems:
         raise ValueError(f"missing required sub-lines: {', '.join(problems)}")

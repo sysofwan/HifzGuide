@@ -20,7 +20,9 @@ streamed and nothing is written. Only the frame list's own counts (rows out by r
 stratum) are printed -- no model's flag rate, accuracy, gap or margin statistic on confirm.1.
 
 The sealed ``fresh.confirm.1`` manifest is read only at the digest the freeze records for it
-(:func:`read_confirm_rows`); no other ``confirm.*`` file is ever opened.
+(:func:`read_confirm_rows`); no other ``confirm.*`` file is ever opened. The reference database
+is read once, hashed and refused unless it equals the freeze's ``quran_db_sha256``, and the
+observed digest is recorded in the provenance.
 
 Usage (from ``tools/``; the carve-only ``frame`` command is CPU-only and writes nothing)::
 
@@ -37,6 +39,7 @@ import argparse
 import hashlib
 import json
 import re
+import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -349,11 +352,11 @@ def _parents(producer_h448: Mapping) -> list[dict]:
 
 
 def _provenance_slices(record: Mapping, rows: Sequence[Mapping], *, muraja_commit: str,
-                       harness_sha256: str) -> list[dict]:
+                       harness_sha256: str, quran_db_sha256: str) -> list[dict]:
     slices: list[dict] = [
         {"role": CONFIRM_1, "rows": len(rows), "gating_rows": _gating_total(rows)},
         {"muraja_commit": muraja_commit, "harness_binary_sha256": harness_sha256,
-         "quran_db_sha256": record["pins"]["quran_db_sha256"]},
+         "quran_db_sha256": quran_db_sha256},
     ]
     entry = record.get("inputs", {}).get("fresh_confirm_1_manifest")
     if isinstance(entry, Mapping) and "path" in entry and "sha256" in entry:
@@ -367,7 +370,8 @@ def produce_confirm_1(rows: Sequence[Mapping], *, record: Mapping, decodes: Mapp
                       muraja_placement: Callable[[int, int, str], tuple[int, int]],
                       decoders: Mapping[str, object], muraja_commit: str, harness_sha256: str,
                       cache_dir: Path, groups_dir: Path, out_dir: Path, repo: Path,
-                      stream: Callable[[str, Path], object] | None = None) -> None:
+                      stream: Callable[[str, Path], object] | None = None,
+                      quran_db_sha256: str | None = None) -> None:
     """Carve, decode both baselines over one shard pass, and write the list, manifests and
     provenance under ``out_dir``; every refusal happens before the first write."""
     _require_both_baselines(decoders)
@@ -405,10 +409,25 @@ def produce_confirm_1(rows: Sequence[Mapping], *, record: Mapping, decodes: Mapp
     lineage.write_provenance(
         out_dir, kind="eval", source="tlog",
         parents=_parents(manifests["h448"]["producer"]),
-        data_slices=_provenance_slices(record, rows, muraja_commit=muraja_commit,
-                                       harness_sha256=harness_sha256),
+        data_slices=_provenance_slices(
+            record, rows, muraja_commit=muraja_commit, harness_sha256=harness_sha256,
+            quran_db_sha256=(quran_db_sha256 if quran_db_sha256 is not None
+                             else record["pins"]["quran_db_sha256"])),
         label_files=[frame_path, *manifest_paths], repo=repo)
     _print_counts(frame.left_out)
+
+
+def _read_quran_db(repo: Path, record: Mapping) -> tuple[bytes, str]:
+    """The reference database bytes and digest, refused unless they are the freeze's pin."""
+    path = Path(repo) / "data" / "quran.db"
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    pins = record.get("pins") if isinstance(record, Mapping) else None
+    expected = pins.get("quran_db_sha256") if isinstance(pins, Mapping) else None
+    if not isinstance(expected, str) or digest != expected:
+        raise ValueError(
+            f"data/quran.db quran_db_sha256 {digest} is not the freeze's {expected!r}")
+    return data, digest
 
 
 def _confirm_inputs(args, record: Mapping) -> tuple[list[dict], Mapping[tuple, str],
@@ -425,7 +444,12 @@ def _confirm_inputs(args, record: Mapping) -> tuple[list[dict], Mapping[tuple, s
         Path(args.decodes_dir), Path(args.ident_dir), rows,
         truth_panel._bound_label_files(fresh_dir, repo), repo=repo, role=CONFIRM_1)
     ident = tlog_pool.read_ident_tree(CONFIRM_1, ident_dir=Path(args.ident_dir))
-    placement = window_placement(mp.MurajaText(repo / "data" / "quran.db"), ident, reference_of)
+    quran_db, _digest = _read_quran_db(repo, record)
+    with tempfile.TemporaryDirectory() as scratch:
+        database = Path(scratch) / "quran.db"
+        database.write_bytes(quran_db)
+        placement = window_placement(
+            mp.MurajaText(database), ident, reference_of)
     return rows, decodes, reference_of, placement
 
 
@@ -467,6 +491,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     record = freeze_guard._validated_freeze()
+    repo = Path(args.repo)
+    _quran_db, quran_db_sha256 = _read_quran_db(repo, record)
     rows, decodes, reference_of, placement = _confirm_inputs(args, record)
     if args.command == "frame":
         frame = carve_confirm_1(rows, record=record, decodes=decodes, reference_of=reference_of,
@@ -475,7 +501,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     muraja_commit, harness_sha256 = _observed_harness(record)
     decoders = load_baselines(BASELINE_MODELS)
-    repo = Path(args.repo)
     out_dir = Path(args.out_dir) if args.out_dir is not None else repo / OUT_DIR
     groups_dir = (Path(args.groups_dir) if args.groups_dir is not None
                   else Path(args.cache_dir) / "groups")
@@ -483,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
                       muraja_placement=placement, decoders=decoders,
                       muraja_commit=muraja_commit, harness_sha256=harness_sha256,
                       cache_dir=Path(args.cache_dir), groups_dir=groups_dir,
-                      out_dir=out_dir, repo=repo)
+                      out_dir=out_dir, repo=repo, quran_db_sha256=quran_db_sha256)
     return 0
 
 

@@ -22,7 +22,9 @@ stratum) are printed -- no model's flag rate, accuracy, gap or margin statistic 
 The sealed ``fresh.confirm.1`` manifest is read only at the digest the freeze records for it
 (:func:`read_confirm_rows`); no other ``confirm.*`` file is ever opened. The reference database
 is read once, hashed and refused unless it equals the freeze's ``quran_db_sha256``, and the
-observed digest is recorded in the provenance.
+observed digest is recorded in the provenance. The fresh slice's binding file is the
+checkout's committed, unmodified ``tools/tadabur/tlog/fresh/provenance.json``; the verified
+bytes are the bytes parsed.
 
 Usage (from ``tools/``; the carve-only ``frame`` command is CPU-only and writes nothing)::
 
@@ -502,17 +504,34 @@ def _read_harness_binary(path: Path, record: Mapping) -> str:
     return digest
 
 
-def _require_fresh_bindings(fresh_dir: Path, ident_dir: Path, repo: Path) -> dict[str, str]:
-    """The fresh slice's label bindings, refused unless they bind the confirm.1 ident trees."""
-    path = Path(fresh_dir) / lineage.FILENAME
-    if not path.is_file():
-        raise ValueError(f"{path} is absent: the fresh slice's producer record is required")
-    record = json.loads(path.read_text(encoding="utf-8"))
+_FRESH_PROVENANCE = Path("tools") / "tadabur" / "tlog" / "fresh" / lineage.FILENAME
+
+
+def _require_fresh_bindings(ident_dir: Path, repo: Path) -> dict[str, str]:
+    """The committed canonical fresh producer's bindings, refused unless they bind the trees.
+
+    The binding file is the checkout's committed, unmodified ``tools/tadabur/tlog/fresh/
+    provenance.json``; the bytes ``freeze_guard`` verifies are the bytes parsed here.
+    """
+    path = Path(freeze_guard.REPO_ROOT) / _FRESH_PROVENANCE
+    try:
+        data = freeze_guard._require_committed_document(path)
+    except RuntimeError as error:
+        raise ValueError(f"{_FRESH_PROVENANCE}: {error}") from None
+    try:
+        record = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{path} is not valid JSON ({error})") from None
     entries = record.get("label_files") if isinstance(record, Mapping) else None
     if not isinstance(entries, list) or not entries:
         raise ValueError(
             f"{path} binds no label files, so the confirm.1 identification trees are unverified")
-    bound = truth_panel._bound_label_files(Path(fresh_dir), repo)
+    bound = {}
+    for entry in entries:
+        try:
+            bound[str(truth_panel._path_at(entry["path"], repo))] = entry["sha256"]
+        except (KeyError, TypeError):
+            raise ValueError(f"{path} has a label file entry with no path and digest") from None
     trees = sorted((Path(ident_dir) / CONFIRM_1).glob("*.jsonl.gz"))
     if not trees:
         raise ValueError(f"no {CONFIRM_1} identification tree under {ident_dir}")
@@ -532,11 +551,11 @@ def _confirm_inputs(args, record: Mapping, quran_db: bytes | None = None,
     entry = record["inputs"]["fresh_confirm_1_manifest"]
     manifest_path = repo / entry["path"]
     rows = read_confirm_rows(manifest_path, sha256=entry["sha256"])
-    fresh_dir = Path(args.fresh_dir) if args.fresh_dir is not None else manifest_path.parent
+    fresh_dir = manifest_path.parent
     meta = json.loads((fresh_dir / "meta.json").read_text(encoding="utf-8"))
     gating_rows(rows, meta)
     ident_dir = Path(args.ident_dir)
-    bound = _require_fresh_bindings(fresh_dir, ident_dir, repo)
+    bound = _require_fresh_bindings(ident_dir, repo)
     decodes, reference_of, cited = truth_panel._look_inputs(
         Path(args.decodes_dir), ident_dir, rows, bound, repo=repo, role=CONFIRM_1)
     if citations is not None:
@@ -555,9 +574,6 @@ def _confirm_inputs(args, record: Mapping, quran_db: bytes | None = None,
 def _add_frame_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--repo", type=Path, default=REPO_ROOT,
                         help="the repository checkout holding the frozen confirm.1 manifest")
-    parser.add_argument("--fresh-dir", type=Path, default=None,
-                        help="the fresh slice directory holding meta.json and provenance.json "
-                             "(default: the frozen confirm.1 manifest's directory)")
     parser.add_argument("--ident-dir", type=Path, required=True,
                         help="the fresh identification tree (tlog_fresh.identify)")
     parser.add_argument("--decodes-dir", type=Path, required=True,

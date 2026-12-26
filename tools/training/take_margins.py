@@ -311,13 +311,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         staged_artifact.write_bytes(artifact_bytes)
         write_json(manifest, staged_provenance)
         created: list[Path] = []
+        published = False
         try:
             _publish(staged_artifact, out, created)
             _publish(staged_provenance, provenance_path, created)
-        except BaseException:
-            for path in created:
-                path.unlink(missing_ok=True)
-            raise
+            published = True
+        finally:
+            if not published:
+                for path in created:
+                    path.unlink(missing_ok=True)
     return 0
 
 

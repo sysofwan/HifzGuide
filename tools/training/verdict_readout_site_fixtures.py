@@ -882,8 +882,9 @@ class Manifests:
 
 
 def arm_provenance_path(model: str) -> str:
-    """Where an arm's confirm.1 decode provenance sits: beside its manifest, named after it."""
-    return f"{MANIFEST_DIR}/{model}.confirm_1.provenance.json"
+    """Where an arm's confirm.1 decode provenance sits: beside its manifest, named ``provenance.``
+    plus the manifest's name (so the lineage guard's ``provenance*.json`` scan covers it)."""
+    return f"{MANIFEST_DIR}/provenance.{model}.confirm_1.json"
 
 
 def arm_provenance(manifests: "Manifests") -> dict:

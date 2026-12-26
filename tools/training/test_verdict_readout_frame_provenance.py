@@ -16,7 +16,8 @@ imports):
   ``data_slices`` entry ``{"confirm_1_frame": {the three digests}}`` the launcher hands to
   ``lineage.write_provenance`` (that writer takes no other top-level key);
 * ``arm_provenance_path(manifest_path)`` is where an arm's confirm.1 decode provenance sits: beside
-  its manifest, the manifest's ``.json.gz`` or ``.json`` suffix replaced by ``.provenance.json``;
+  its manifest, named after it: the manifest's name minus ``.json.gz`` or ``.json``, prefixed with
+  ``provenance.`` (the lineage guard scans ``provenance*.json``);
 * ``check_provenance(provenance, expected, what)`` takes the parsed provenance and ``expected``
   (the same three fields) and raises ``ValueError`` naming ``confirm_1_frame`` unless the
   provenance holds exactly one ``confirm_1_frame`` slice with exactly the three fields, each a
@@ -66,11 +67,20 @@ def test_the_field_is_defined_once_in_verdict_frame():
 
 @pytest.mark.parametrize("manifest, path", [
     ("tools/tadabur/verdict_decodes/control.confirm_1.json.gz",
-     "tools/tadabur/verdict_decodes/control.confirm_1.provenance.json"),
+     "tools/tadabur/verdict_decodes/provenance.control.confirm_1.json"),
     ("tools/tadabur/verdict_decodes/labels_sukun.confirm_1.json",
-     "tools/tadabur/verdict_decodes/labels_sukun.confirm_1.provenance.json")])
+     "tools/tadabur/verdict_decodes/provenance.labels_sukun.confirm_1.json")])
 def test_an_arms_provenance_sits_beside_its_manifest(manifest, path):
     assert verdict_frame.arm_provenance_path(manifest) == path
+
+
+@pytest.mark.parametrize("manifest", [
+    "tools/tadabur/verdict_decodes/control.confirm_1.json.gz",
+    "tools/tadabur/verdict_decodes/labels_sukun.confirm_1.json"])
+def test_an_arms_provenance_is_a_file_the_lineage_guard_scans(manifest):
+    from training import test_lineage_guard
+
+    assert test_lineage_guard.is_manifest(verdict_frame.arm_provenance_path(manifest))
 
 
 def test_a_matching_provenance_is_accepted():
@@ -85,7 +95,7 @@ def test_the_launchers_writer_produces_a_provenance_the_check_accepts(tmp_path):
     path = lineage.write_provenance(
         tmp_path, kind="eval", source="tlog",
         data_slices=[{"role": "fresh.confirm.1"}, verdict_frame.provenance_slice(**EXPECTED)],
-        filename="control.confirm_1.provenance.json")
+        filename="provenance.control.confirm_1.json")
     verdict_frame.check_provenance(json.loads(path.read_text(encoding="utf-8")), EXPECTED,
                                    "control")
 

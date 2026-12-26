@@ -136,7 +136,7 @@ def test_the_digests_of_the_real_files_are_what_an_arms_provenance_names(made, t
     path = lineage.write_provenance(
         tmp_path / "arm", kind="eval", source="tlog",
         data_slices=[verdict_frame.provenance_slice(**expected)],
-        filename="control.confirm_1.provenance.json")
+        filename="provenance.control.confirm_1.json")
     verdict_frame.check_provenance(json.loads(path.read_text(encoding="utf-8")), expected,
                                    "control")
 

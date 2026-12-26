@@ -14,8 +14,9 @@ None of these files is edited.
 **Status:** this text records one owner ruling of 2026-12-26, "yes, approved", recorded on #410
 ([comment](https://github.com/sysofwan/HifzGuide/issues/410#issuecomment-8080528692)). The ruling came before any arm
 was decoded on an evaluation set and before fresh.confirm.1 was decoded for the verdict. The base teacher's registered
-identification pass (`docs/tlog-fresh-slices-amendment.md` §4–5) had already decoded it. fresh.confirm.1 is not decoded
-for the verdict until this amendment is merged and the owner's answer that amendment 2 B5 requires is on #348.
+identification pass (`docs/tlog-fresh-slices-amendment.md` §4–5) had already decoded it. No new
+decode or grade of fresh.confirm.1, by any model and for any purpose, starts until this amendment is merged and the
+owner's answer that amendment 2 B5 requires is on #348.
 It changes nothing about training.
 The owner approved the ruling and its three conditions, not this wording.
 **Drafted by:** architect r32, from principal r16.
@@ -29,7 +30,7 @@ The owner approved the ruling and its three conditions, not this wording.
 
 **The problem.**
 - The parent allows only two kinds of exclusion: rows naming no ayah, and rows naming 55:17, 90:8–10 or 106:1–4.
-- The decode code that built every freeze number (`training.confidence_dial_fresh`, `SKIP_REASONS`) also drops rows
+- The decode code behind the freeze numbers measured on fresh.look (`training.confidence_dial_fresh`, `SKIP_REASONS`) also drops rows
   for six other reasons:
   - `straddles`: the row spans two ayat;
   - `not_confirmed`: its ayah comes from the recording's file name alone, and no model confirmed it;
@@ -73,16 +74,27 @@ confirm.1's counts in `tools/tadabur/tlog/fresh/meta.json` (19,136 rows; gating 
 Any other missing row still refuses the run. That includes a listed reason that is not on the committed list, and a
 row that one model cannot grade.
 
-**Why.** Every bar was sized on fresh.look with these rows left out: 2,798 gating items; S3's 1,528 slots; X2's
-10,639 words. The parent already reports "confirm.1 frame and reported strata" (§8). Without this rule, the readout
+**Why.** The freeze numbers measured on fresh.look (among them 2,798 gating items and S3's 1,528 slots) and X2's
+sizing (10,639 words) left these rows out. G2, G6 and X1 use other sets and are not touched. The parent already reports "confirm.1 frame and reported strata" (§8). Without this rule, the readout
 would refuse only after the arms were decoded, and any fix would then be made with arm results in hand.
 
 **How the conditions are checked** (implementation, not part of the owner's ruling).
-- The decode tooling refuses to decode an arm on fresh.confirm.1 unless the list is committed on `main`.
-- The readout finds, in `main`'s own history, the commit that added the list and the commit that added each arm's
-  fresh.confirm.1 decode. It requires the first to be an ancestor of the second.
-- Arms are decoded on the frame the list fixes. An arm that cannot align a row kept by the list refuses the run; that
-  row is not dropped.
+- **Order.** After the merge and the owner's answer:
+  1. the base and h448 pass carves fresh.confirm.1 with the same code as fresh.look. `frames_short` is known only
+     after this decode;
+  2. one commit on `main` adds the list, and base's and h448's decode manifests, which hold each kept row's
+     placement (surah, ayah, start word, word count, gating);
+  3. only then is an arm decoded, in a later commit.
+- **One fixed frame.** The arms reuse the placements of step 2 and carve nothing themselves. An arm that cannot align
+  a kept row refuses the run; that row is not dropped.
+- **Bound by digest.** The launcher refuses to decode an arm unless the list and both baseline manifests are committed
+  on `main`. It writes their SHA-256 into the arm's decode provenance.
+- **What the readout checks.** It refuses the run unless:
+  - the commit that added the list and the baseline manifests is a strict ancestor on `main` of the commit that added
+    each arm's decode, and not the same commit;
+  - the list and baseline manifests it reads are byte-identical to that earlier commit's, and match the digests in
+    every arm's provenance;
+  - all four models' manifests carry the same placements.
 - Between the list's commit and the verdict, only the list's own counts are printed: rows out by reason and stratum.
   No model's flag rate, accuracy or gap on fresh.confirm.1 is printed before the one read (parent §7).
 

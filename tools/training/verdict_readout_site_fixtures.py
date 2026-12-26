@@ -703,6 +703,8 @@ class Data:
             # R1.2/R1.11: the real committed stub and #379 files, so the real binding checks hold.
             "truth_panel_worklist": _jsonl(panel_worklist(words)),
             "dial_manifest_base_look": dial_base_manifest(words),
+            # h448's look manifest: nothing reads its items, but the readout must hash its bytes.
+            "dial_manifest_h448_look": dial_base_manifest(words),
             "substitution_sizing_words": sizing_words(knobs),
             "plant_pairs": (directory / "plants.jsonl").read_bytes(),
             "x2_text_prior_references": (

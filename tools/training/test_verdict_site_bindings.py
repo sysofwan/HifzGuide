@@ -36,6 +36,8 @@ Contract this file pins
 
 from __future__ import annotations
 
+from bisect import bisect_right
+
 import pytest
 
 from tadabur import sukun_reference
@@ -110,7 +112,9 @@ def test_ship_a_binds_its_decode_settings_from_the_manifest(tmp_path, model, fie
 
 # --- Q5: the per-mark sukun and shaddah lines, from the slots the readout computes ------------
 
-WORLD_KNOBS = {"world": {"per_mark_extras": True}}
+#: ``whole_ayah``: the readout's whole-ayah provider gives the real whole-ayah phonemes, which are
+#: not the window X2 reads (selfcheck r2 S2.1): the slots are the freeze's, on the whole ayah.
+WORLD_KNOBS = {"world": {"per_mark_extras": True, "whole_ayah": True}}
 SUKUN_CASES = ("mid_word", "wasl_final", "sakt", "waqf_final")
 
 
@@ -132,20 +136,24 @@ def rate(num, den):
 
 def expected_cells(world, model):
     """Per case: the cell the spec gives, from the real engines over the model's ``checks``
-    decode of every gating item (the manifest's text)."""
+    decode of every gating item (the manifest's text), on the WHOLE-AYAH phonemes and offsets,
+    for the sites whose (global) word the frame places."""
     from training import verdict_readout_world as world_module
 
+    placed = {int(word) for word in world_module.frame()[0]["margins"]}
     cells: dict[str, dict] = {}
     for item in world.items:
         if not item["gating"]:
             continue
-        reference, offsets = world_module.reference_of(item["key"])
-        sites = sukun_reference.sukun_sites(reference, offsets)
+        reference = world_module.whole_reference_of(item["key"])
+        offsets = world_module.whole_offsets_of(item["key"])
+        sites = [site for site in sukun_reference.sukun_sites(reference, offsets)
+                 if bisect_right(offsets, site.index) in placed]
         truth = [truth_site(item["key"], reference, site.index, site.case) for site in sites]
         outcomes = site_outcomes.item_outcomes(truth, world.decode(item["key"], model))
         for site, truth_row in zip(sites, truth):
             outcome = outcomes[truth_row.site_id]
-            assert outcome.carrier_aligned, "the world keeps every carrier"
+            # an unaligned carrier (outside the decoded window) is a slot that commits nothing
             cell = cells.setdefault(site.case, {"slots": 0, "committed": 0, "correct": 0})
             cell["slots"] += 1
             cell["committed"] += outcome.committed is not None

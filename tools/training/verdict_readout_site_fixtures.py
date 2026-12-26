@@ -86,6 +86,7 @@ SHIP_A_PRODUCER = {"segment_margin_s": 0.5, "block": 0}
 REAL_PATHS = {
     "deliberate_sites": "tools/tadabur/deliberate_takes/sites.jsonl",
     "deliberate_take_log": "tools/tadabur/deliberate_takes/takes.jsonl",
+    "deliberate_take_references": "tools/tadabur/deliberate_takes/references.jsonl",
     "ship_a_worklist": "tools/tadabur/ship_a/worklist.jsonl",
     "ship_a_sites": "tools/tadabur/ship_a/sites.jsonl",
     "ship_a_waqf_guard": "tools/tadabur/ship_a/waqf_guard.jsonl",
@@ -236,6 +237,15 @@ def take_log(sites: list[dict]) -> list[dict]:
                              "kept": kept, "audio_filename": f"{name}_{intent}_t{take_n:02d}.wav",
                              "recorded_at": stamp})
     return rows
+
+
+def take_references(sites: list[dict]) -> list[dict]:
+    """The frozen reference file of the take sites: each recorded site's ``prescribed`` mark is
+    the one its take rows carry (``take_row``); the reference text itself is not read."""
+    prescribed = {site["site_id"]: HARAKAS[i % 3] for i, site in enumerate(recorded_sites(sites))}
+    return [{"site_id": site["site_id"], "reference": "x", "word_offsets": [0, 1],
+             "reference_index": 0, "prescribed": prescribed.get(site["site_id"], HARAKAS[0]),
+             "rule": "plain"} for site in sites]
 
 
 def take_manifest_items(sites: list[dict]) -> list[dict]:
@@ -680,6 +690,7 @@ class Data:
             "look_mistake_verdicts": _jsonl(look_verdicts()),
             "deliberate_sites": _jsonl(sites),
             "deliberate_take_log": _jsonl(take_log(sites)),
+            "deliberate_take_references": _jsonl(take_references(sites)),
             "truth_panel_draw": json.dumps(panel_draw(words), sort_keys=True).encode("utf-8"),
             "truth_panel_verdicts": _jsonl(panel_verdicts(words)),
             "ship_a_worklist": _jsonl(worklist),
@@ -792,7 +803,7 @@ class Manifests:
     as dicts too (``confirm_1[model]``), the frame list and which commit each sits in."""
 
     def __init__(self, data: Data, rec: dict, head: dict, *, manifest_edit=None, frame_edit=None,
-                 ship_a_edit=None, take_margins_edit=None):
+                 ship_a_edit=None, take_margins_edit=None, producer_edit=None):
         from training import verdict_readout_world as world
 
         self.confirm_1: dict[str, dict] = {}
@@ -834,6 +845,8 @@ class Manifests:
                 manifest["items"] = data.take_items
             if kind == "ship_a":
                 manifest = self.ship_a[model]
+            if producer_edit is not None:
+                producer_edit(kind, model, manifest)
             self.bytes[path] = world.manifest_bytes(manifest)
 
     def sha(self, path: str) -> str:
@@ -899,14 +912,17 @@ def _commit(root: Path, files: dict[str, bytes], message: str) -> None:
 def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=None,
             header_edit=None, input_edit=None, signed_edit=None, sites: bool = True,
             manifest_edit=None, frame_edit=None, order: str = "base_first", tamper=(),
-            remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None):
+            remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None,
+            producer_edit=None):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
     ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
     ``manifest_edit(confirm_1_manifests)`` and ``frame_edit(frame_list)`` change the confirm.1
     decode manifests and the committed frame list before they are hashed and committed;
     ``ship_a_edit(manifests)`` and ``take_margins_edit(artifacts)`` do the same for the Ship A
-    decode manifests and the take-margins artifacts (dicts by model).
+    decode manifests and the take-margins artifacts (dicts by model);
+    ``producer_edit(kind, model, manifest)`` edits each generated non-confirm.1 manifest (the
+    arms' look, panel and takes manifests, all four plants manifests) before it is hashed.
 
     ``order`` is where the confirm.1 manifests sit in the history: ``base_first`` (base's and
     h448's in the first commit, the arms' after the freeze), ``arms_first`` (the baselines' after
@@ -928,7 +944,8 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     sha = hashlib.sha256(fx.record_text(rec).encode("utf-8")).hexdigest()
     head = header(rec, sha)
     manifests = Manifests(data, rec, head, manifest_edit=manifest_edit, frame_edit=frame_edit,
-                          ship_a_edit=ship_a_edit, take_margins_edit=take_margins_edit)
+                          ship_a_edit=ship_a_edit, take_margins_edit=take_margins_edit,
+                          producer_edit=producer_edit)
     arms = {confirm_1_path(arm) for arm in ARMS}
     baselines = {confirm_1_path("base"), confirm_1_path("h448")}
     late_paths = {"base_first": arms, "arms_first": baselines, "same_commit": set(),
@@ -943,7 +960,7 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
         target.write_bytes(payload)
     with signed(data.signed), fx.checkout(tmp_path, rec=rec, inputs=inputs) as (root, sha), \
             pytest.MonkeyPatch.context() as patch:
-        world.install(patch)
+        world.install(patch, whole=data.world.knobs["whole_ayah"])
         if late:
             _commit(root, late, "confirm.1 decodes")
         for path in tamper:

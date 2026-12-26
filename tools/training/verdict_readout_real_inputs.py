@@ -133,6 +133,19 @@ class FakeGrades:
         return fx.make_rows(key.set, key.model, key.scoring, key.flag, key.stream)
 
 
+def frozen_take_rows(model: str, take_sites: list, knobs: dict) -> list[dict]:
+    """Synthetic takes over the real sites, each carrying the mark the frozen references
+    (``deliberate_take_references``) prescribe there: the readout checks it (selfcheck r2 S2.2)."""
+    frozen = {row["site_id"]: row["prescribed"] for row in jsonl("deliberate_take_references")}
+    rows = [sfx.take_row(model, site, intent, i, knobs)
+            for i, site in enumerate(take_sites) for intent in ("correct", "drop")]
+    for row in rows:
+        if row["committed"] == row["prescribed"]:
+            row["committed"] = frozen[row["site_id"]]
+        row["prescribed"] = frozen[row["site_id"]]
+    return rows
+
+
 def site_files() -> verdict_sites.Sites:
     """Synthetic decodes over the real ids, shaped as the committed inputs force."""
     kept, _ = a8_kept()
@@ -151,8 +164,7 @@ def site_files() -> verdict_sites.Sites:
             manifests[key] = ZERO_MANIFEST
 
         put("look_words", [sfx.look_word_row(model, row, i) for i, row in enumerate(key_rows)])
-        put("takes", [sfx.take_row(model, site, intent, i, knobs)
-                      for i, site in enumerate(take_sites) for intent in ("correct", "drop")])
+        put("takes", frozen_take_rows(model, take_sites, knobs))
         put("panel", [{
             "site_id": item["item_id"], "prescribed": item.get("prescribed"),
             "committed": None, "carrier_aligned": True, "harness_heard_at_site": None,

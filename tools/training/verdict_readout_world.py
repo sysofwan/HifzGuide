@@ -59,6 +59,7 @@ KNOBS = {
     "cut": None,                   # (key, word): that word is missing from every decode
     "seen_positions": SEEN_POSITIONS,  # which items of each cluster sit on seen ayat
     "haraka_every": 6,             # base heard a haraka at every n-th slot outside an ambiguous word
+    "whole_ayah": False,           # MurajaText gives the real whole-ayah phonemes, not the window
     "per_mark_extras": False,      # also give the sukun sites outside the S3 slots their own marks
 }
 HARAKAS = ("fatha", "damma", "kasra")
@@ -92,7 +93,8 @@ def _candidates() -> tuple:
             continue
         ambiguous = [bisect_right(offsets, start) for start, _, site in
                      reference_sites(reference, offsets) if site.skeleton in _ambiguous()]
-        out.append({"reference": reference, "offsets": list(offsets), "ambiguous": ambiguous})
+        out.append({"reference": reference, "offsets": list(offsets), "ambiguous": ambiguous,
+                    "surah": surah, "ayah": ayah})
     return tuple(out)
 
 
@@ -157,9 +159,15 @@ def checks_of(text: str) -> list[dict]:
 class _Text:
     """Stands in for ``muraja_policy.MurajaText``: the whole ayah is the ten-word item."""
 
+    whole = False
+
     def __init__(self, _quran_db):
         self._by_ayah = {(i["cluster"], i["ayah"]): reference_of(i["key"])[0]
                          for i in fx.items(CONFIRM_1)}
+        if self.whole:
+            self._by_ayah = {
+                (i["cluster"], i["ayah"]): whole_reference_of(i["key"])
+                for i in fx.items(CONFIRM_1)}
 
     def phonemes(self, surah, ayah):
         return self._by_ayah[(int(surah), int(ayah))]
@@ -168,10 +176,31 @@ class _Text:
         return ""
 
 
-def install(patch: pytest.MonkeyPatch) -> None:
+def whole_reference_of(item_key: str) -> str:
+    """The REAL whole-ayah phonemes (``ayahs.phonemes``) of the ayah the item's window is cut
+    from: what the freeze's S3 loop reads, where the window is the first ten words of it."""
+    entry = _assignment()[item_key]
+    (phonemes,) = _db().execute("SELECT phonemes FROM ayahs WHERE surah=? AND ayah=?",
+                                (entry["surah"], entry["ayah"])).fetchone()
+    return phonemes
+
+
+def whole_offsets_of(item_key: str) -> list[int]:
+    """The whole-ayah word offsets of ``whole_reference_of`` (space-separated words)."""
+    offsets = [0]
+    for word in whole_reference_of(item_key).split(" ")[:-1]:
+        offsets.append(offsets[-1] + len(word) + 1)
+    return [*offsets, len(whole_reference_of(item_key))]
+
+
+def install(patch: pytest.MonkeyPatch, whole: bool = False) -> None:
+    """Point the readout's reference providers at the world. With ``whole`` the whole-ayah
+    provider (``MurajaText.phonemes``) gives the REAL whole-ayah phonemes, which differ from the
+    window reference (``quran_window_reference``, X2's) the way the committed ones do."""
     from training import muraja_policy
 
-    patch.setattr(muraja_policy, "MurajaText", _Text)
+    text = type("_WholeText", (_Text,), {"whole": True}) if whole else _Text
+    patch.setattr(muraja_policy, "MurajaText", text)
     patch.setattr(x2_sizing, "quran_window_reference",
                   lambda _quran_db=None: lambda item: reference_of(item["key"]))
 

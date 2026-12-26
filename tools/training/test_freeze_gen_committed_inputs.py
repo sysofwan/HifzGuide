@@ -78,7 +78,7 @@ def test_the_completion_names_the_keeper_checkpoint_and_holds_no_decode(arm):
 
 
 @pytest.mark.parametrize("arm", sorted(CHECKPOINT_DIGESTS))
-def test_only_the_three_evidence_files_are_committed_for_each_arm(arm):
+def test_only_the_evidence_files_are_committed_for_each_arm(arm):
     assert sorted(path.name for path in (ARM_RUNS / arm).iterdir()) == [
         "completion.json", "metrics.jsonl", "provenance.json", "run_config.json"]
 

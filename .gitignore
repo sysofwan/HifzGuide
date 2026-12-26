@@ -304,3 +304,6 @@ tools/tadabur/deliberate_takes/**/*.wav
 # #346 arm timing runs: the committed per-step metrics logs are the readout's source-of-truth
 # (`*.jsonl` is ignored by default); checkpoints and audio stay on the box.
 !tools/training/arm_timing/**/metrics.jsonl
+# The fresh.confirm.1 frame list (#410): every frozen manifest row once, committed in one
+# commit with both baseline decode manifests; `*.jsonl` is ignored by default.
+!tools/tadabur/verdict_decodes/confirm_1_frame.jsonl

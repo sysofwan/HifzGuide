@@ -35,12 +35,16 @@ SEEN_AYAT = REPO / next(spec.path for spec in freeze_inputs.INPUT_SPECS
 KEEPER_DIGESTS = {
     ("control", "completion.json"):
         "565e7aad88fb1cab0073b12078b57c90babd399794c6ad2ee794c790269ba4e7",
+    ("control", "metrics.jsonl"):
+        "719759eecbd69974a248c93e074aef0e50f1eb918d6609f470bfdb9f499a6ad7",
     ("control", "run_config.json"):
         "e3cc55a42bbc64faef3791a43bd77796f95e0b93f9ace99733d6d2731fe773b4",
     ("control", "provenance.json"):
         "e6668df6bdf449c42aa88f566514b9680471a076d80a80db34e7cb76a6d9ef70",
     ("labels_sukun", "completion.json"):
         "19ca9ce683de4d813a23cd8656b10698d0dd23bf145f17932ae8e30615339fe4",
+    ("labels_sukun", "metrics.jsonl"):
+        "70ded3e6dd7073d9808b8b0cb8c5d7b9fd9158d8ae3e212b8ce6e25483938a6a",
     ("labels_sukun", "run_config.json"):
         "472c25d3f6c0a430e7e8992c116313b7f9f40abba68f48a527fa5ac9fcc39701",
     ("labels_sukun", "provenance.json"):
@@ -76,7 +80,7 @@ def test_the_completion_names_the_keeper_checkpoint_and_holds_no_decode(arm):
 @pytest.mark.parametrize("arm", sorted(CHECKPOINT_DIGESTS))
 def test_only_the_three_evidence_files_are_committed_for_each_arm(arm):
     assert sorted(path.name for path in (ARM_RUNS / arm).iterdir()) == [
-        "completion.json", "provenance.json", "run_config.json"]
+        "completion.json", "metrics.jsonl", "provenance.json", "run_config.json"]
 
 
 @pytest.mark.parametrize("arm", sorted(CHECKPOINT_DIGESTS))
@@ -85,6 +89,29 @@ def test_the_committed_arm_manifests_name_no_excluded_lineage(arm):
             for hit in lineage.scan_text(name, (ARM_RUNS / arm / name).read_text(encoding="utf-8"))]
 
     assert hits == []
+
+
+@pytest.mark.parametrize("arm", sorted(CHECKPOINT_DIGESTS))
+def test_the_signed_lines_keys_are_logged_in_both_still_learning_windows(arm):
+    # docs/clean-tlog-preregistration.md:350-351: the two 1,500-step windows that end
+    # where the cooldown starts, steps S-6,000..S-4,500 and S-4,500..S-3,000, where S
+    # is the run's registered steps. Only key presence is checked; values are never read.
+    steps = json.loads((ARM_RUNS / arm / "run_config.json").read_text(encoding="utf-8"))["steps"]
+    rows = [json.loads(line) for line in (ARM_RUNS / arm / "metrics.jsonl")
+            .read_text(encoding="utf-8").splitlines() if line.strip()]
+    keys = ("kl_tlog", "haraka_agreement_tlog", "haraka_wrong_tlog", "haraka_frames_tlog")
+    # Eval-only rows inside a window log none of these keys; every row that logs any
+    # of them must carry them all.
+    logged = [row for row in rows if any(key in row for key in keys)]
+    for end in (steps - 4_500, steps - 3_000):
+        start = end - 1_500
+        window = [row for row in logged if start <= row["step"] <= end]
+        assert window, f"{arm}: no logged row in steps {start}..{end}"
+        missing = [
+            {"step": row["step"], "keys": [key for key in keys if key not in row]}
+            for row in window if any(key not in row for key in keys)
+        ]
+        assert missing == [], f"{arm}: keys missing in steps {start}..{end}: {missing}"
 
 
 def test_the_committed_seen_ayat_list_loads_against_the_signed_manifest_digest():

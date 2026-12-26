@@ -9,14 +9,28 @@ runs what surrounds it, with the inputs, the harness and the loader patched.
   ``produce_confirm_1`` over ``_confirm_inputs``'s rows, and writes the four files at
   ``<repo>/tools/tadabur/verdict_decodes`` (``--out-dir`` defaults there) with its groups under
   ``--cache-dir/groups``; ``main frame`` loads nothing, reads no harness and writes nothing.
-* **S1.4.** Before ``_confirm_inputs`` opens ``<repo>/data/quran.db`` for the placements,
-  ``main`` (either subcommand) hashes it and refuses (``ValueError`` naming
-  ``quran_db_sha256``, nothing loaded or written) unless it equals the freeze's pin.
+* **S1.4, replaced by Sol r1 R1.1.** The freeze's ``quran_db_sha256`` is the grader's bundled
+  database, never the repo's ``data/quran.db``. Both subcommands take ``--quran-db PATH``, hash
+  its bytes once before ``_confirm_inputs`` runs and refuse (``ValueError`` naming
+  ``quran_db_sha256``, nothing loaded or written) unless they equal the pin; the observed digest
+  goes into the provenance. The repo's own database is never compared with the pin (the fixture
+  gives it other bytes).
+* **R1.2.** ``produce`` takes ``--harness-binary PATH`` (``frame`` needs none), hashes it and
+  refuses (``ValueError`` naming ``harness_binary_sha256``, nothing loaded or written) unless
+  it equals the pin. It never executes it or runs ``muraja_policy.require_harness`` (the pinned
+  Mach-O cannot run on the Linux box); the freeze pins the digest and ``muraja_commit``
+  together, so the provenance records both from the matching freeze.
+
+Changes made in Sol r1's turn, each where a ruling contradicts the first version of this file:
+the ``_observed_harness`` seam and the "reads no harness" spy are gone (R1.2), the database is a
+``--quran-db`` file and no longer the repo's (R1.1), and ``_confirm_inputs`` may take extra
+arguments (the verified database bytes).
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 from pathlib import Path
 
@@ -27,6 +41,8 @@ from tadabur import tlog_fresh, tlog_ident, tlog_pool, truth_panel
 from tadabur import truth_panel_fixtures as fx
 from tadabur.tlog_index import sha256_file
 from training import confirm_decode, freeze_guard, lineage
+from training import muraja_policy as mp
+from training.confidence_dial_fresh import read_manifest
 from training.test_verdict_decode_confirm import FILES, OUT, Run, _stream
 
 CONFIRM_1 = tlog_fresh.FRESH_ROLES[1]
@@ -95,45 +111,61 @@ def test_trees_of_the_look_role_are_not_read_for_the_confirm_role(tmp_path):
 
 
 # --- S1.2 / S1.4: main's wiring ------------------------------------------------------------------
+HARNESS = b"synthetic harness bytes (a Mach-O cannot run here)"
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 class Wired:
-    def __init__(self, tmp_path: Path, monkeypatch, *, quran_db: bytes = QURAN_DB):
+    def __init__(self, tmp_path: Path, monkeypatch, *, quran_db: bytes = QURAN_DB,
+                 harness: bytes = HARNESS):
         self.run = Run(tmp_path, monkeypatch)
-        database = self.run.repo / "data" / "quran.db"
-        database.parent.mkdir(parents=True)
-        database.write_bytes(QURAN_DB)
-        self.run.record["pins"]["quran_db_sha256"] = sha256_file(database)
-        database.write_bytes(quran_db)
+        run = self.run
+        # the repo's own database has other bytes than the grader's: it is never compared
+        repo_database = run.repo / "data" / "quran.db"
+        repo_database.parent.mkdir(parents=True)
+        repo_database.write_bytes(b"the repository's own database")
+        self.quran_db, self.harness_binary = tmp_path / "grader" / "quran.db", (
+            tmp_path / "grader" / "harness")
+        self.quran_db.parent.mkdir()
+        run.record["pins"]["quran_db_sha256"] = _digest(QURAN_DB)
+        run.record["pins"]["harness_binary_sha256"] = run.harness = _digest(HARNESS)
+        self.quran_db.write_bytes(quran_db)
+        self.harness_binary.write_bytes(harness)
+        self.harness_binary.chmod(0o644)  # never executed
         self.loads: list = []
         self.inputs: list = []
-        self.harness: list = []
-        run = self.run
         monkeypatch.setattr(freeze_guard, "_validated_freeze", lambda: run.record)
 
-        def inputs(args, record):
+        def inputs(args, record, *extra, **options):
             self.inputs.append(args)
             arguments = run.carve_arguments()
             return (run.rows, arguments["decodes"], arguments["reference_of"],
                     arguments["muraja_placement"])
 
-        def observed(record):
-            self.harness.append(record)
-            return run.commit, run.harness
+        def executed(*args, **kwargs):
+            raise AssertionError("the harness binary was located or executed")
 
         monkeypatch.setattr(confirm_decode, "_confirm_inputs", inputs)
-        monkeypatch.setattr(confirm_decode, "_observed_harness", observed)
+        monkeypatch.setattr(mp, "require_harness", executed)
+        monkeypatch.setattr(mp.Harness, "locate", executed)
         monkeypatch.setattr(confirm_decode, "load_baselines",
                             lambda models: self.loads.append(tuple(models)) or run.decoders)
         monkeypatch.setattr(tlog_pool, "shard_rows", _stream(run.calls, len(run.rows)))
         self.cache = tmp_path / "cache"
 
-    def arguments(self, command: str) -> list[str]:
-        common = ["--repo", str(self.run.repo), "--ident-dir", "ident", "--decodes-dir", "decodes"]
+    def arguments(self, command: str, *, harness: bool = True) -> list[str]:
+        common = ["--repo", str(self.run.repo), "--ident-dir", "ident", "--decodes-dir", "decodes",
+                  "--quran-db", str(self.quran_db)]
         if command == "frame":
             return ["frame", *common]
-        return ["produce", *common, "--cache-dir", str(self.cache)]
+        extra = ["--harness-binary", str(self.harness_binary)] if harness else []
+        return ["produce", *common, "--cache-dir", str(self.cache), *extra]
 
-    def main(self, command: str) -> int:
-        return confirm_decode.main(self.arguments(command))
+    def main(self, command: str, **options) -> int:
+        return confirm_decode.main(self.arguments(command, **options))
 
 
 @pytest.fixture
@@ -151,20 +183,54 @@ def test_produce_loads_both_baselines_and_writes_the_four_files_at_the_default_p
         (Path("ident"), Path("decodes"))]
 
 
-def test_frame_loads_nothing_reads_no_harness_and_writes_nothing(wired, monkeypatch, capsys):
+def test_the_provenance_records_the_observed_database_and_the_frozen_commit_and_harness(wired):
+    wired.main("produce")
+    provenance = json.loads((wired.run.out / "provenance.json").read_text(encoding="utf-8"))
+    pins = wired.run.record["pins"]
+    assert any(entry.get("quran_db_sha256") == _digest(QURAN_DB)
+               and entry.get("harness_binary_sha256") == _digest(HARNESS)
+               and entry.get("muraja_commit") == pins["muraja_commit"]
+               for entry in provenance["data_slices"] if isinstance(entry, dict))
+    for model in ("base", "h448"):
+        manifest = read_manifest(wired.run.out / f"{model}.confirm_1.json.gz")
+        assert manifest["pins"] == {"muraja_commit": pins["muraja_commit"],
+                                    "harness_binary_sha256": _digest(HARNESS)}
+
+
+def test_frame_loads_nothing_needs_no_harness_and_writes_nothing(wired, monkeypatch, capsys):
     scratch = wired.run.scratch
     monkeypatch.chdir(scratch)
     before = sorted(scratch.rglob("*"))
     assert wired.main("frame") == 0
-    assert wired.loads == [] and wired.harness == [] and wired.run.calls == []
+    assert wired.loads == [] and wired.run.calls == []
     assert sorted(scratch.rglob("*")) == before
     assert capsys.readouterr().out.strip()  # the carve's own counts
 
 
+def test_the_repos_own_database_is_never_compared_with_the_pin(wired):
+    repo_database = wired.run.repo / "data" / "quran.db"
+    assert _digest(repo_database.read_bytes()) != wired.run.record["pins"]["quran_db_sha256"]
+    assert wired.main("frame") == 0
+
+
 @pytest.mark.parametrize("command", ["frame", "produce"])
-def test_a_changed_quran_db_is_refused_before_the_inputs_or_a_load(tmp_path, monkeypatch, command):
+def test_a_grader_database_that_is_not_the_pin_is_refused_before_the_inputs_or_a_load(
+        tmp_path, monkeypatch, command):
     wired = Wired(tmp_path, monkeypatch, quran_db=QURAN_DB + b" edited")
     with pytest.raises(ValueError, match="quran_db_sha256"):
         wired.main(command)
     assert wired.inputs == [] and wired.loads == []
     assert wired.run.written() == set()
+
+
+def test_a_harness_binary_that_is_not_the_pin_is_refused_before_a_load(tmp_path, monkeypatch):
+    wired = Wired(tmp_path, monkeypatch, harness=HARNESS + b" rebuilt")
+    with pytest.raises(ValueError, match="harness_binary_sha256"):
+        wired.main("produce")
+    assert wired.loads == [] and wired.run.calls == [] and wired.run.written() == set()
+
+
+def test_produce_needs_the_harness_binary(wired):
+    with pytest.raises(SystemExit):
+        wired.main("produce", harness=False)
+    assert wired.loads == [] and wired.run.written() == set()

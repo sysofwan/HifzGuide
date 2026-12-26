@@ -6,6 +6,11 @@ in the manifest's item order, and each margin is the finite margin of that take'
 scored against the site's single prescribed reference (``references.jsonl``), drop takes
 included. Fake decoders and synthetic WAVs stand in; no model loads.
 
+Changed in Sol r1's turn (R1.4 contradicts the first version): ``main`` also binds the manifest's
+bytes to ``inputs.deliberate_decodes_<model>`` and the loaded producer to the freeze, so the main
+test patches the real freeze record with the world's digests and loads a ``Baseline`` that
+carries a producer's identity and fingerprint.
+
 Contract this file pins (``training.take_margins``)
 ---------------------------------------------------
 * ``take_margins(decoder, *, manifest_path, repo, audio_dir) -> dict``: reads the take manifest
@@ -45,6 +50,7 @@ from tadabur import tlog_ident
 from tadabur.phoneme_vocab import NUM_PHONEME_CLASSES, PHONEME_CHAR_TO_ID
 from training import freeze_guard, freeze_inputs, take_decode, take_margins, truth_baseline
 from training.confidence_dial import word_margins
+from training.decoding import DecodeFingerprint
 
 SPECS = {spec.name: spec.path for spec in freeze_inputs.INPUT_SPECS}
 REFERENCE = "بَنَ"
@@ -140,6 +146,46 @@ class World:
         return margins
 
 
+class Baseline(FakeDecoder):
+    """A loaded baseline: ``FakeDecoder``'s posteriors with the identity and fingerprint a
+    producer record reads (the real decoders' shape)."""
+
+    def __init__(self, model: str, posteriors, *, revision=None, dtype="bf16", score_log=None):
+        super().__init__(posteriors)
+        self.model_ref = truth_baseline.DEFAULT_MODELS[model]
+        commit = tlog_ident.BASE_REVISION if revision is None else revision
+        self.model = type("Model", (), {"config": type("Config", (), {"_commit_hash": commit})()})()
+        self.dtype = dtype
+        self.score_log = [] if score_log is None else score_log
+
+    def span_log_posteriors(self, spans):
+        self.score_log.append(len(spans))
+        return super().span_log_posteriors(spans)
+
+    def fingerprint(self, mode: str) -> DecodeFingerprint:
+        return DecodeFingerprint(self.model_ref, mode, self.dtype, 1, "cuda", True)
+
+
+def stage_h448(tmp_path: Path, monkeypatch) -> str:
+    """Bind ``h448`` to a staged checkpoint; its SHA-256 (the weights the producer will name)."""
+    checkpoint = tmp_path / "h448-weights.pt"
+    checkpoint.write_bytes(b"synthetic h448 weights")
+    monkeypatch.setitem(truth_baseline.DEFAULT_MODELS, "h448", str(checkpoint))
+    return _sha(checkpoint.read_bytes())
+
+
+def frozen_record(world: "World", model: str, *, h448_sha256: str | None = None) -> dict:
+    """The real freeze record with the synthetic world's own input digests (R1.4: ``main`` binds
+    the sites, references and the model's take manifest to the freeze)."""
+    record = json.loads(Path(freeze_guard.FREEZE_RECORD).read_text(encoding="utf-8"))
+    for name in ("deliberate_sites", "deliberate_take_references"):
+        record["inputs"][name]["sha256"] = _sha((world.repo / SPECS[name]).read_bytes())
+    record["inputs"][f"deliberate_decodes_{model}"]["sha256"] = _sha(world.manifest.read_bytes())
+    if h448_sha256 is not None:
+        record["pins"]["h448_sha256"] = h448_sha256
+    return record
+
+
 @pytest.fixture
 def world(tmp_path) -> World:
     return World(tmp_path)
@@ -228,17 +274,17 @@ def test_a_non_finite_artifact_is_not_written(tmp_path):
 def test_main_loads_through_the_guarded_take_decode_loader(world, tmp_path, monkeypatch, model,
                                                            revision):
     loads = []
+    checkpoint_sha256 = stage_h448(tmp_path, monkeypatch)
 
     def load(model_ref, **kwargs):
         loads.append((model_ref, kwargs))
-        return world.decoder()
+        return Baseline(model, world.posteriors)
 
     monkeypatch.setattr(take_decode, "load_decoder", load)
-    # ``main`` checks the sites and references against the freeze (selfcheck r1 S1.4); the
-    # synthetic repo's own digests stand in for the freeze's.
-    record = {"inputs": {name: {"path": SPECS[name], "sha256": _sha(
-        (world.repo / SPECS[name]).read_bytes())}
-        for name in ("deliberate_sites", "deliberate_take_references")}}
+    # ``main`` binds the sites, references and take manifest to the freeze (selfcheck r1 S1.4,
+    # Sol r1 R1.4) and the loaded producer to its pins; the synthetic world's own digests stand
+    # in for the freeze's.
+    record = frozen_record(world, model, h448_sha256=checkpoint_sha256)
     monkeypatch.setattr(freeze_guard, "_validated_freeze", lambda: record)
     out = tmp_path / "out" / f"{model}.take_margins.json"
     take_margins.main(["--model", model, "--manifest", str(world.manifest),

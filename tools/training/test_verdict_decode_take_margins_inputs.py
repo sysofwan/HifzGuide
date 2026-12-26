@@ -1,7 +1,8 @@
 """Selfcheck r1 S1.1, S1.3 and S1.4 for the take-margin tool (#410, first PR), locked.
 
 Added after ``test_verdict_decode_take_margins.py`` (whose fixtures it reuses, and whose tests
-stand unchanged).
+stand unchanged). ``Wired`` changed in Sol r1's turn only as R1.4 requires: the record is the real
+freeze's with the world's digests, and the loaded decoder is a ``Baseline`` with a producer.
 
 * **S1.1.** The site word is ``word_index - window_start`` in the reference's window. 60 of the
   210 real sites have ``window_start > 0``; every site of the first file has ``window_start = 0``,
@@ -30,11 +31,14 @@ from training.test_verdict_decode_take_margins import (
     SPECS,
     STARTS,
     WORDS,
+    Baseline,
     FakeDecoder,
     World,
     _posteriors,
     _sha,
     _wav,
+    frozen_record,
+    stage_h448,
 )
 
 #: site -> (window_start, word_index, weak word): the site word sits at word_index - window_start.
@@ -92,17 +96,17 @@ def test_the_site_word_is_the_windows_position_not_the_ayahs_word_index(tmp_path
 
 # --- main: the inputs are the freeze's, the output is never replaced ----------------------------
 class Wired:
-    """``main`` over the synthetic world, the freeze patched to name its input digests."""
+    """``main`` over the synthetic world, the freeze patched to name its input digests (the real
+    record with the world's digests; Sol r1 R1.4 added the manifest and the loaded producer)."""
 
     def __init__(self, world: World, tmp_path: Path, monkeypatch):
         self.world, self.out = world, tmp_path / "out" / "h448.take_margins.json"
         self.loads: list = []
-        self.record = {"inputs": {
-            name: {"path": SPECS[name], "sha256": _sha((world.repo / SPECS[name]).read_bytes())}
-            for name in ("deliberate_sites", "deliberate_take_references")}}
+        self.record = frozen_record(world, "h448", h448_sha256=stage_h448(tmp_path, monkeypatch))
         monkeypatch.setattr(freeze_guard, "_validated_freeze", lambda: self.record)
-        monkeypatch.setattr(take_decode, "load_decoder",
-                            lambda *args, **kwargs: self.loads.append(args) or world.decoder())
+        monkeypatch.setattr(
+            take_decode, "load_decoder",
+            lambda *args, **kwargs: self.loads.append(args) or Baseline("h448", world.posteriors))
 
     def main(self) -> int:
         return take_margins.main([

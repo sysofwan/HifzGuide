@@ -1055,18 +1055,30 @@ def _sukun_truth_site(site_id: str, reference: str, index: int):
         prescribed="sukun", heard="sukun", stratum="", stratum_population=1)
 
 
-def s3_slots(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None):
-    """The mushaf-sukun slots of one fresh.look item, built from base alone (r28 §7, r13 §1)."""
+def word_offsets(phonemes: str) -> list[int]:
+    """The per-word character offsets of a space-bearing phonetizer reference."""
+    offsets = [0]
+    for word in phonemes.split(" ")[:-1]:
+        offsets.append(offsets[-1] + len(word) + 1)
+    offsets.append(len(phonemes))
+    return offsets
+
+
+def s3_slot_records(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None,
+                    offsets=None):
+    """Like :func:`s3_slots`, keeping each slot's carrier ``ref_index`` in the ayah phonemes.
+
+    The readout keys its slots ``(key, ref_index)`` (architect r30 §1). Both functions share
+    this loop; ``s3_slots`` strips ``ref_index`` down to the freeze's four-field slot.
+    """
     from tadabur import sukun_reference
     from training import site_outcomes as outcome_engine
 
     if not item.get("gating"):
         return []
-    offsets = [0]
-    words = phonemes.split(" ")
-    for word in words[:-1]:
-        offsets.append(offsets[-1] + len(word) + 1)
-    offsets.append(len(phonemes))
+    if offsets is None:
+        offsets = word_offsets(phonemes)
+    offsets = list(offsets)
     graded = set(graded_words)
     waqf = set(waqf_words)
     candidates = []
@@ -1095,8 +1107,19 @@ def s3_slots(item, decode, phonemes, *, graded_words, waqf_words, marks_from=Non
             return []
         candidate_outcomes = outcome_engine.item_outcomes(kept, marks_from)
         heard_by_site = {site.site_id: candidate_outcomes[site.site_id].committed for site in kept}
-    return [{"surah": item["surah"], "ayah": item["ayah"], "prescribed": "sukun",
-             "heard": heard_by_site[site.site_id]} for site in kept]
+    return [{"ref_index": site.reference_index, "surah": item["surah"], "ayah": item["ayah"],
+             "prescribed": "sukun", "heard": heard_by_site[site.site_id]} for site in kept]
+
+
+def s3_slots(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None,
+             offsets=None):
+    """The mushaf-sukun slots of one fresh.look item, built from base alone (r28 §7, r13 §1)."""
+    return [
+        {name: value for name, value in record.items() if name != "ref_index"}
+        for record in s3_slot_records(
+            item, decode, phonemes, graded_words=graded_words, waqf_words=waqf_words,
+            marks_from=marks_from, offsets=offsets)
+    ]
 
 
 # --- pins (prereg §1, §3, §6; architect r27 B1) ---------------------------------------------

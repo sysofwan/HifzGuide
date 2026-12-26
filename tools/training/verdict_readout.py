@@ -1086,7 +1086,7 @@ def _check_order(confirm_refs: dict) -> None:
                 )
 
 
-def _check_site_manifests(sites, record: dict, grades) -> dict:
+def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
     """Open, hash and bind every named decode manifest; return the confirm.1 reads."""
     identities = sites.identities()
     if not isinstance(identities, dict):
@@ -1106,10 +1106,10 @@ def _check_site_manifests(sites, record: dict, grades) -> dict:
 
     non_frozen: dict = {}
     for key in sites.keys():
-        if (key.kind, key.model) in verdict_sites.MANIFEST_INPUTS:
-            continue  # the format module already bound this file to the frozen input's digest
         ref = sites.decode_manifest(key)
         payload = payload_for(ref, f"decode_manifest for {tuple(key)}")
+        if (key.kind, key.model) in verdict_sites.MANIFEST_INPUTS:
+            continue  # the format module bound it to the frozen input; its bytes are hashed above
         if key.kind in ("look_words", "panel", "takes", "plants"):
             non_frozen.setdefault(
                 (key.kind, key.model, ref["path"], ref["sha256"]), (key, payload))
@@ -1249,6 +1249,27 @@ def _check_site_manifests(sites, record: dict, grades) -> dict:
                     f"confirm_1 manifest for {model} frame item {key} does not match the "
                     f"frame list or the other models"
                 )
+        frozen_item = universe.get(key)
+        if frozen_item is None:
+            raise ValueError(
+                f"frame item {key} is not in the frozen confirm.1 manifest"
+            )
+        ayah = (int(frame_row["surah"]), int(frame_row["ayah"]))
+        if ayah != frozen_item["ayah"]:
+            raise ValueError(
+                f"frame item {key} is at {ayah[0]}:{ayah[1]}, not the frozen confirm.1 "
+                f"manifest's {frozen_item['ayah']}"
+            )
+        if bool(frame_row["gating"]) != frozen_item["gating"]:
+            raise ValueError(
+                f"frame item {key} gating {frame_row['gating']!r} is not the frozen "
+                f"confirm.1 manifest's {frozen_item['gating']!r}"
+            )
+        if not margins or int(frame_row["start_word"]) != min(int(word) for word in margins):
+            raise ValueError(
+                f"frame item {key} start_word {frame_row['start_word']!r} is not the "
+                f"smallest margins word"
+            )
         frame[key] = {
             "key": key, "surah": frame_row["surah"], "ayah": frame_row["ayah"],
             "start_word": frame_row["start_word"], "margins": dict(margins),
@@ -1284,7 +1305,8 @@ def run(run_dir) -> dict:
     confirm_1 = None
     if (Path(run_dir) / verdict_sites.SITES_FILE).is_file():
         sites = verdict_sites.read_sites(run_dir, record, record_sha256)
-        confirm_1 = _check_site_manifests(sites, record, grades)
+        confirm_1 = _check_site_manifests(
+            sites, record, grades, expected[CONFIRM_1])
     values, unavailable = _compute_rows(grades, record, sites, confirm_1=confirm_1)
     if sites is None:
         unavailable = {

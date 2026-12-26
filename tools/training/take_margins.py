@@ -7,8 +7,11 @@ drop takes included (the app grades every take against the mushaf).
 
 A WAV that is not the manifest's, a site with no reference, a take that cannot be aligned or a
 non-finite margin is a ``ValueError`` naming the take: no item is dropped or padded. ``main``
-refuses an existing ``--out`` (the artifact is committed) and verifies the site list and take
-references against the freeze record's digests before any decoder loads.
+refuses an existing ``--out`` or sibling provenance (the artifact is committed), verifies the
+site list, take references and the model's frozen take manifest against the freeze record's
+digests, and checks the loaded producer against the frozen weights and decode fingerprint
+before any take is scored. It writes ``<model>.take_margins.provenance.json`` beside the
+artifact binding the producer, inputs and artifact; the artifact itself keeps its two keys.
 
 Usage (from ``tools/``)::
 
@@ -21,6 +24,7 @@ Usage (from ``tools/``)::
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
@@ -29,10 +33,11 @@ from pathlib import Path
 from tadabur import tlog_ident
 from tadabur.recording import decode_take, require_16_khz_mono_wav
 from tadabur.tlog_index import write_bytes
-from training import freeze_calc, freeze_guard, freeze_inputs, take_decode, truth_baseline
+from training import freeze_calc, freeze_guard, freeze_inputs, lineage, take_decode, truth_baseline
 from training.confidence_dial import word_margins
-from training.confidence_dial_fresh import read_manifest
+from training.confidence_dial_produce import producer_record
 from training.confidence_dial_sweep import measured_margin
+from training.decoding import INFERENCE_POLICY
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPECS = {spec.name: spec.path for spec in freeze_inputs.INPUT_SPECS}
@@ -73,9 +78,80 @@ def _load_sites(sites_bytes: bytes,
     return site_by_id, reference_by_id
 
 
+def _manifest_of(path: Path, data: bytes) -> dict:
+    """The take manifest in ``data``, decompressed when ``path`` names a gzipped file."""
+    text = gzip.decompress(data) if Path(path).suffix == ".gz" else data
+    return json.loads(text.decode("utf-8"))
+
+
+def _require_manifest_bytes(model: str, data: bytes, record: Mapping) -> str:
+    """The take manifest's digest, refused unless it is ``model``'s frozen one."""
+    name = f"deliberate_decodes_{model}"
+    inputs = record.get("inputs") if isinstance(record, Mapping) else None
+    entry = inputs.get(name) if isinstance(inputs, Mapping) else None
+    expected = entry.get("sha256") if isinstance(entry, Mapping) else None
+    digest = hashlib.sha256(data).hexdigest()
+    if not isinstance(expected, str) or digest != expected:
+        raise ValueError(f"{name} sha256 {digest} is not the freeze record's {expected!r}")
+    return digest
+
+
+def _require_producer(model: str, producer: Mapping, record: Mapping) -> None:
+    """Refuse a loaded producer that is not the freeze's ``model`` weights and decode."""
+    pins = record.get("pins") if isinstance(record, Mapping) else None
+    identity = producer.get("identity") if isinstance(producer, Mapping) else None
+    if not isinstance(pins, Mapping) or not isinstance(identity, Mapping):
+        raise ValueError(f"{model}'s producer records no weights identity")
+    if model == "base":
+        expected = pins["base_model"]["revision"]
+        actual = identity.get("hub_revision")
+        if actual != expected:
+            raise ValueError(
+                f"base hub_revision {actual!r} is not the freeze's revision {expected!r}")
+    else:
+        expected = pins["h448_sha256"]
+        actual = identity.get("checkpoint_sha256")
+        if actual != expected:
+            raise ValueError(
+                f"h448 checkpoint_sha256 {actual!r} is not the freeze's h448_sha256 "
+                f"{expected!r}")
+    decode = record.get("decode")
+    expected_decode = decode.get("deliberate_takes") if isinstance(decode, Mapping) else None
+    fingerprints = producer.get("fingerprints") if isinstance(producer, Mapping) else None
+    checks = fingerprints.get("checks") if isinstance(fingerprints, Mapping) else None
+    if not isinstance(expected_decode, Mapping) or not isinstance(checks, Mapping):
+        raise ValueError(f"{model}'s producer records no checks fingerprint")
+    if checks.get("mode") != expected_decode["mode"]:
+        raise ValueError(
+            f"{model} checks fingerprint mode {checks.get('mode')!r} is not the freeze's "
+            f"{expected_decode['mode']!r}")
+    for field in ("weights_dtype", "batch_size", "device_type", "autocast"):
+        if checks.get(field) != expected_decode[field]:
+            raise ValueError(
+                f"{model} checks fingerprint {field} {checks.get(field)!r} is not the "
+                f"freeze's {expected_decode[field]!r}")
+    if checks.get("policy") != INFERENCE_POLICY:
+        raise ValueError(
+            f"{model} checks fingerprint policy {checks.get('policy')!r} is not "
+            f"{INFERENCE_POLICY!r}")
+
+
+def _provenance_path(out: Path) -> Path:
+    """``<model>.take_margins.provenance.json`` beside ``<model>.take_margins.json``."""
+    name = out.name[:-len(".json")] if out.name.endswith(".json") else out.name
+    return out.with_name(f"{name}.provenance.json")
+
+
+def _parents(model: str, producer: Mapping) -> list[dict]:
+    if model == "base":
+        return [lineage.base_parent(tlog_ident.BASE_REVISION)]
+    return lineage.identity_parents({model: {"identity": dict(producer["identity"])}})
+
+
 def _take_margins(decoder, *, manifest_path: Path, audio_dir: Path, sites_bytes: bytes,
-                  references_bytes: bytes) -> dict:
-    manifest = read_manifest(Path(manifest_path))
+                  references_bytes: bytes, manifest_bytes: bytes | None = None) -> dict:
+    data = Path(manifest_path).read_bytes() if manifest_bytes is None else manifest_bytes
+    manifest = _manifest_of(Path(manifest_path), data)
     items = manifest.get("items") if isinstance(manifest, Mapping) else None
     if not isinstance(items, list):
         raise ValueError(f"{manifest_path}: the take manifest holds no items")
@@ -153,19 +229,41 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="the checkout holding the committed sites and take references")
     args = parser.parse_args(argv)
     out = Path(args.out)
-    if out.exists() or out.is_symlink():
-        raise FileExistsError(
-            f"refusing to overwrite an existing take margins output: {out.name} ({out})")
+    provenance_path = _provenance_path(out)
+    for path in (out, provenance_path):
+        if path.exists() or path.is_symlink():
+            raise FileExistsError(
+                f"refusing to overwrite an existing take margins output: {path.name} ({path})")
     repo = Path(args.repo)
     record = freeze_guard._validated_freeze()
     data = _verified_inputs(repo, record)
+    manifest_bytes = Path(args.manifest).read_bytes()
+    manifest_digest = _require_manifest_bytes(args.model, manifest_bytes, record)
     revision = tlog_ident.BASE_REVISION if args.model == "base" else None
     decoder = take_decode.load_decoder(
         truth_baseline.DEFAULT_MODELS[args.model], revision=revision)
+    producer = producer_record(args.model, decoder)
+    _require_producer(args.model, producer, record)
     artifact = _take_margins(decoder, manifest_path=args.manifest, audio_dir=args.audio_dir,
                              sites_bytes=data["deliberate_sites"],
-                             references_bytes=data["deliberate_take_references"])
+                             references_bytes=data["deliberate_take_references"],
+                             manifest_bytes=manifest_bytes)
     write_take_margins(artifact, out)
+    sites_path = repo / SPECS["deliberate_sites"]
+    references_path = repo / SPECS["deliberate_take_references"]
+    lineage.write_provenance(
+        provenance_path.parent, kind="eval", source="deliberate_takes",
+        parents=_parents(args.model, producer),
+        data_slices=[
+            {"producer": dict(producer)},
+            {"input": f"deliberate_decodes_{args.model}", "path": str(Path(args.manifest)),
+             "sha256": manifest_digest},
+            {"input": "deliberate_sites", "path": str(sites_path),
+             "sha256": hashlib.sha256(data["deliberate_sites"]).hexdigest()},
+            {"input": "deliberate_take_references", "path": str(references_path),
+             "sha256": hashlib.sha256(data["deliberate_take_references"]).hexdigest()},
+        ],
+        label_files=[out], filename=provenance_path.name, repo=repo)
     return 0
 
 

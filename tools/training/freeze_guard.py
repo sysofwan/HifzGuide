@@ -146,9 +146,10 @@ def _require_committed_document(document_path: Path) -> bytes:
                           capture_output=True)
     if blob.returncode != 0:
         raise RuntimeError(f"{relative} cannot be read from HEAD")
-    if current.read_bytes() != blob.stdout:
+    data = current.read_bytes()
+    if data != blob.stdout:
         raise RuntimeError(f"{relative} has uncommitted changes")
-    return current.read_bytes()
+    return data
 
 
 def _defuse(message: str) -> SystemExit:

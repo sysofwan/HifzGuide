@@ -3,11 +3,13 @@
 A run directory holds ``run.json`` (grade files) and, optionally, ``sites.json`` with one
 gzipped JSONL site file per ``SiteKey(kind, model, variant)`` under ``site_files/``. ``#410``
 writes the directory through this module; the readout reads it back only once every file's
-digest, row shape, model identity, fingerprint, decode manifest and freeze binding holds.
+digest, row shape and type, model identity, fingerprint, decode manifest and freeze binding
+holds.
 
 The site files carry the per-site facts the grade files do not: the frozen word sets of
-#381/#340/#341/#379, the X2 references, A8's Ship A decodes and labels_sukun's reported
-``tau_s`` decodes.
+#381/#340/#341/#379, A8's Ship A decodes, the keep-grade tashkeel errors and labels_sukun's
+reported ``tau_s`` words. X2's ambiguous words and the sukun slots are computed by the readout
+from each model's confirm.1 decode manifest (architect r30).
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import hashlib
 import io
 import json
 import math
+import re
 from collections import namedtuple
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,12 +29,14 @@ SITES_FILE = "sites.json"
 SITE_DIR = "site_files"
 MODELS = ("base", "h448", "control", "labels_sukun")
 
-KINDS = ("look_words", "takes", "panel", "sukun_slots", "x2", "ship_a", "plants",
+KINDS = ("look_words", "takes", "panel", "ship_a", "plants", "flag_tashkeel",
          "tau_s_words")
-#: The seven per-model kinds that exist for every model; ``tau_s_words`` only as variants.
-PER_MODEL_KINDS = KINDS[:-1]
+#: The five per-model kinds that exist for every model.
+PER_MODEL_KINDS = ("look_words", "takes", "panel", "ship_a", "plants")
+#: The kinds that exist only for these models (they carry the confirm.1 tashkeel cause).
+FLAG_TASHKEEL_MODELS = ("h448", "control", "labels_sukun")
 #: Kinds that also exist as labels_sukun's reported ``tau_s`` variant files.
-VARIANT_KINDS = ("takes", "panel", "sukun_slots", "tau_s_words")
+VARIANT_KINDS = ("takes", "panel", "tau_s_words")
 
 FIELDS = {
     "look_words": ("key", "word", "surah", "gating", "graded", "flagged", "flagged_balanced",
@@ -41,12 +46,9 @@ FIELDS = {
               "harness_blind", "committed", "carrier_aligned", "followed_text"),
     "panel": ("site_id", "prescribed", "committed", "carrier_aligned", "harness_heard_at_site",
               "harness_dropped"),
-    "sukun_slots": ("key", "surah", "ayah", "word", "case", "base_graded", "base_aligned",
-                    "base_heard", "committed", "carrier_aligned", "seen", "s3_slot"),
-    "x2": ("key", "word", "surah", "skeleton", "reached", "correct", "context_prior_correct",
-           "priors_sha256"),
     "ship_a": ("site_id", "committed", "carrier_aligned", "clip_sha256"),
     "plants": ("pair_id", "role", "graded", "flagged", "margin"),
+    "flag_tashkeel": ("key", "word", "tashkeel_errors"),
     "tau_s_words": ("key", "word", "surah", "graded", "flagged"),
 }
 
@@ -55,10 +57,9 @@ IDENTITY = {
     "look_words": ("key", "word"),
     "takes": ("site_id", "intent"),
     "panel": ("site_id",),
-    "sukun_slots": ("key", "word"),
-    "x2": ("key", "word"),
     "ship_a": ("site_id",),
     "plants": ("pair_id", "role"),
+    "flag_tashkeel": ("key", "word"),
     "tau_s_words": ("key", "word"),
 }
 
@@ -67,10 +68,19 @@ DECODE_OF = {
     "look_words": "fresh_look",
     "takes": "deliberate_takes",
     "panel": "fresh_look",
-    "sukun_slots": "fresh_look",
-    "x2": "fresh_look",
+    "plants": "deliberate_takes",
+    "flag_tashkeel": "fresh_look",
     "tau_s_words": "fresh_look",
 }
+
+#: Ship A's own decode engine (architect r30 §4): confirmed-stream-v2-flush, b = 0, fp32.
+SHIP_A_ENGINE = {
+    "mode": "confirmed-stream-v2-flush", "weights_dtype": "fp32",
+    "policy": "fp32-features-v1", "autocast": True, "device_type": "cuda",
+    "batch_size": 16,
+}
+#: Ship A's producer settings the readout binds from the decode manifest (r30 §4).
+SHIP_A_PRODUCER = {"segment_margin_s": 0.5, "block": 0}
 
 #: Frozen inputs whose SHA-256 a base or h448 file must name as its decode manifest.
 MANIFEST_INPUTS = {
@@ -78,10 +88,33 @@ MANIFEST_INPUTS = {
     ("takes", "h448"): "deliberate_decodes_h448",
     ("look_words", "base"): "dial_manifest_base_look",
     ("look_words", "h448"): "dial_manifest_h448_look",
+    ("panel", "base"): "dial_manifest_base_look",
+    ("panel", "h448"): "dial_manifest_h448_look",
 }
 
+#: The decode set a kind's manifest belongs to (one manifest per model and decode set).
+MANIFEST_SET = {
+    "look_words": "fresh_look", "panel": "fresh_look", "takes": "deliberate_takes",
+    "tau_s_words": "confirm_1", "flag_tashkeel": "confirm_1", "ship_a": "ship_a",
+    "plants": "plants",
+}
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_HARAKAS = frozenset(("fatha", "damma", "kasra"))
+_MARKS = _HARAKAS | frozenset(("sukun",))
+_HARAKA_OR_NONE = _MARKS | frozenset((None,))
+_HEARD = _MARKS | frozenset(("unclear", None))
+_TAKEL_MARK_NAMES = frozenset(("fatha", "damma", "kasra", "sukun"))
+_INTENTS = frozenset(("correct", "drop"))
+_STRATA = frozenset(("mid_word", "final_wasl"))
+_ROLES = frozenset(("plant", "decoy"))
+_SHIP_STATES = frozenset(("held", "not_held", "unclear"))
+
 SiteKey = namedtuple("SiteKey", ("kind", "model", "variant"))
-SiteFile = namedtuple("SiteFile", ("rows", "decode_manifest_sha256", "fingerprint"))
+SiteFile = namedtuple(
+    "SiteFile", ("rows", "decode_manifest", "fingerprint", "take_margins"),
+    defaults=(None,),
+)
 
 
 @dataclass(frozen=True)
@@ -90,14 +123,29 @@ class Sites:
 
     _rows: dict
     _manifests: dict
+    _take_margins: dict | None = None
+    _confirm_1_manifests: dict | None = None
+    _frame_list: dict | None = None
 
     def rows(self, key) -> list[dict]:
         key = key if isinstance(key, SiteKey) else SiteKey(*key)
         return list(self._rows[key])
 
-    def decode_manifest_sha256(self, key) -> str:
+    def decode_manifest(self, key) -> dict:
         key = key if isinstance(key, SiteKey) else SiteKey(*key)
-        return self._manifests[key]
+        return dict(self._manifests[key])
+
+    def take_margins(self, key):
+        key = key if isinstance(key, SiteKey) else SiteKey(*key)
+        if self._take_margins is None:
+            return None
+        return self._take_margins.get(key)
+
+    def confirm_1_manifests(self) -> dict:
+        return self._confirm_1_manifests
+
+    def frame_list(self) -> dict:
+        return self._frame_list
 
 
 def _as_key(key) -> SiteKey:
@@ -110,6 +158,7 @@ def _key_order(key: SiteKey) -> tuple:
 
 def _expected_keys(record: dict) -> set[SiteKey]:
     keys = {SiteKey(kind, model, "") for kind in PER_MODEL_KINDS for model in MODELS}
+    keys |= {SiteKey("flag_tashkeel", model, "") for model in FLAG_TASHKEEL_MODELS}
     keys |= {
         SiteKey(kind, "labels_sukun", f"tau_s={value}")
         for kind in VARIANT_KINDS
@@ -131,17 +180,133 @@ def _row_identity(kind: str, row: dict) -> tuple:
     return tuple(row[field] for field in IDENTITY[kind])
 
 
+def _is_bool(value) -> bool:
+    return type(value) is bool
+
+
+def _is_int(value) -> bool:
+    return type(value) is int
+
+
+def _is_str(value) -> bool:
+    return type(value) is str
+
+
+def _is_number(value) -> bool:
+    return (type(value) in (int, float)) and math.isfinite(value)
+
+
+def _is_margin(value) -> bool:
+    return (type(value) in (int, float)) and math.isfinite(value)
+
+
+def _is_causes(value) -> bool:
+    return type(value) is list and all(type(item) is str for item in value)
+
+
+def _is_enum(vocab):
+    return lambda value: type(value) is str and value in vocab
+
+
+def _nullable(inner):
+    return lambda value: value is None or inner(value)
+
+
+def _is_tashkeel_mark(value) -> bool:
+    if value is None:
+        return True
+    if type(value) is not str:
+        return False
+    if value in _TAKEL_MARK_NAMES:
+        return True
+    return len(value) == 1 and not value.isascii()
+
+
+def _is_tashkeel_errors(value) -> bool:
+    if type(value) is not list:
+        return False
+    for error in value:
+        if type(error) is not list or len(error) != 3:
+            return False
+        expected, heard, group = error
+        if not _is_tashkeel_mark(expected) or not _is_tashkeel_mark(heard):
+            return False
+        if not _is_int(group) or group < 0:
+            return False
+    return True
+
+
+def _is_ship_committed(value) -> bool:
+    if value is None:
+        return True
+    if type(value) is not str:
+        return False
+    if value in _SHIP_STATES:
+        return True
+    return len(value) == 1 and "\u0600" <= value <= "\u06FF"
+
+
+def _is_sha(value) -> bool:
+    return type(value) is str and _SHA256.fullmatch(value) is not None
+
+
+def _is_repo_path(value) -> bool:
+    if type(value) is not str or not value or value.startswith("/") or "\\" in value:
+        return False
+    return all(part not in ("", ".", "..") for part in value.split("/"))
+
+
+#: R1.6: the field types checked by the writer AND the reader, so no value is coerced.
+FIELD_TYPES = {
+    "look_words": {
+        "key": _is_str, "word": _is_int, "surah": _is_int, "gating": _is_bool,
+        "graded": _is_bool, "flagged": _is_bool, "flagged_balanced": _is_bool,
+        "causes": _is_causes, "margin": _is_margin,
+    },
+    "takes": {
+        "site_id": _is_str, "intent": _is_enum(_INTENTS), "stratum": _is_enum(_STRATA),
+        "prescribed": _is_enum(_HARAKAS), "graded": _is_bool, "flagged": _is_bool,
+        "flagged_balanced": _is_bool, "margin": _is_margin, "tashkeel_at_site": _is_bool,
+        "harness_heard_at_site": _nullable(_is_enum(_HEARD)),
+        "harness_blind": _is_bool, "committed": _nullable(_is_enum(_MARKS)),
+        "carrier_aligned": _is_bool, "followed_text": _is_bool,
+    },
+    "panel": {
+        "site_id": _is_str, "prescribed": _nullable(_is_enum(_MARKS)),
+        "committed": _nullable(_is_enum(_MARKS)),
+        "carrier_aligned": _is_bool,
+        "harness_heard_at_site": _nullable(_is_enum(_HEARD)),
+        "harness_dropped": _is_bool,
+    },
+    "ship_a": {
+        "site_id": _is_str, "committed": _nullable(_is_ship_committed),
+        "carrier_aligned": _is_bool, "clip_sha256": _is_sha,
+    },
+    "plants": {
+        "pair_id": _is_str, "role": _is_enum(_ROLES), "graded": _is_bool,
+        "flagged": _is_bool, "margin": _is_margin,
+    },
+    "flag_tashkeel": {
+        "key": _is_str, "word": _is_int, "tashkeel_errors": _is_tashkeel_errors,
+    },
+    "tau_s_words": {
+        "key": _is_str, "word": _is_int, "surah": _is_int, "graded": _is_bool,
+        "flagged": _is_bool,
+    },
+}
+
+
 def _check_row(kind: str, row) -> None:
     if not isinstance(row, dict) or set(row) != set(FIELDS[kind]):
         raise ValueError(
             f"site row in {kind} must have exactly the fields {FIELDS[kind]}, no more and no less"
         )
-    if "margin" in row:
-        margin = row["margin"]
-        if (isinstance(margin, bool) or not isinstance(margin, (int, float))
-                or not math.isfinite(margin)):
+    for field in FIELDS[kind]:
+        value = row[field]
+        ok = FIELD_TYPES[kind][field](value)
+        if not ok:
             raise ValueError(
-                f"site row in {kind} has margin {margin!r}, not a finite number"
+                f"site row in {kind} field {field} has invalid value {value!r}"
             )
 
 
@@ -157,6 +322,36 @@ def _check_rows(kind: str, rows) -> list[dict]:
         seen.add(identity)
     copies.sort(key=lambda row: _row_identity(kind, row))
     return copies
+
+
+def _check_manifest_ref(value, name: str) -> None:
+    """A ``{path, sha256}`` reference: repo-relative path and 64 lowercase hex digits."""
+    if not isinstance(value, dict) or set(value) != {"path", "sha256"}:
+        raise ValueError(f"{name} must be an object with exactly path and sha256")
+    if not _is_repo_path(value["path"]):
+        raise ValueError(f"{name} path {value['path']!r} is not a repo-relative path")
+    if not _is_sha(value["sha256"]):
+        raise ValueError(
+            f"{name} sha256 {value['sha256']!r} is not 64 lowercase hex digits"
+        )
+
+
+def _check_header_shape(header: dict) -> None:
+    if not isinstance(header, dict) or header.get("schema") != SCHEMA:
+        raise ValueError(
+            f"site header schema {header.get('schema') if isinstance(header, dict) else None!r} "
+            f"is not {SCHEMA!r}"
+        )
+    manifests = header.get("confirm_1_manifests")
+    if not isinstance(manifests, dict) or set(manifests) != set(MODELS):
+        raise ValueError(
+            f"site header confirm_1_manifests must name exactly {MODELS}"
+        )
+    for model in MODELS:
+        _check_manifest_ref(manifests[model], f"site header confirm_1_manifests[{model}]")
+    if "frame_list" not in header:
+        raise ValueError("site header frame_list is missing")
+    _check_manifest_ref(header["frame_list"], "site header frame_list")
 
 
 def _refuse_json_constant(token: str):
@@ -178,16 +373,22 @@ def _write_jsonl_gz(path: Path, rows: list[dict]) -> bytes:
 
 def write_sites(run_dir, *, header: dict, files: dict) -> Path:
     """Write ``sites.json`` and the site files: deterministic bytes, strict JSON."""
-    if not isinstance(header, dict) or header.get("schema") != SCHEMA:
-        raise ValueError(
-            f"site header schema {header.get('schema') if isinstance(header, dict) else None!r} "
-            f"is not {SCHEMA!r}"
-        )
+    _check_header_shape(header)
     ordered = []
     for raw_key, entry in files.items():
         key = _as_key(raw_key)
         if key.kind not in FIELDS:
             raise ValueError(f"site file {tuple(key)} names unknown kind {key.kind!r}")
+        _check_manifest_ref(entry.decode_manifest,
+                            f"site file {tuple(key)} decode_manifest")
+        if key.kind == "takes":
+            _check_manifest_ref(entry.take_margins, f"site file {tuple(key)} take_margins")
+        elif entry.take_margins is not None:
+            raise ValueError(
+                f"site file {tuple(key)} take_margins is only for takes files"
+            )
+        if not isinstance(entry.fingerprint, dict):
+            raise ValueError(f"site file {tuple(key)} fingerprint is not an object")
         ordered.append((key, _check_rows(key.kind, entry.rows), entry))
     ordered.sort(key=lambda item: _key_order(item[0]))
 
@@ -204,8 +405,9 @@ def write_sites(run_dir, *, header: dict, files: dict) -> Path:
             "kind": key.kind, "model": key.model, "variant": key.variant,
             "path": relative.as_posix(),
             "sha256": hashlib.sha256(payload).hexdigest(),
-            "decode_manifest_sha256": entry.decode_manifest_sha256,
+            "decode_manifest": entry.decode_manifest,
             "fingerprint": entry.fingerprint,
+            "take_margins": entry.take_margins,
         })
 
     manifest = dict(header)
@@ -219,10 +421,7 @@ def write_sites(run_dir, *, header: dict, files: dict) -> Path:
 
 
 def _check_header(header: dict, record: dict, record_sha256: str) -> None:
-    if header.get("schema") != SCHEMA:
-        raise ValueError(
-            f"site header schema {header.get('schema')!r} is not {SCHEMA!r}"
-        )
+    _check_header_shape(header)
     if header.get("freeze_record_sha256") != record_sha256:
         raise ValueError(
             f"site header freeze_record_sha256 {header.get('freeze_record_sha256')!r} "
@@ -251,44 +450,64 @@ def _check_header(header: dict, record: dict, record_sha256: str) -> None:
                 )
 
 
+def _expected_fingerprint(record: dict, key: SiteKey) -> dict:
+    if key.kind == "ship_a":
+        return dict(SHIP_A_ENGINE)
+    base = dict(record["decode"][DECODE_OF[key.kind]])
+    if key.model == "labels_sukun":
+        tau_s = (
+            _variant_tau_s(key.variant) if key.variant else record["tau_s"]["value"]
+        )
+        base.update(tau_s=tau_s, reported_tau_s=list(record["tau_s"]["reported"]))
+    return base
+
+
 def _bind_files(files: dict[SiteKey, SiteFile], record: dict) -> None:
     for key in sorted(files, key=_key_order):
         entry = files[key]
+        _check_manifest_ref(entry.decode_manifest,
+                            f"site file {tuple(key)} decode_manifest")
         manifest_input = MANIFEST_INPUTS.get((key.kind, key.model))
         if manifest_input is not None:
-            expected = record["inputs"][manifest_input]["sha256"]
-            if entry.decode_manifest_sha256 != expected:
+            frozen = record["inputs"][manifest_input]
+            expected = {"path": frozen["path"], "sha256": frozen["sha256"]}
+            if entry.decode_manifest != expected:
                 raise ValueError(
-                    f"site file {tuple(key)} decode_manifest_sha256 "
-                    f"{entry.decode_manifest_sha256!r} is not the frozen {manifest_input} "
-                    f"{expected!r}"
+                    f"site file {tuple(key)} decode_manifest {entry.decode_manifest!r} "
+                    f"is not the frozen {manifest_input}"
                 )
+        if key.kind == "takes":
+            _check_manifest_ref(entry.take_margins, f"site file {tuple(key)} take_margins")
+        elif entry.take_margins is not None:
+            raise ValueError(
+                f"site file {tuple(key)} take_margins is only for takes files"
+            )
         fingerprint = entry.fingerprint
         if not isinstance(fingerprint, dict):
             raise ValueError(f"site file {tuple(key)} fingerprint is not an object")
-        decode_name = DECODE_OF.get(key.kind)
-        if decode_name is None:
+        expected = _expected_fingerprint(record, key)
+        if key.kind == "ship_a":
+            if fingerprint != SHIP_A_ENGINE:
+                raise ValueError(
+                    f"site file {tuple(key)} fingerprint is not Ship A's engine"
+                )
             continue
-        decode = record["decode"][decode_name]
         if key.model == "labels_sukun":
-            expected_tau = (
-                _variant_tau_s(key.variant) if key.variant else record["tau_s"]["value"]
-            )
-            if "tau_s" not in fingerprint or fingerprint["tau_s"] != expected_tau:
+            if fingerprint.get("tau_s") != expected["tau_s"]:
                 raise ValueError(
                     f"site file {tuple(key)} tau_s {fingerprint.get('tau_s')!r} is not the "
-                    f"freeze's {expected_tau!r}"
+                    f"freeze's {expected['tau_s']!r}"
                 )
-            if fingerprint.get("reported_tau_s") != list(record["tau_s"]["reported"]):
+            if fingerprint.get("reported_tau_s") != expected["reported_tau_s"]:
                 raise ValueError(
                     f"site file {tuple(key)} reported_tau_s "
                     f"{fingerprint.get('reported_tau_s')!r} does not bind to the freeze record"
                 )
-            base = {
+            rest = {
                 name: value for name, value in fingerprint.items()
                 if name not in ("tau_s", "reported_tau_s")
             }
-            if base != decode:
+            if rest != record["decode"]["fresh_look"]:
                 raise ValueError(
                     f"site file {tuple(key)} fingerprint does not match the freeze record"
                 )
@@ -297,7 +516,7 @@ def _bind_files(files: dict[SiteKey, SiteFile], record: dict) -> None:
                 raise ValueError(
                     f"site file {tuple(key)} carries tau_s, which only labels_sukun has"
                 )
-            if fingerprint != decode:
+            if fingerprint != expected:
                 raise ValueError(
                     f"site file {tuple(key)} fingerprint does not match the freeze record"
                 )
@@ -387,10 +606,15 @@ def read_sites(run_dir, record: dict, record_sha256: str) -> Sites:
                 f"{entry.get('sha256')}"
             )
         rows = _read_rows(target, payload, key)
-        files[key] = SiteFile(rows, entry.get("decode_manifest_sha256"),
-                              entry.get("fingerprint"))
+        files[key] = SiteFile(
+            rows, entry.get("decode_manifest"), entry.get("fingerprint"),
+            entry.get("take_margins"),
+        )
     _bind_files(files, record)
     return Sites(
         {key: tuple(entry.rows) for key, entry in files.items()},
-        {key: entry.decode_manifest_sha256 for key, entry in files.items()},
+        {key: entry.decode_manifest for key, entry in files.items()},
+        {key: entry.take_margins for key, entry in files.items()},
+        dict(manifest["confirm_1_manifests"]),
+        dict(manifest["frame_list"]),
     )

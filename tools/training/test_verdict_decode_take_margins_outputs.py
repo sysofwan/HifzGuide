@@ -6,7 +6,7 @@ file stands unchanged).
 * **R2.2.** ``--out``'s basename must be ``<model>.take_margins.json``. The two frozen take
   manifests hold the same 350 ordered WAV digests, so base's margins under h448's name would
   pass the readout's parallel-list check. Any other basename -- the other model's name, a bare
-  ``take_margins.json``, the provenance sidecar's own name -- is a ``ValueError`` before a
+  ``take_margins.json``, the provenance sidecar's own name (``provenance.<model>.take_margins.json``) -- is a ``ValueError`` before a
   decoder loads, and nothing is written.
 * **R2.3.** A refusal at any point leaves neither final file, and a run never touches a file it
   did not create. Sol's reproduction: a checksum-identical copy of the frozen manifest under a
@@ -35,11 +35,11 @@ def frozen(request, tmp_path, monkeypatch) -> Frozen:
 # --- R2.2: the names are the model's ----------------------------------------------------------------
 @pytest.mark.parametrize("name", [
     "{other}.take_margins.json", "take_margins.json", "{model}.json", "{model}.margins.json",
-    "{model}.take_margins.provenance.json", "{model}.take_margins.json.bak"])
+    "provenance.{model}.take_margins.json", "{model}.take_margins.json.bak"])
 def test_an_output_not_named_for_the_model_is_refused_before_a_load(frozen, name):
     wrong = frozen.out.with_name(name.format(model=frozen.model, other=OTHER[frozen.model]))
     frozen.out = wrong
-    frozen.provenance = wrong.with_name(f"{wrong.stem}.provenance.json")
+    frozen.provenance = wrong.with_name(f"provenance.{wrong.stem}.json")
     with pytest.raises(ValueError):
         frozen.main()
     assert frozen.loads == [] and frozen.scored == []

@@ -11,8 +11,8 @@ swapped manifest would otherwise pass the readout's parallel-list check unnotice
   is ``pins.h448_sha256`` (``ValueError`` naming ``revision`` / ``h448_sha256``), and the checks
   fingerprint carries ``decode.deliberate_takes``' mode and settings (``ValueError`` naming the
   field, e.g. ``weights_dtype``). This is checked after the load and before any take is scored.
-* Beside ``<model>.take_margins.json`` goes ``<model>.take_margins.provenance.json``
-  (``lineage.write_provenance``, ``kind`` ``eval``): the model's parents as
+* Beside ``<model>.take_margins.json`` goes ``provenance.<model>.take_margins.json``
+  (named so the lineage guard's ``provenance*.json`` scan covers it; ``lineage.write_provenance``, ``kind`` ``eval``): the model's parents as
   ``take_decode`` records them, the artifact in ``label_files`` and, in ``data_slices``, the
   producer record, the take manifest, the sites and the references with their digests. The
   artifact itself keeps exactly its two keys. A refusal leaves neither file; an existing
@@ -68,7 +68,7 @@ class Frozen:
         monkeypatch.setattr(freeze_guard, "_validated_freeze", lambda: self.record)
         monkeypatch.setattr(take_decode, "load_decoder", self._load)
         self.out = tmp_path / "out" / f"{model}.take_margins.json"
-        self.provenance = self.out.with_name(f"{model}.take_margins.provenance.json")
+        self.provenance = self.out.with_name(f"provenance.{model}.take_margins.json")
 
     def _load(self, model_ref, **kwargs):
         self.loads.append(model_ref)
@@ -126,6 +126,14 @@ def test_a_decoder_with_another_fingerprint_is_refused_before_any_take_is_scored
 
 
 # --- the provenance beside the artifact -------------------------------------------------------------
+def test_the_sidecars_name_is_one_the_lineage_guard_scans(frozen):
+    from training import test_lineage_guard
+
+    frozen.main()
+    assert frozen.provenance.is_file()
+    assert test_lineage_guard.is_manifest(str(frozen.provenance))
+
+
 def _slices(path: Path) -> list[dict]:
     provenance = json.loads(path.read_text(encoding="utf-8"))
     return [entry for entry in provenance["data_slices"] if isinstance(entry, dict)]

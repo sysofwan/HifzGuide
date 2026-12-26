@@ -121,10 +121,16 @@ parent.
 - amendment 1 A5, condition 3: "and fresh.confirm.1 has not been opened.";
 - the freeze record: `preconditions.fresh_confirm_1_not_opened: true`.
 
-Read literally, they are not exact: B4's exclusion reads parsed the manifest file. No one listened to, decoded or
-scored a fresh.confirm.1 row. None of the three is edited, and this amendment does not rule that they hold as written.
-The owner is asked on #348 which meaning applies, and the answer is recorded there before the readout runs. The readout
-prints the attestation with this disclosure beside it.
+Read literally, they are not exact, for two reasons:
+- B4's exclusion reads parsed the manifest file. They read no audio, decode or grade.
+- The base teacher decoded the slice once to identify each row's ayah and set the gating flag. That pass is
+  registered and allowed: "Teacher-only identification is not a student read."
+  (`docs/tlog-fresh-slices-amendment.md` §4).
+
+No listening to the slice, no student decode of it, and no verdict decode or grade by any model is on record. None of
+the three texts is edited, and this amendment does not rule that they hold as written. The owner is asked on #348 which
+meaning applies. The answer is recorded there **before #410 decodes or grades anything on fresh.confirm.1**. The
+readout prints the attestation with this disclosure beside it.
 
 **How the readout applies it.**
 - The freeze files stay byte-identical, and the readout reads them as they are.
@@ -133,7 +139,8 @@ prints the attestation with this disclosure beside it.
   pins that value, reports it beside the freeze's `documents` digests, and refuses to run if the committed file
   differs.
 
-**Before the next step.** Until this amendment is merged on `main`:
+**Before the next step.** #410 decodes or grades nothing on fresh.confirm.1, with any model, until the owner's answer
+above is recorded on #348. Until this amendment is merged on `main`:
 - #410 decodes no arm, on any evaluation set. The freeze guard does not check for this amendment, so whoever launches
   #410 checks it.
 - Nobody opens an arm's `metrics.jsonl`. The one earlier read (B4) cannot be undone. It is disclosed, not excused.

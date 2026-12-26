@@ -156,16 +156,36 @@ def _compute_slots(grades, record: dict, load_input, confirm_1: dict):
 
             labels_item = items["labels_sukun"][key]
             main = committed(labels_item["checks"])
-            reported = labels_item.get("checks_reported_tau_s") or {}
+            reported = labels_item.get("checks_reported_tau_s")
+            if not isinstance(reported, list):
+                raise ValueError(
+                    f"confirm.1 manifest for labels_sukun has no checks_reported_tau_s list"
+                )
+            reported_by_tau = {}
+            for entry in reported:
+                if (not isinstance(entry, dict)
+                        or set(entry) != {"tau_s", "checks"}
+                        or isinstance(entry["tau_s"], bool)
+                        or not isinstance(entry["tau_s"], (int, float))):
+                    raise ValueError(
+                        f"confirm.1 manifest for labels_sukun has a malformed "
+                        f"checks_reported_tau_s entry"
+                    )
+                value = float(entry["tau_s"])
+                if value in reported_by_tau:
+                    raise ValueError(
+                        f"confirm.1 manifest for labels_sukun repeats checks_reported_tau_s "
+                        f"for tau_s {value!r}"
+                    )
+                reported_by_tau[value] = entry["checks"]
             variants = {}
             for tau in taus:
-                checks = reported.get(str(tau))
-                if checks is None:
+                if float(tau) not in reported_by_tau:
                     raise ValueError(
                         f"confirm.1 manifest for labels_sukun lacks "
-                        f"checks_reported_tau_s[{str(tau)!r}]"
+                        f"checks_reported_tau_s for tau_s {float(tau)!r}"
                     )
-                variants[tau] = committed(checks)
+                variants[tau] = committed(reported_by_tau[float(tau)])
             for row in base_rows:
                 ref_index = row["ref_index"]
                 slots.append({

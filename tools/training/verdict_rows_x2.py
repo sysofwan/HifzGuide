@@ -8,8 +8,12 @@ comparator and ceiling are passed in from their one named place in ``verdict_rea
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import importlib.metadata
+import json
 from bisect import bisect_right
+from pathlib import Path
 
 from training import decoding
 from training import minimal_pairs
@@ -26,6 +30,8 @@ from training.verdict_rows_common import (
 from training.verdict_sites import Sites
 
 PINNED_PHONETIZER = "0.5.2"
+#: Amendment 2 §B1 pins the committed text-prior artifact's bytes.
+SIGNED_PRIORS_SHA256 = "c27d487326e95c0b145204a043b6e677cbfff3815078f1e98e2162ac055bbc35"
 STREAMS = {"base": "checks", "h448": "checks", "control": "checks",
            "labels_sukun": "checks_sukun_stripped"}
 
@@ -97,7 +103,23 @@ def values(record, sites: Sites, draw, load_input, comparator, ceiling_pts,
             f"{PINNED_PHONETIZER!r}"
         )
     stub = _json(load_input("x2_text_prior_references"))
-    artifact = x2_text_prior.read_artifact()
+    path = Path(x2_text_prior.ARTIFACT_PATH)
+    try:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise ValueError(f"priors_sha256: cannot read {path}: {error}") from error
+    priors_sha256 = hashlib.sha256(raw).hexdigest()
+    if priors_sha256 != SIGNED_PRIORS_SHA256:
+        raise ValueError(
+            f"the text-prior artifact's priors_sha256 {priors_sha256} is not the signed "
+            f"{SIGNED_PRIORS_SHA256}"
+        )
+    if path.suffix == ".gz":
+        raw = gzip.decompress(raw)
+    try:
+        artifact = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"the text-prior artifact cannot be parsed: {error}") from error
     if artifact.get("rows_sha256") != stub.get("rows_sha256"):
         raise ValueError(
             f"the text-prior artifact's rows_sha256 {artifact.get('rows_sha256')!r} is not "
@@ -205,12 +227,14 @@ def values(record, sites: Sites, draw, load_input, comparator, ceiling_pts,
             )
         models[model] = entry
 
-    context_prior_accuracy = (
-        100.0 * sum(
+    def prior_accuracy(guess):
+        return 100.0 * sum(
             1 for site in universe_sites
-            if priors.guess_context(site) == site.reference_vowels
+            if guess(site) == site.reference_vowels
         ) / len(universe_sites)
-    )
+
+    unigram_prior_accuracy = prior_accuracy(priors.guess_unigram)
+    context_prior_accuracy = prior_accuracy(priors.guess_context)
 
     h448_vs = cached("h448", comparator)
     dial_entry = dict(h448_vs["interval"])
@@ -228,8 +252,13 @@ def values(record, sites: Sites, draw, load_input, comparator, ceiling_pts,
     return {
         "candidates": candidates,
         "models": models,
+        "unigram_prior_accuracy_pts": unigram_prior_accuracy,
         "context_prior_accuracy_pts": context_prior_accuracy,
-        "priors_sha256": artifact["rows_sha256"],
+        "strongest_text_prior_accuracy_pts": max(
+            unigram_prior_accuracy, context_prior_accuracy
+        ),
+        "priors_sha256": priors_sha256,
+        "priors_rows_sha256": artifact["rows_sha256"],
         "h448_dial": dial,
         "invariant_across_dial": True,
     }

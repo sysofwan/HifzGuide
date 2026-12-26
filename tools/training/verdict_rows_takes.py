@@ -203,17 +203,24 @@ def values(record, sites: Sites, load_input) -> dict:
         ]
         for model in MODELS
     }
+    followed = {
+        model: sum(1 for row in drop_rows[model] if row["followed_text"])
+        for model in MODELS
+    }
+    unaligned = {
+        model: sum(1 for row in drop_rows[model] if not row["carrier_aligned"])
+        for model in MODELS
+    }
+    k = record["x1"]["k"]
 
     def x1_diff(model):
-        count = sum(1 for row in drop_rows[model] if row["followed_text"])
-        h448_count = sum(1 for row in drop_rows["h448"] if row["followed_text"])
-        unaligned = sum(1 for row in drop_rows[model] if not row["carrier_aligned"])
-        k = record["x1"]["k"]
+        count = followed[model]
+        h448_count = followed["h448"]
         return {
             "count": count,
             "h448_count": h448_count,
             "k": k,
-            "unaligned": unaligned,
+            "unaligned": unaligned[model],
             "verdict": "pass" if count <= h448_count + k else "fail",
         }
 
@@ -222,10 +229,8 @@ def values(record, sites: Sites, load_input) -> dict:
     x1_dial = {str(tau): dict(x1_h448) for tau in record["tau"]["values"]}
     x1_models = {
         model: {
-            "followed_text": sum(1 for row in drop_rows[model] if row["followed_text"]),
-            "unaligned": sum(
-                1 for row in drop_rows[model] if not row["carrier_aligned"]
-            ),
+            "followed_text": followed[model],
+            "unaligned": unaligned[model],
         }
         for model in MODELS
     }

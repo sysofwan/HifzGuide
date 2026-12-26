@@ -47,16 +47,33 @@ def _admitted_pairs(record: dict, load_input) -> list[str]:
             f"plants verdicts_sha256 {actual_sha} is not the readout's {expected_sha!r}"
         )
     sums = directory / "SHA256SUMS"
-    if sums.is_file():
-        for line in sums.read_text(encoding="utf-8").splitlines():
-            parts = line.split()
-            if len(parts) == 2 and Path(parts[1]).name == blind.name:
-                digest = hashlib.sha256(blind.read_bytes()).hexdigest()
-                if digest != parts[0]:
-                    raise ValueError(
-                        f"plants blind_check.jsonl sha256 {digest} is not its SHA256SUMS "
-                        f"{parts[0]}"
-                    )
+    try:
+        sums_text = sums.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"plants blind_check.jsonl SHA256SUMS cannot be read: {error}") from error
+    entries = []
+    for line in sums_text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) != 2:
+            raise ValueError(
+                f"plants {sums.name} has a malformed entry for blind_check.jsonl: {line!r}"
+            )
+        if Path(parts[1]).name == blind.name:
+            entries.append(parts[0])
+    if len(entries) != 1:
+        raise ValueError(
+            f"plants {sums.name} must name blind_check.jsonl exactly once, got {len(entries)}"
+        )
+    try:
+        digest = hashlib.sha256(blind.read_bytes()).hexdigest()
+    except OSError as error:
+        raise ValueError(f"plants blind_check.jsonl cannot be read: {error}") from error
+    if digest != entries[0]:
+        raise ValueError(
+            f"plants blind_check.jsonl sha256 {digest} is not its SHA256SUMS {entries[0]}"
+        )
     plants_path = _frozen_path(record, "plant_pairs")
     train = getattr(plant_v2, "TRAIN", "train")
     _, judged = admission.read_admission_and_judged(

@@ -1055,6 +1055,19 @@ def _check_ship_a_manifests(sites, identities: dict, cache: dict) -> None:
 
 
 def _check_take_margins(sites, record: dict) -> None:
+    take_log = _jsonl_rows(
+        _load_frozen_input(record, "deliberate_take_log"), compressed=False
+    )
+    kept = {}
+    for row in take_log:
+        if not row.get("kept"):
+            continue
+        identity = (row["site_id"], row["intent"], row["take_n"])
+        if identity in kept:
+            raise ValueError(
+                f"wav_sha256: the take log repeats kept take {identity!r}"
+            )
+        kept[identity] = row["sha256"]
     keys = [verdict_sites.SiteKey("takes", model, "") for model in MODELS]
     keys += [
         verdict_sites.SiteKey("takes", "labels_sukun", f"tau_s={tau}")
@@ -1084,6 +1097,32 @@ def _check_take_margins(sites, record: dict) -> None:
             raise ValueError(
                 f"take_margins for {tuple(key)}: the take decode manifest holds no items"
             )
+        manifest_digests = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"wav_sha256: take decode manifest for {tuple(key)} has a malformed item"
+                )
+            identity = (item.get("site_id"), item.get("intent"), item.get("take_n"))
+            if identity in manifest_digests:
+                raise ValueError(
+                    f"wav_sha256: take decode manifest for {tuple(key)} repeats take "
+                    f"{identity!r}"
+                )
+            manifest_digests[identity] = item.get("wav_sha256")
+        if set(manifest_digests) != set(kept):
+            missing = sorted(set(kept) - set(manifest_digests))
+            extra = sorted(set(manifest_digests) - set(kept))
+            raise ValueError(
+                f"wav_sha256: take decode manifest for {tuple(key)} is not the kept take "
+                f"log: missing={missing[:3]} extra={extra[:3]}"
+            )
+        for identity, digest in manifest_digests.items():
+            if digest != kept[identity]:
+                raise ValueError(
+                    f"wav_sha256: take decode manifest for {tuple(key)} take {identity!r} "
+                    f"carries {digest!r}, not the kept log's {kept[identity]!r}"
+                )
         wavs = [item.get("wav_sha256") for item in items]
         if artifact_json.get("wav_sha256") != wavs:
             raise ValueError(
@@ -1142,6 +1181,10 @@ def _added_commit(path: str) -> str:
     if result.returncode != 0 or not commits:
         raise ValueError(
             f"ancestor: cannot find the commit that added the confirm_1 manifest {path}"
+        )
+    if len(commits) != 1:
+        raise ValueError(
+            f"ancestor: {path} was added {len(commits)} times; refusing multiple additions"
         )
     return commits[0]
 
@@ -1380,6 +1423,11 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
         base_margins = items_by_model["base"][key].get("margins")
         if not isinstance(base_margins, dict):
             raise ValueError(f"frame item {key} has no margins")
+        start_word = int(frame_row["start_word"])
+        words = int(frame_row["words"])
+        if words <= 0:
+            raise ValueError(f"frame item {key} words {frame_row['words']!r} is not positive")
+        expected_words = {str(word) for word in range(start_word, start_word + words)}
         for model in MODELS:
             item = items_by_model[model][key]
             if (item.get("surah") != frame_row["surah"]
@@ -1395,11 +1443,10 @@ def _check_site_manifests(sites, record: dict, grades, universe: dict) -> dict:
                 raise ValueError(
                     f"confirm_1 manifest for {model} frame item {key} has no margins"
                 )
-            if (set(margins) != set(base_margins)
-                    or len(margins) != frame_row["words"]):
+            if set(margins) != expected_words:
                 raise ValueError(
-                    f"confirm_1 manifest for {model} frame item {key} margin words are "
-                    f"not the frame's"
+                    f"frame: confirm_1 manifest for {model} frame item {key} margin words "
+                    f"are not the contiguous window {start_word}..{start_word + words - 1}"
                 )
             for word, value in margins.items():
                 if (isinstance(value, bool)

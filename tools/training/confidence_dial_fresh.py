@@ -161,19 +161,22 @@ class Frame:
             "skipped": dict(self.skipped),
         }
 
-    def without(self, keys: Collection[str], *, reason: str) -> "Frame":
+    def without(self, keys: Collection[str], *, reason: str,
+                stop_over_budget: bool = True) -> "Frame":
         """This frame without the rows ``keys`` name, refused and counted under ``reason``.
 
         The producer applies the refusals only its own decode can find (``frames_short``)
         through here, so the manifest's frame summary accounts for them exactly as the carve's
-        own skips, and the same budget stops a systematic misalignment.
+        own skips, and the same budget stops a systematic misalignment. A caller with its own
+        budget (fresh.confirm.1's signed gating budget) passes ``stop_over_budget=False``.
         """
         refused = set(keys)
         known = {item_key(row.row) for row in self.rows}
         unknown = refused - known
         if unknown:
             raise ValueError(f"{min(unknown)} is in no frame row, so refusing it would miscount")
-        _stop_over_budget(len(refused), len(self.rows), reason)
+        if stop_over_budget:
+            _stop_over_budget(len(refused), len(self.rows), reason)
         removed = tuple(LeftOut(row=row.row, reason=reason) for row in self.rows
                         if item_key(row.row) in refused)
         return Frame(
@@ -203,6 +206,7 @@ def carve_frame(
     decodes: Mapping[tuple, str],
     reference_of: Callable[[Mapping], tuple],
     muraja_placement: Callable[[int, int, str], tuple[int, int]],
+    parity_stop: bool = True,
 ) -> Frame:
     """The panel's frame from ``look_rows`` in row-key order, with per-reason skip counts.
 
@@ -211,6 +215,8 @@ def carve_frame(
     ``(reference, offsets, tanween)`` or raising
     :class:`tadabur.truth_panel.UnphraseableRow`. ``muraja_placement(surah, ayah, reference)``
     returns ``(start_word, muraja_word_count)`` for the realized reference on Muraja's phonemes.
+    A caller with its own stop policy (fresh.confirm.1's signed gating budget) passes
+    ``parity_stop=False``; fresh.look keeps the frame-wide parity stop.
     """
     skipped: Counter[str] = Counter()
     rows: list[FrameRow] = []
@@ -237,7 +243,8 @@ def carve_frame(
         rows.append(FrameRow(
             row=row, surah=surah, ayah=ayah, start_word=start_word, reference=reference,
             offsets=tuple(offsets), gating=row.get("stratum") == "gating"))
-    _stop_over_budget(skipped.get("word_parity", 0), phraseable, "word_parity")
+    if parity_stop:
+        _stop_over_budget(skipped.get("word_parity", 0), phraseable, "word_parity")
     return Frame(rows=tuple(rows), skipped=dict(sorted(skipped.items())),
                  look_rows=len(look_rows), left_out=tuple(left_out))
 
@@ -500,7 +507,8 @@ def _produce_group(decoders: Mapping[str, object], records: Sequence[FrameRow], 
 
 def produce_manifests(frame: Frame, *, decoders: Mapping[str, object], cache_dir: Path,
                       out_dir: Path, groups_dir: Path | None = None,
-                      stream: Callable[[str, Path], Iterator[dict]] | None = None) -> dict:
+                      stream: Callable[[str, Path], Iterator[dict]] | None = None,
+                      stop_over_budget: bool = True) -> dict:
     """Decode the frame with every decoder over one shard pass; the manifests, one per model.
 
     Each shard is streamed once and every clip is checked against the digest its look row
@@ -537,7 +545,7 @@ def produce_manifests(frame: Frame, *, decoders: Mapping[str, object], cache_dir
         print(f"[{position}/{len(groups)}] {split}/{shard_file}: {len(records)} items{note}",
               flush=True)
     if refused:
-        frame = frame.without(refused, reason=FRAMES_SHORT)
+        frame = frame.without(refused, reason=FRAMES_SHORT, stop_over_budget=stop_over_budget)
     items = {model: [item for group in produced for item in group["items"][model]]
              for model in models}
     for model in models:

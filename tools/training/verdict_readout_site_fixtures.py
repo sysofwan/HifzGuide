@@ -249,11 +249,21 @@ def take_references(sites: list[dict]) -> list[dict]:
 
 
 def take_manifest_items(sites: list[dict]) -> list[dict]:
-    """The items of a take decode manifest: one per kept take of the log, in log order, named
-    ``{site_id}#{intent}#{take_n}`` and carrying the take's wav digest (``wav_sha256``)."""
-    return [{"key": f"{row['site_id']}#{row['intent']}#{row['take_n']}",
-             "site_id": row["site_id"], "intent": row["intent"], "take_n": row["take_n"],
-             "wav_sha256": row["sha256"]} for row in take_log(sites) if row["kept"]]
+    """The items of a take decode manifest, shaped like the committed ones (``deliberate_decodes_
+    {base,h448}``): one per kept take of the log, in log order, named ``{site_id}#{intent}#
+    {take_n}`` and carrying the take's wav digest (``wav_sha256``) and its decode."""
+    items = []
+    for row in take_log(sites):
+        if not row["kept"]:
+            continue
+        _, surah, ayah, *_ = row["site_id"].split(":")
+        items.append({
+            "audio_filename": row["audio_filename"], "audio_samples": 90112, "ayah": int(ayah),
+            "checks": [{"flush": False, "hop": "", "overlap": "x"}], "intent": row["intent"],
+            "key": f"{row['site_id']}#{row['intent']}#{row['take_n']}",
+            "site_id": row["site_id"], "surah": int(surah), "take_n": row["take_n"],
+            "wav_sha256": row["sha256"], "window_end": 5, "window_start": 0})
+    return items
 
 
 def take_margins_path(model: str) -> str:
@@ -808,6 +818,7 @@ class Manifests:
                  ship_a_edit=None, take_margins_edit=None, producer_edit=None):
         from training import verdict_readout_world as world
 
+        self.sealed: dict[str, bytes] = {}  # path -> the bytes the header and site files name
         self.confirm_1: dict[str, dict] = {}
         self.ship_a: dict[str, dict] = {}
         self.take_margins: dict[str, dict] = {}
@@ -817,10 +828,12 @@ class Manifests:
             self.confirm_1[model] = data.world.manifest(
                 model, identity, fingerprint(rec, "flag_tashkeel", model, ""))
             self.ship_a[model] = {"producer": ship_a_producer(model, identity)}
+            margin_of = {(row["site_id"], row["intent"]): row["margin"]
+                         for row in data.rows("takes", model)}
             self.take_margins[model] = {
                 "wav_sha256": [item["wav_sha256"] for item in data.take_items],
-                "margins": {item["key"]: float(i % 13 + 3)
-                            for i, item in enumerate(data.take_items)}}
+                "margins": [margin_of[(item["site_id"], item["intent"])]
+                            for item in data.take_items]}
         self.frame = world.frame_list()
         for edit, manifests in ((manifest_edit, self.confirm_1), (ship_a_edit, self.ship_a),
                                 (take_margins_edit, self.take_margins)):
@@ -852,7 +865,7 @@ class Manifests:
             self.bytes[path] = world.manifest_bytes(manifest)
 
     def sha(self, path: str) -> str:
-        return _sha(self.bytes[path])
+        return _sha(self.sealed.get(path, self.bytes[path]))
 
     def reference(self, rec: dict, kind: str, model: str) -> dict:
         if kind in ("tau_s_words", "flag_tashkeel"):
@@ -902,6 +915,16 @@ def full_header(rec: dict, sha: str, manifests: "Manifests") -> dict:
     return head
 
 
+def respelled(path: str, payload: bytes) -> bytes:
+    """The same content in other bytes: a JSON file indented, the frame list's rows compact."""
+    if path == FRAME_LIST:
+        rows = [json.loads(line) for line in payload.decode("utf-8").splitlines() if line.strip()]
+        return "".join(json.dumps(row, sort_keys=True, ensure_ascii=False,
+                                  separators=(",", ":")) + "\n" for row in rows).encode("utf-8")
+    return (json.dumps(json.loads(payload), sort_keys=True, ensure_ascii=False, indent=1)
+            + "\n").encode("utf-8")
+
+
 def _commit(root: Path, files: dict[str, bytes], message: str) -> None:
     for path, payload in files.items():
         target = root / path
@@ -915,7 +938,8 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
             header_edit=None, input_edit=None, signed_edit=None, sites: bool = True,
             manifest_edit=None, frame_edit=None, order: str = "base_first", tamper=(),
             remove=(), keep_installed: bool = False, ship_a_edit=None, take_margins_edit=None,
-            producer_edit=None):
+            producer_edit=None, untracked=(), resealed=(), replaced=(), checkout_edit=None,
+            grade_header_edit=None):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
     ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
@@ -928,8 +952,16 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
 
     ``order`` is where the confirm.1 manifests sit in the history: ``base_first`` (base's and
     h448's in the first commit, the arms' after the freeze), ``arms_first`` (the baselines' after
-    the arms'), ``same_commit`` or ``h448_late`` (h448's committed with the arms').
-    ``tamper`` / ``remove`` append a byte to / delete the named committed files afterwards."""
+    the arms'), ``same_commit``, ``h448_late`` (h448's committed with the arms') or ``frame_late``
+    (the frame list committed with the arms').
+    ``tamper`` / ``remove`` append a byte to / delete the named committed files afterwards.
+    For a generated file (a manifest, the frame list, a take-margins artifact) named in
+    ``untracked`` the run names its digest but the file is never committed; in ``resealed`` the
+    working tree holds a respelled copy (the same content, other bytes), uncommitted, and the
+    header and site files name THAT copy's digest; in ``replaced`` the respelled copy is committed
+    after the arms' manifests. ``checkout_edit(files)`` edits the other committed files (path ->
+    bytes, e.g. the #379 plant directory) and ``grade_header_edit(header)`` the PR 2 grade header
+    (its ``ungradable`` declarations)."""
     from training import verdict_readout, verdict_sites
     from training import verdict_readout_world as world
 
@@ -948,13 +980,17 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     manifests = Manifests(data, rec, head, manifest_edit=manifest_edit, frame_edit=frame_edit,
                           ship_a_edit=ship_a_edit, take_margins_edit=take_margins_edit,
                           producer_edit=producer_edit)
+    if checkout_edit is not None:
+        checkout_edit(data.checkout_files)
     arms = {confirm_1_path(arm) for arm in ARMS}
     baselines = {confirm_1_path("base"), confirm_1_path("h448")}
     late_paths = {"base_first": arms, "arms_first": baselines, "same_commit": set(),
-                  "h448_late": arms | {confirm_1_path("h448")}}[order]
+                  "h448_late": arms | {confirm_1_path("h448")},
+                  "frame_late": arms | {FRAME_LIST}}[order]
     early = {**data.checkout_files, **{p: b for p, b in manifests.bytes.items()
-                                       if p not in late_paths}}
-    late = {p: b for p, b in manifests.bytes.items() if p in late_paths}
+                                       if p not in late_paths and p not in untracked}}
+    late = {p: b for p, b in manifests.bytes.items()
+            if p in late_paths and p not in untracked}
     inputs = {**fx.default_inputs(), **data.inputs}
     for path, payload in {**data.extra_files, **early}.items():  # before the first commit
         target = tmp_path / "checkout" / path
@@ -965,12 +1001,23 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
         world.install(patch, whole=data.world.knobs["whole_ayah"])
         if late:
             _commit(root, late, "confirm.1 decodes")
+        for path in untracked:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(manifests.bytes[path])
+        for path in replaced:
+            manifests.sealed[path] = respelled(path, manifests.bytes[path])
+        if replaced:
+            _commit(root, {path: manifests.sealed[path] for path in replaced}, "replacement")
+        for path in resealed:
+            manifests.sealed[path] = respelled(path, manifests.bytes[path])
+            (root / path).write_bytes(manifests.sealed[path])
         for path in tamper:
             with (root / path).open("ab") as handle:
                 handle.write(b"\n")
         for path in remove:
             (root / path).unlink()
-        run_dir = fx.write(tmp_path / "run", rec, sha, edit=grade_edit)
+        run_dir = fx.write(tmp_path / "run", rec, sha, edit=grade_edit,
+                           header_edit=grade_header_edit)
         if sites:
             files = site_files(data, rec, manifests)
             head = full_header(rec, sha, manifests)

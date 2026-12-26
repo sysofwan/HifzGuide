@@ -23,6 +23,7 @@ itself, from each model's committed confirm.1 decode manifest, with the freeze's
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import sqlite3
 from bisect import bisect_right
@@ -58,6 +59,7 @@ KNOBS = {
     "seen_every": 10,              # labels_sukun's sukun on every n-th seen pool slot (main decode)
     "unseen_every": 4,
     "cut": None,                   # (key, word): that word is missing from every decode
+    "model_cuts": {},              # model -> [(key, word)]: words missing from that decode only
     "seen_positions": SEEN_POSITIONS,  # which items of each cluster sit on seen ayat
     "haraka_every": 6,             # base heard a haraka at every n-th slot outside an ambiguous word
     "whole_ayah": False,           # MurajaText gives the real whole-ayah phonemes, not the window
@@ -304,6 +306,10 @@ class World:
             count = self.knobs["labels_checks_correct"]
         return set(self.words[:count])
 
+    def reached_by(self, model: str, word: tuple) -> bool:
+        """Whether ``model``'s own decode reaches the ambiguous word (``cut``, ``model_cuts``)."""
+        return self.reached(word) and word not in self.knobs["model_cuts"].get(model, ())
+
     def reached(self, word: tuple) -> bool:
         """Whether every model's decode reaches the ambiguous word (only ``cut`` removes one)."""
         return word != self.knobs["cut"]
@@ -351,9 +357,10 @@ class World:
                 wrong = HARAKA_CHARS["kasra"] if reference[at] != HARAKA_CHARS["kasra"] \
                     else HARAKA_CHARS["fatha"]
                 ops.append(("replace", at, wrong))
-        cut = self.knobs["cut"]
-        if cut is not None and cut[0] == item_key:
-            ops.append(("cut", offsets[cut[1] - 1], offsets[cut[1]]))
+        cuts = [self.knobs["cut"]] if self.knobs["cut"] is not None else []
+        for key, word in [*cuts, *self.knobs["model_cuts"].get(model, ())]:
+            if key == item_key:
+                ops.append(("cut", offsets[word - 1], offsets[word]))
         text = reference
         for kind, at, payload in sorted(ops, key=lambda op: -op[1]):
             if kind == "insert":
@@ -365,16 +372,24 @@ class World:
         return text
 
     def manifest(self, model: str, identity: dict, fingerprint: dict) -> dict:
-        """One model's confirm.1 decode manifest (the frame plus its decode streams)."""
+        """One model's confirm.1 decode manifest, items shaped like the producer's (the
+        committed look manifests: ``audio_samples``, ``audio_sha256``, ``labels``, the model's
+        own ``margins`` values; labels_sukun adds the streams ``decoding.app_check_streams``
+        gives: ``checks_sukun_stripped`` and ``checks_reported_tau_s``, an ascending list)."""
+        shift = 0.01 * (fx.MODELS.index(model) + 1)
         items = []
         for row in frame():
-            item = {**row, "checks": checks_of(self.decode(row["key"], model))}
+            margins = {word: value + shift for word, value in row["margins"].items()}
+            item = {**row, "margins": margins, "audio_samples": 80000,
+                    "audio_sha256": hashlib.sha256(row["key"].encode("utf-8")).hexdigest(),
+                    "labels": [], "checks": checks_of(self.decode(row["key"], model))}
             if model == "labels_sukun":
                 item["checks_sukun_stripped"] = checks_of(
                     self.decode(row["key"], model, "checks_sukun_stripped"))
-                item["checks_reported_tau_s"] = {
-                    tau: checks_of(self.decode(row["key"], model, variant=f"tau_s={tau}"))
-                    for tau in TAUS}
+                item["checks_reported_tau_s"] = [
+                    {"tau_s": float(tau),
+                     "checks": checks_of(self.decode(row["key"], model, variant=f"tau_s={tau}"))}
+                    for tau in sorted(TAUS, key=float)]
             items.append(item)
         return {"producer": {"identity": identity, "fingerprint": fingerprint}, "items": items}
 

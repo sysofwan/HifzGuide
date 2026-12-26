@@ -212,7 +212,9 @@ def test_the_slot_path_on_the_committed_look_decode_is_the_freezes_whole_ayah_pa
                              "start_word": i["start_word"], "margins": dict(i["margins"]),
                              "gating": True} for i in items},
         "items": {model: {i["key"]: {"checks": i["checks"],
-                                     "checks_reported_tau_s": {t: i["checks"] for t in taus}}
+                                     "checks_reported_tau_s": [
+                                         {"tau_s": float(t), "checks": i["checks"]}
+                                         for t in taus]}
                           for i in items} for model in MODELS}}
     slots, cells = verdict_rows_slots._compute_slots(
         RealGrades(graded), RECORD, real.load_input, confirm_1)

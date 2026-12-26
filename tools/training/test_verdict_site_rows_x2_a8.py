@@ -25,8 +25,8 @@ Contract this file pins
   iff ``point <= ceiling`` (exactly, R1.10); ``vs_base`` and ``vs_h448`` are each ``{point, lower,
   upper, both_reached_diff_pts}`` and carry NO verdict (the candidate − h448 difference is
   reported only). ``models[m]`` = ``{words, accuracy_pts, coverage_pts, own_reached_accuracy_pts,
-  both_reached}``; ``context_prior_accuracy_pts``; ``priors_sha256`` (the artifact's
-  ``rows_sha256``); ``h448_dial[tau]`` = h448 against the comparator, computed (``{point, lower,
+  both_reached}``; ``context_prior_accuracy_pts``; ``priors_rows_sha256`` (the artifact's
+  ``rows_sha256``; ``priors_sha256`` is the artifact's bytes, Sol r2 R2.3); ``h448_dial[tau]`` = h448 against the comparator, computed (``{point, lower,
   upper, ceiling_pts, verdict}``, never hardcoded: base as comparator gives h448 its own
   difference, h448 as comparator gives 0.0); ``invariant_across_dial`` true.
 * **A8** (amendment A8; reported, never a decision). Inputs: the frozen ``ship_a_worklist`` (site,
@@ -242,7 +242,7 @@ def test_x2_reports_each_models_own_accuracy_coverage_and_the_prior(readout):
     assert value["context_prior_accuracy_pts"] == pytest.approx(100 * sum(
         PRIORS.guess_context(site) == site.reference_vowels for site in sites.values())
         / len(sites))
-    assert value["priors_sha256"] == ARTIFACT["rows_sha256"]
+    assert value["priors_rows_sha256"] == ARTIFACT["rows_sha256"]  # Sol r2 R2.3: the rows digest
 
 
 def test_a_word_every_decode_skips_stays_in_every_denominator_and_scores_wrong(tmp_path):

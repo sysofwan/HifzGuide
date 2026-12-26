@@ -636,7 +636,8 @@ def _flag_rule(spec: str) -> Callable[[dict], bool]:
 
 
 def _look_inputs(decodes_dir: Path, ident_dir: Path, look_rows: Sequence[Mapping],
-                 bound: Mapping[str, str], repo: Path = ROOT
+                 bound: Mapping[str, str], repo: Path = ROOT,
+                 *, role: str = tlog_fresh.FRESH_ROLES[0]
                  ) -> tuple[dict[tuple, str], Callable[[Mapping], tuple], list[dict]]:
     """The fresh look slice's teacher decodes, its clip reference provider and the checked
     inputs' citations.
@@ -644,8 +645,8 @@ def _look_inputs(decodes_dir: Path, ident_dir: Path, look_rows: Sequence[Mapping
     The decodes come from the **decode** tree ``tlog_fresh.decode`` writes
     (``<decodes-dir>/fresh.look``): its rows alone carry ``spans``. The labels and word windows
     come from the **identification** tree (``<ident-dir>/fresh.look``); the two are joined on
-    the row key. Both producers are checked (:func:`_checked_inputs`)."""
-    role = tlog_fresh.FRESH_ROLES[0]
+    the row key. Both producers are checked (:func:`_checked_inputs`). ``role`` names the
+    fresh slice; it defaults to the look role."""
     citations = _checked_inputs(decodes_dir, ident_dir, role, look_rows, bound, repo=repo)
     decoded = _by_row_key(tlog_pool.read_ident_tree(role, ident_dir=Path(decodes_dir)),
                           "fresh decode tree")

@@ -136,12 +136,21 @@ class FrameRow:
 
 
 @dataclass(frozen=True)
+class LeftOut:
+    """One manifest row the carve or producer left out, and why."""
+
+    row: Mapping
+    reason: str
+
+
+@dataclass(frozen=True)
 class Frame:
     """The carved population: its items in row-key order and its skip counts per reason."""
 
     rows: tuple[FrameRow, ...]
     skipped: Mapping[str, int] = field(default_factory=dict)
     look_rows: int = 0
+    left_out: tuple[LeftOut, ...] = ()
 
     def summary(self) -> dict:
         """The look-row accounting the report and the manifest keep beside the items."""
@@ -165,9 +174,12 @@ class Frame:
         if unknown:
             raise ValueError(f"{min(unknown)} is in no frame row, so refusing it would miscount")
         _stop_over_budget(len(refused), len(self.rows), reason)
+        removed = tuple(LeftOut(row=row.row, reason=reason) for row in self.rows
+                        if item_key(row.row) in refused)
         return Frame(
             rows=tuple(row for row in self.rows if item_key(row.row) not in refused),
-            skipped={**self.skipped, reason: len(refused)}, look_rows=self.look_rows)
+            skipped={**self.skipped, reason: len(refused)}, look_rows=self.look_rows,
+            left_out=(*self.left_out, *removed))
 
 
 def item_key(row: Mapping) -> str:
@@ -202,6 +214,7 @@ def carve_frame(
     """
     skipped: Counter[str] = Counter()
     rows: list[FrameRow] = []
+    left_out: list[LeftOut] = []
     phraseable = 0
     for row in sorted(look_rows, key=tlog_pool.row_key):
         reason = truth_panel._skip_reason(row, decodes)
@@ -212,19 +225,21 @@ def carve_frame(
                 reason = "unphraseable"
         if reason is not None:
             skipped[reason] += 1
+            left_out.append(LeftOut(row=row, reason=reason))
             continue
         phraseable += 1
         surah, ayah = _surah_ayah(row)
         start_word, muraja_words = muraja_placement(surah, ayah, reference)
         if muraja_words != len(offsets) - 1:
             skipped["word_parity"] += 1
+            left_out.append(LeftOut(row=row, reason="word_parity"))
             continue
         rows.append(FrameRow(
             row=row, surah=surah, ayah=ayah, start_word=start_word, reference=reference,
             offsets=tuple(offsets), gating=row.get("stratum") == "gating"))
     _stop_over_budget(skipped.get("word_parity", 0), phraseable, "word_parity")
     return Frame(rows=tuple(rows), skipped=dict(sorted(skipped.items())),
-                 look_rows=len(look_rows))
+                 look_rows=len(look_rows), left_out=tuple(left_out))
 
 
 def audio_items(frame: Frame, *, audio_of: Callable[[Mapping], np.ndarray]) -> list[AudioItem]:

@@ -9,6 +9,7 @@ are the signed pre-registration's, never ``acceptance_stats.SEED`` or
 from __future__ import annotations
 
 import hashlib
+from fractions import Fraction
 
 import numpy as np
 
@@ -117,3 +118,15 @@ def bounds(replicates: np.ndarray) -> tuple[float, float]:
         acceptance_stats.lower_bound(values),
         acceptance_stats.upper_bound(values),
     )
+
+
+def gap_within_ceiling(hits_a, n_a, hits_b, n_b, ceiling_pts) -> bool:
+    """True iff ``hits_a/n_a - hits_b/n_b <= ceiling_pts / 100``, in exact rationals.
+
+    The ceiling is read as ``Fraction(str(value))``, never as a binary float, so an inclusive
+    boundary is decided exactly (r1 R1.10).
+    """
+    if n_a == 0 or n_b == 0:
+        return False
+    gap = Fraction(hits_a, n_a) - Fraction(hits_b, n_b)
+    return gap <= Fraction(str(ceiling_pts)) / 100

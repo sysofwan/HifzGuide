@@ -91,22 +91,34 @@ def test_the_committed_arm_manifests_name_no_excluded_lineage(arm):
     assert hits == []
 
 
+def _metrics_rows(arm):
+    rows = []
+    path = ARM_RUNS / arm / "metrics.jsonl"
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            pytest.fail(f"{arm}: metrics.jsonl line {line_number} is not valid JSON",
+                        pytrace=False)
+    return rows
+
+
 @pytest.mark.parametrize("arm", sorted(CHECKPOINT_DIGESTS))
 def test_the_signed_lines_keys_are_logged_in_both_still_learning_windows(arm):
     # docs/clean-tlog-preregistration.md:350-351: the two 1,500-step windows that end
     # where the cooldown starts, steps S-6,000..S-4,500 and S-4,500..S-3,000, where S
-    # is the run's registered steps. Only key presence is checked; values are never read.
+    # is the run's registered steps. Half-open (start, end] so the shared endpoint
+    # belongs to one window. Only key presence is checked; values are never read.
     steps = json.loads((ARM_RUNS / arm / "run_config.json").read_text(encoding="utf-8"))["steps"]
-    rows = [json.loads(line) for line in (ARM_RUNS / arm / "metrics.jsonl")
-            .read_text(encoding="utf-8").splitlines() if line.strip()]
+    # distill_train marks eval records with split: val; every other row is a training row.
+    training = [row for row in _metrics_rows(arm) if row.get("split") != "val"]
     keys = ("kl_tlog", "haraka_agreement_tlog", "haraka_wrong_tlog", "haraka_frames_tlog")
-    # Eval-only rows inside a window log none of these keys; every row that logs any
-    # of them must carry them all.
-    logged = [row for row in rows if any(key in row for key in keys)]
     for end in (steps - 4_500, steps - 3_000):
         start = end - 1_500
-        window = [row for row in logged if start <= row["step"] <= end]
-        assert window, f"{arm}: no logged row in steps {start}..{end}"
+        window = [row for row in training if start < row["step"] <= end]
+        assert window, f"{arm}: no training row in steps {start}..{end}"
         missing = [
             {"step": row["step"], "keys": [key for key in keys if key not in row]}
             for row in window if any(key not in row for key in keys)

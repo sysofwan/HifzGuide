@@ -438,7 +438,7 @@ def write(run_dir: Path, rec: dict, record_sha256: str, *, edit=None, header_edi
 @contextlib.contextmanager
 def checkout(tmp_path: Path, *, rec: dict | None = None, state: str = "committed",
              inputs: dict[str, bytes] | None = None, amendments: dict | None = None,
-             amendment_tamper=(), arm_logs: dict | None = None, arm_log_pins: dict | None = None,
+             amendment_tamper=(), amendment_uncommitted=(), arm_logs: dict | None = None, arm_log_pins: dict | None = None,
              arm_log_uncommitted=(), run_configs: dict | None = None):
     """A throwaway checkout the freeze guard is pointed at, yielding ``(root, record_sha256)``.
 
@@ -449,7 +449,9 @@ def checkout(tmp_path: Path, *, rec: dict | None = None, state: str = "committed
     Since PR 3b-i the first commit also holds the three real amendments and each arm's synthetic
     ``metrics.jsonl`` and ``run_config.json``. ``amendments`` maps ``amendment_1``..``3`` to other
     bytes (``None`` leaves the file out); ``amendment_tamper`` appends a byte to the named
-    working-tree files after the commit. ``arm_logs`` replaces an arm's committed log (``None`` leaves it out);
+    working-tree files after the commit; ``amendment_uncommitted`` names amendments that sit in the
+    working tree with the right bytes but are never committed (kept out of every later
+    ``git add`` by the checkout's own exclude file). ``arm_logs`` replaces an arm's committed log (``None`` leaves it out);
     ``arm_log_pins`` is the digest the readout is told to pin (default: the committed bytes');
     ``arm_log_uncommitted`` names arms whose working-tree log gets an extra newline after the
     commit, the pin following the working-tree bytes (so only the committed check can refuse);
@@ -481,6 +483,9 @@ def checkout(tmp_path: Path, *, rec: dict | None = None, state: str = "committed
         (directory / "run_config.json").write_bytes(
             (run_configs or {}).get(arm, arm_run_config(arm)))
     _git(root, "init", "-q")
+    with (root / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
+        for name in amendment_uncommitted:  # no later ``git add -A`` may stage them
+            exclude.write(f"/{AMENDMENTS[name]}\n")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "init")
     for arm in arm_log_uncommitted:

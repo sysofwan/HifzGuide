@@ -103,6 +103,19 @@ def test_an_amendment_that_is_not_committed_is_refused(tmp_path, name):
 
 
 @pytest.mark.parametrize("name", sorted(PINS))
+def test_an_amendment_on_disk_with_the_right_bytes_but_never_committed_is_refused(tmp_path, name):
+    """Self-check r1 S1.2: present, byte-identical to the pin, untracked. A reader that hashed the
+    working-tree file without asking Git would accept it."""
+    with pytest.raises(ValueError, match=named(name)):
+        fx.readout(tmp_path, amendment_uncommitted=(name,))
+
+
+def test_an_uncommitted_amendment_is_refused_with_site_files_too(tmp_path):
+    with pytest.raises(ValueError, match=named("amendment_1")):
+        sfx.readout(tmp_path, amendment_uncommitted=("amendment_1",))
+
+
+@pytest.mark.parametrize("name", sorted(PINS))
 def test_an_amendment_edited_on_disk_after_its_commit_is_refused(tmp_path, name):
     with pytest.raises(ValueError, match=named(name)):
         fx.readout(tmp_path, amendment_tamper=(name,))

@@ -27,10 +27,11 @@ observed digest is recorded in the provenance.
 Usage (from ``tools/``; the carve-only ``frame`` command is CPU-only and writes nothing)::
 
   python -m training.confirm_decode frame --ident-dir /scratch/ident \\
-      --decodes-dir /scratch/decode
+      --decodes-dir /scratch/decode --quran-db /path/to/grader/quran.db
   python -m training.confirm_decode produce --ident-dir /scratch/ident \\
       --decodes-dir /scratch/decode --cache-dir /scratch/cache --out-dir out \\
-      --groups-dir /scratch/groups
+      --groups-dir /scratch/groups --quran-db /path/to/grader/quran.db \\
+      --harness-binary /path/to/frozen/harness
 """
 
 from __future__ import annotations
@@ -117,6 +118,49 @@ def named_ayat(rule: Sequence[str]) -> frozenset[tuple[int, int]]:
             raise ValueError(f"ungradable rule entry {entry!r} has a reversed ayah range")
         pairs.update((surah, ayah) for ayah in range(low, high + 1))
     return frozenset(pairs)
+
+
+def _rule_reasons(rule: Sequence[str]) -> dict[tuple[int, int], str]:
+    """The named ``(surah, ayah)`` pairs of ``ungradable.rule``, each mapped to its entry."""
+    reasons: dict[tuple[int, int], str] = {}
+    for entry in rule:
+        if entry == "no_ayah":
+            continue
+        match = _AYAH_RANGE.fullmatch(str(entry).strip())
+        if match is None:
+            raise ValueError(
+                f"ungradable rule entry {entry!r} is not 'no_ayah' or surah:ayah[-ayah]")
+        surah, low = int(match.group(1)), int(match.group(2))
+        high = int(match.group(3)) if match.group(3) is not None else low
+        if high < low:
+            raise ValueError(f"ungradable rule entry {entry!r} has a reversed ayah range")
+        for ayah in range(low, high + 1):
+            reasons[(surah, ayah)] = str(entry).strip()
+    return reasons
+
+
+def _exclude_named_ayat(frame: Frame, rule: Sequence[str]) -> Frame:
+    """Leave out an otherwise-kept row of a named ayah, under the rule entry that names it.
+
+    A row the carve already left out keeps the carve's reason; the named rows never count
+    toward the gating budget (amendment 3 C1).
+    """
+    reasons = _rule_reasons(rule)
+    kept = []
+    removed = []
+    counts: Counter[str] = Counter()
+    for record in frame.rows:
+        reason = reasons.get(_parse_ayah(record.row.get("assigned_label")))
+        if reason is None:
+            kept.append(record)
+        else:
+            removed.append(LeftOut(row=record.row, reason=reason))
+            counts[reason] += 1
+    if not removed:
+        return frame
+    skipped = dict(sorted({**frame.skipped, **counts}.items()))
+    return Frame(rows=tuple(kept), skipped=skipped, look_rows=frame.look_rows,
+                 left_out=(*frame.left_out, *removed))
 
 
 def check_gating_budget(frame: Frame, *, gating_rows: int, rule: Sequence[str]) -> int:
@@ -211,12 +255,16 @@ def load_baselines(models: Sequence[str]) -> dict[str, object]:
     return decoders
 
 
-def _check_budget(frame: Frame, *, rows: Sequence[Mapping], record: Mapping) -> int:
+def _rule(record: Mapping) -> list[str]:
     ungradable = record.get("ungradable") if isinstance(record, Mapping) else None
     rule = ungradable.get("rule") if isinstance(ungradable, Mapping) else None
     if not isinstance(rule, list):
         raise ValueError("the freeze record names no ungradable.rule")
-    return check_gating_budget(frame, gating_rows=_gating_total(rows), rule=rule)
+    return rule
+
+
+def _check_budget(frame: Frame, *, rows: Sequence[Mapping], record: Mapping) -> int:
+    return check_gating_budget(frame, gating_rows=_gating_total(rows), rule=_rule(record))
 
 
 def _print_counts(left_out: Sequence[LeftOut]) -> None:
@@ -231,8 +279,10 @@ def carve_confirm_1(rows: Sequence[Mapping], *, record: Mapping, decodes: Mappin
                     muraja_placement: Callable[[int, int, str], tuple[int, int]]) -> Frame:
     """The carve-only command: carve ``rows`` with the fresh.look rules, check the budget, print
     the list's counts, and write nothing."""
+    rule = _rule(record)
     frame = carve_frame(rows, decodes=decodes, reference_of=reference_of,
-                        muraja_placement=muraja_placement)
+                        muraja_placement=muraja_placement, parity_stop=False)
+    frame = _exclude_named_ayat(frame, rule)
     _check_budget(frame, rows=rows, record=record)
     _print_counts(frame.left_out)
     return frame
@@ -352,11 +402,13 @@ def _parents(producer_h448: Mapping) -> list[dict]:
 
 
 def _provenance_slices(record: Mapping, rows: Sequence[Mapping], *, muraja_commit: str,
-                       harness_sha256: str, quran_db_sha256: str) -> list[dict]:
+                       harness_sha256: str, quran_db_sha256: str,
+                       citations: Sequence[Mapping] = ()) -> list[dict]:
     slices: list[dict] = [
         {"role": CONFIRM_1, "rows": len(rows), "gating_rows": _gating_total(rows)},
         {"muraja_commit": muraja_commit, "harness_binary_sha256": harness_sha256,
          "quran_db_sha256": quran_db_sha256},
+        *(dict(entry) for entry in citations),
     ]
     entry = record.get("inputs", {}).get("fresh_confirm_1_manifest")
     if isinstance(entry, Mapping) and "path" in entry and "sha256" in entry:
@@ -371,7 +423,8 @@ def produce_confirm_1(rows: Sequence[Mapping], *, record: Mapping, decodes: Mapp
                       decoders: Mapping[str, object], muraja_commit: str, harness_sha256: str,
                       cache_dir: Path, groups_dir: Path, out_dir: Path, repo: Path,
                       stream: Callable[[str, Path], object] | None = None,
-                      quran_db_sha256: str | None = None) -> None:
+                      quran_db_sha256: str | None = None,
+                      citations: Sequence[Mapping] = ()) -> None:
     """Carve, decode both baselines over one shard pass, and write the list, manifests and
     provenance under ``out_dir``; every refusal happens before the first write."""
     _require_both_baselines(decoders)
@@ -383,12 +436,15 @@ def produce_confirm_1(rows: Sequence[Mapping], *, record: Mapping, decodes: Mapp
         _require_weights(model, producers[model], record)
         _require_fingerprints(model, producers[model], record)
 
+    rule = _rule(record)
     frame = carve_frame(rows, decodes=decodes, reference_of=reference_of,
-                        muraja_placement=muraja_placement)
+                        muraja_placement=muraja_placement, parity_stop=False)
+    frame = _exclude_named_ayat(frame, rule)
     _check_budget(frame, rows=rows, record=record)
 
     manifests = produce_manifests(frame, decoders=decoders, cache_dir=Path(cache_dir),
-                                  out_dir=out_dir, groups_dir=Path(groups_dir), stream=stream)
+                                  out_dir=out_dir, groups_dir=Path(groups_dir), stream=stream,
+                                  stop_over_budget=False)
     base_keys = {item["key"] for item in manifests["base"]["items"]}
     h448_keys = {item["key"] for item in manifests["h448"]["items"]}
     if base_keys != h448_keys:
@@ -396,7 +452,7 @@ def produce_confirm_1(rows: Sequence[Mapping], *, record: Mapping, decodes: Mapp
     refused = [item_key(record_row.row) for record_row in frame.rows
                if item_key(record_row.row) not in base_keys]
     if refused:
-        frame = frame.without(refused, reason=FRAMES_SHORT)
+        frame = frame.without(refused, reason=FRAMES_SHORT, stop_over_budget=False)
     _check_budget(frame, rows=rows, record=record)
 
     pins = {"muraja_commit": muraja_commit, "harness_binary_sha256": harness_sha256}
@@ -412,27 +468,66 @@ def produce_confirm_1(rows: Sequence[Mapping], *, record: Mapping, decodes: Mapp
         data_slices=_provenance_slices(
             record, rows, muraja_commit=muraja_commit, harness_sha256=harness_sha256,
             quran_db_sha256=(quran_db_sha256 if quran_db_sha256 is not None
-                             else record["pins"]["quran_db_sha256"])),
+                             else record["pins"]["quran_db_sha256"]),
+            citations=citations),
         label_files=[frame_path, *manifest_paths], repo=repo)
     _print_counts(frame.left_out)
 
 
-def _read_quran_db(repo: Path, record: Mapping) -> tuple[bytes, str]:
-    """The reference database bytes and digest, refused unless they are the freeze's pin."""
-    path = Path(repo) / "data" / "quran.db"
-    data = path.read_bytes()
+def _read_quran_db(path: Path, record: Mapping) -> tuple[bytes, str]:
+    """The grader database bytes and digest, refused unless they are the freeze's pin."""
+    data = Path(path).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     pins = record.get("pins") if isinstance(record, Mapping) else None
     expected = pins.get("quran_db_sha256") if isinstance(pins, Mapping) else None
     if not isinstance(expected, str) or digest != expected:
         raise ValueError(
-            f"data/quran.db quran_db_sha256 {digest} is not the freeze's {expected!r}")
+            f"quran_db quran_db_sha256 {digest} is not the freeze's {expected!r}")
     return data, digest
 
 
-def _confirm_inputs(args, record: Mapping) -> tuple[list[dict], Mapping[tuple, str],
-                                                     Callable[[Mapping], tuple],
-                                                     Callable[[int, int, str], tuple[int, int]]]:
+def _read_harness_binary(path: Path, record: Mapping) -> str:
+    """The frozen harness artifact's digest, refused unless it is the freeze's pin.
+
+    The bytes are hashed and never executed: the pinned binary is a Mach-O, so the GPU host
+    verifies its bytes without running it.
+    """
+    data = Path(path).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    pins = record.get("pins") if isinstance(record, Mapping) else None
+    expected = pins.get("harness_binary_sha256") if isinstance(pins, Mapping) else None
+    if not isinstance(expected, str) or digest != expected:
+        raise ValueError(
+            f"harness_binary_sha256 {digest} is not the freeze's {expected!r}")
+    return digest
+
+
+def _require_fresh_bindings(fresh_dir: Path, ident_dir: Path, repo: Path) -> dict[str, str]:
+    """The fresh slice's label bindings, refused unless they bind the confirm.1 ident trees."""
+    path = Path(fresh_dir) / lineage.FILENAME
+    if not path.is_file():
+        raise ValueError(f"{path} is absent: the fresh slice's producer record is required")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    entries = record.get("label_files") if isinstance(record, Mapping) else None
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(
+            f"{path} binds no label files, so the confirm.1 identification trees are unverified")
+    bound = truth_panel._bound_label_files(Path(fresh_dir), repo)
+    trees = sorted((Path(ident_dir) / CONFIRM_1).glob("*.jsonl.gz"))
+    if not trees:
+        raise ValueError(f"no {CONFIRM_1} identification tree under {ident_dir}")
+    for tree in trees:
+        if bound.get(str(tree.resolve())) != sha256_file(tree):
+            raise ValueError(
+                f"{tree}: the fresh slice's producer does not bind this identification tree")
+    return bound
+
+
+def _confirm_inputs(args, record: Mapping, quran_db: bytes | None = None,
+                    citations: list[dict] | None = None
+                    ) -> tuple[list[dict], Mapping[tuple, str],
+                               Callable[[Mapping], tuple],
+                               Callable[[int, int, str], tuple[int, int]]]:
     repo = Path(args.repo)
     entry = record["inputs"]["fresh_confirm_1_manifest"]
     manifest_path = repo / entry["path"]
@@ -440,22 +535,21 @@ def _confirm_inputs(args, record: Mapping) -> tuple[list[dict], Mapping[tuple, s
     fresh_dir = Path(args.fresh_dir) if args.fresh_dir is not None else manifest_path.parent
     meta = json.loads((fresh_dir / "meta.json").read_text(encoding="utf-8"))
     gating_rows(rows, meta)
-    decodes, reference_of, _citations = truth_panel._look_inputs(
-        Path(args.decodes_dir), Path(args.ident_dir), rows,
-        truth_panel._bound_label_files(fresh_dir, repo), repo=repo, role=CONFIRM_1)
-    ident = tlog_pool.read_ident_tree(CONFIRM_1, ident_dir=Path(args.ident_dir))
-    quran_db, _digest = _read_quran_db(repo, record)
+    ident_dir = Path(args.ident_dir)
+    bound = _require_fresh_bindings(fresh_dir, ident_dir, repo)
+    decodes, reference_of, cited = truth_panel._look_inputs(
+        Path(args.decodes_dir), ident_dir, rows, bound, repo=repo, role=CONFIRM_1)
+    if citations is not None:
+        citations.extend(cited)
+    ident = tlog_pool.read_ident_tree(CONFIRM_1, ident_dir=ident_dir)
+    if quran_db is None:
+        quran_db, _digest = _read_quran_db(Path(args.quran_db), record)
     with tempfile.TemporaryDirectory() as scratch:
         database = Path(scratch) / "quran.db"
         database.write_bytes(quran_db)
         placement = window_placement(
             mp.MurajaText(database), ident, reference_of)
     return rows, decodes, reference_of, placement
-
-
-def _observed_harness(record: Mapping) -> tuple[str, str]:
-    harness = mp.require_harness(record["pins"]["muraja_commit"])
-    return harness.muraja_commit, sha256_file(harness.binary)
 
 
 def _add_frame_arguments(parser: argparse.ArgumentParser) -> None:
@@ -468,6 +562,8 @@ def _add_frame_arguments(parser: argparse.ArgumentParser) -> None:
                         help="the fresh identification tree (tlog_fresh.identify)")
     parser.add_argument("--decodes-dir", type=Path, required=True,
                         help="the fresh decode tree (tlog_fresh.decode)")
+    parser.add_argument("--quran-db", type=Path, required=True,
+                        help="the frozen grader database (the harness's bundled quran.db)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -488,18 +584,23 @@ def main(argv: list[str] | None = None) -> int:
     produce_command.add_argument("--groups-dir", type=Path, default=None,
                                  help="where each shard's decoded items are kept, so a killed "
                                       "run resumes (default: --cache-dir/groups)")
+    produce_command.add_argument("--harness-binary", type=Path, required=True,
+                                 help="the frozen Muraja harness binary (hashed, never executed)")
     args = parser.parse_args(argv)
 
     record = freeze_guard._validated_freeze()
     repo = Path(args.repo)
-    _quran_db, quran_db_sha256 = _read_quran_db(repo, record)
-    rows, decodes, reference_of, placement = _confirm_inputs(args, record)
+    quran_db, quran_db_sha256 = _read_quran_db(Path(args.quran_db), record)
+    if args.command == "produce":
+        harness_sha256 = _read_harness_binary(Path(args.harness_binary), record)
+        muraja_commit = record["pins"]["muraja_commit"]
+    citations: list[dict] = []
+    rows, decodes, reference_of, placement = _confirm_inputs(args, record, quran_db, citations)
     if args.command == "frame":
         frame = carve_confirm_1(rows, record=record, decodes=decodes, reference_of=reference_of,
                                 muraja_placement=placement)
         print(f"placements\t{len(frame.rows)}", flush=True)
         return 0
-    muraja_commit, harness_sha256 = _observed_harness(record)
     decoders = load_baselines(BASELINE_MODELS)
     out_dir = Path(args.out_dir) if args.out_dir is not None else repo / OUT_DIR
     groups_dir = (Path(args.groups_dir) if args.groups_dir is not None
@@ -508,7 +609,8 @@ def main(argv: list[str] | None = None) -> int:
                       muraja_placement=placement, decoders=decoders,
                       muraja_commit=muraja_commit, harness_sha256=harness_sha256,
                       cache_dir=Path(args.cache_dir), groups_dir=groups_dir,
-                      out_dir=out_dir, repo=repo, quran_db_sha256=quran_db_sha256)
+                      out_dir=out_dir, repo=repo, quran_db_sha256=quran_db_sha256,
+                      citations=citations)
     return 0
 
 

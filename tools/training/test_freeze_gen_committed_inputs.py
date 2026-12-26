@@ -91,17 +91,22 @@ def test_the_committed_arm_manifests_name_no_excluded_lineage(arm):
     assert hits == []
 
 
-def _metrics_rows(arm):
+def _training_rows(arm):
+    """(step, logged key names) for each training row; no values leave this helper."""
     rows = []
     path = ARM_RUNS / arm / "metrics.jsonl"
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
+    for line_number, raw_line in enumerate(path.read_bytes().splitlines(), 1):
         try:
-            rows.append(json.loads(line))
-        except json.JSONDecodeError:
-            pytest.fail(f"{arm}: metrics.jsonl line {line_number} is not valid JSON",
+            line = raw_line.decode("utf-8")
+            if not line.strip():
+                continue
+            row = json.loads(line)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            pytest.fail(f"{arm}: metrics.jsonl line {line_number} is not valid UTF-8 JSON",
                         pytrace=False)
+        # distill_train marks eval records with split: val; every other row is a training row.
+        if row.get("split") != "val":
+            rows.append((row["step"], frozenset(row)))
     return rows
 
 
@@ -112,16 +117,16 @@ def test_the_signed_lines_keys_are_logged_in_both_still_learning_windows(arm):
     # is the run's registered steps. Half-open (start, end] so the shared endpoint
     # belongs to one window. Only key presence is checked; values are never read.
     steps = json.loads((ARM_RUNS / arm / "run_config.json").read_text(encoding="utf-8"))["steps"]
-    # distill_train marks eval records with split: val; every other row is a training row.
-    training = [row for row in _metrics_rows(arm) if row.get("split") != "val"]
-    keys = ("kl_tlog", "haraka_agreement_tlog", "haraka_wrong_tlog", "haraka_frames_tlog")
+    training = _training_rows(arm)
+    keys = frozenset(("kl_tlog", "haraka_agreement_tlog", "haraka_wrong_tlog",
+                      "haraka_frames_tlog"))
     for end in (steps - 4_500, steps - 3_000):
         start = end - 1_500
-        window = [row for row in training if start < row["step"] <= end]
+        window = [(step, names) for step, names in training if start < step <= end]
         assert window, f"{arm}: no training row in steps {start}..{end}"
         missing = [
-            {"step": row["step"], "keys": [key for key in keys if key not in row]}
-            for row in window if any(key not in row for key in keys)
+            {"step": step, "keys": sorted(keys - names)}
+            for step, names in window if not keys <= names
         ]
         assert missing == [], f"{arm}: keys missing in steps {start}..{end}: {missing}"
 

@@ -34,10 +34,13 @@ Contract this file pins (``training.confirm_decode``)
   write, under ``out_dir`` and nothing else, ``confirm_1_frame.jsonl``,
   ``<model>.confirm_1.json.gz`` and ``provenance.json``. ``record`` is the freeze record
   (``docs/clean-tlog-freeze.json``); ``muraja_commit`` and ``harness_sha256`` are what this run
-  observed. Every refusal (a model other than base/h448; a Muraja commit, harness checksum,
-  weights identity or decode fingerprint that is not the freeze's; more than 2% of the gating
-  rows out) is a ``ValueError`` and leaves ``out_dir`` empty. The pin checks run before any audio
-  is streamed.
+  observed. Every refusal (a decoder set other than exactly base and h448, since
+  ``frames_short`` needs both; a Muraja commit, harness checksum, weights identity or decode
+  fingerprint that is not the freeze's; more than 2% of the gating rows out; an output file
+  that already exists in ``out_dir``, so the list is fixed once) is a ``ValueError`` naming
+  the file (a ``FileExistsError`` is accepted for the existing file) and leaves ``out_dir`` as it was: empty,
+  or with the existing file's bytes untouched and no other file added. The decoder-set, pin and
+  existing-file checks run before any audio is streamed.
 * The frame list is JSONL, one line per ``rows`` row, in ``tlog_pool.row_key`` order, each line
   ``json.dumps(row, sort_keys=True, ensure_ascii=False)``: a placement ``{key, surah, ayah,
   start_word, words, gating}`` or exactly ``{key, reason}`` with the reason from
@@ -370,6 +373,26 @@ def test_a_run_over_any_other_decoder_set_is_refused_unwritten(run):
     assert run.calls == [] and run.written() == set()
 
 
+@pytest.mark.parametrize("kept, missing", [("base", "h448"), ("h448", "base")])
+def test_a_run_with_only_one_baseline_is_refused_before_any_audio(run, kept, missing):
+    """``frames_short`` is the union of both decodes, so one model alone cannot fix the list."""
+    with pytest.raises(ValueError, match=missing):
+        run.produce(decoders={kept: run.decoders[kept]})
+    assert run.calls == [] and run.written() == set()
+
+
+@pytest.mark.parametrize("name", sorted(FILES))
+def test_an_existing_output_is_never_replaced_and_the_run_is_refused_before_any_audio(run, name):
+    """The list and the baselines are fixed once: a second run cannot silently replace them."""
+    run.out.mkdir(parents=True)
+    (run.out / name).write_bytes(b"committed bytes")
+    with pytest.raises((ValueError, FileExistsError), match=re.escape(name)):
+        run.produce()
+    assert run.calls == []
+    assert (run.out / name).read_bytes() == b"committed bytes"
+    assert run.written() == {name}
+
+
 def test_the_run_writes_the_list_two_manifests_and_a_provenance_and_nothing_else(run):
     run.produce()
     assert run.written() == FILES
@@ -577,11 +600,12 @@ def test_a_run_prints_rows_out_by_reason_and_stratum_and_no_statistic(run, capsy
 def test_the_carve_only_command_prints_the_counts_and_writes_nothing(run, capsys, caplog,
                                                                      monkeypatch):
     caplog.set_level(logging.DEBUG)
-    monkeypatch.chdir(run.tmp)
-    before = sorted(run.tmp.rglob("*"))
+    run.scratch.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(run.scratch)
+    before = sorted(run.scratch.rglob("*"))
     frame = confirm_decode.carve_confirm_1(run.rows, **run.carve_arguments())
     captured = capsys.readouterr()
-    assert sorted(run.tmp.rglob("*")) == before
+    assert sorted(run.scratch.rglob("*")) == before
     assert {left.reason for left in frame.left_out} == set(SKIP_REASONS) - {FRAMES_SHORT}
     assert len(frame.rows) == NORMAL + len(SHORT_FRAMES)  # frames_short is not yet known
     _assert_cells_are_printed(captured.out + captured.err,

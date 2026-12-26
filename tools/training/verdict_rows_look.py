@@ -121,3 +121,48 @@ def values(key_rows, verdicts, record, sites) -> dict:
         else:
             values[row_id] = {"models": cell_models}
     return values
+
+
+def catch_lines(key_rows, verdict_rows, record, sites) -> dict:
+    """PER_PAIR's catch side (R1.8): the owner's mistake kind caught, per model and scoring."""
+    verdict_by_id = {row["id"]: row for row in verdict_rows}
+    cells: dict = {}
+    for row in key_rows:
+        if row["id"] in verdict_by_id:
+            cells.setdefault(row["stratum"], []).append(row["id"])
+    draw = verdict_stats.UnitDraw({cell: sorted(ids) for cell, ids in cells.items()})
+    g1_strata = tuple(f"base_flagged:{cell}" for cell in record["g1"]["cells"])
+    word_maps = {model: _look_words(sites, model) for model in MODELS}
+    out = {}
+    for model in MODELS:
+        words = word_maps[model]
+        out[model] = {}
+        for kind in ("letter", "haraka"):
+            out[model][kind] = {}
+            for scoring, flag in (("strict", "flagged"), ("shipped_default", "flagged_balanced")):
+                num: dict = {}
+                den: dict = {}
+                for row in key_rows:
+                    if row["stratum"] not in g1_strata:
+                        continue
+                    verdict_row = verdict_by_id.get(row["id"])
+                    if verdict_row is None or verdict_row["verdict"] != "mistake":
+                        continue
+                    if kind not in verdict_row.get("kinds", ()):
+                        continue
+                    word = words[(row["key"], row["word"])]
+                    weight = float(row["weight"])
+                    den[row["id"]] = weight
+                    num[row["id"]] = weight * float(word["graded"] and word[flag])
+                total = sum(den.values())
+                point = None if total == 0 else 100.0 * sum(num.values()) / total
+                replicates = 100.0 * draw.ratios(num, den)
+                interval = _interval(point, replicates)
+                out[model][kind][scoring] = {
+                    "mistakes": len(den),
+                    "caught": sum(1 for ident in den if num[ident] > 0),
+                    "rate_pts": interval["point"],
+                    "lower": interval["lower"],
+                    "upper": interval["upper"],
+                }
+    return out

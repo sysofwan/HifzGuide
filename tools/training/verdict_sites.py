@@ -126,6 +126,10 @@ class Sites:
     _take_margins: dict | None = None
     _confirm_1_manifests: dict | None = None
     _frame_list: dict | None = None
+    _identities: dict | None = None
+
+    def keys(self) -> list:
+        return list(self._rows)
 
     def rows(self, key) -> list[dict]:
         key = key if isinstance(key, SiteKey) else SiteKey(*key)
@@ -146,6 +150,9 @@ class Sites:
 
     def frame_list(self) -> dict:
         return self._frame_list
+
+    def identities(self) -> dict | None:
+        return self._identities
 
 
 def _as_key(key) -> SiteKey:
@@ -190,10 +197,6 @@ def _is_int(value) -> bool:
 
 def _is_str(value) -> bool:
     return type(value) is str
-
-
-def _is_number(value) -> bool:
-    return (type(value) in (int, float)) and math.isfinite(value)
 
 
 def _is_margin(value) -> bool:
@@ -241,9 +244,7 @@ def _is_ship_committed(value) -> bool:
         return True
     if type(value) is not str:
         return False
-    if value in _SHIP_STATES:
-        return True
-    return len(value) == 1 and "\u0600" <= value <= "\u06FF"
+    return value in _SHIP_STATES or len(value) == 1
 
 
 def _is_sha(value) -> bool:
@@ -617,4 +618,5 @@ def read_sites(run_dir, record: dict, record_sha256: str) -> Sites:
         {key: entry.take_margins for key, entry in files.items()},
         dict(manifest["confirm_1_manifests"]),
         dict(manifest["frame_list"]),
+        {model: manifest["models"][model]["identity"] for model in MODELS},
     )

@@ -20,6 +20,18 @@ ARMS = ("control", "labels_sukun")
 HARAKAS = ("fatha", "damma", "kasra")
 SHIP_FLAG = {"base": "off", "h448": "off", "control": "off", "labels_sukun": "on"}
 OP_CLASSES = ("sub_haraka", "sub_soft", "omit_haraka", "sukun", "other")
+CATCH_LABEL = "owner kind; the frozen labels do not name the pair or the vowel"
+PER_PAIR_UNAVAILABLE = {
+    "target_pairs": (
+        "#381 owner labels record no heard letter, so the catch per target pair and "
+        "direction is unavailable"
+    ),
+    "swap_vs_drop": (
+        "#381 owner labels record no heard vowel or direction, so vowel swap versus dropped "
+        "haraka per direction is unavailable"
+    ),
+}
+CATCH_NEEDS_SITES = "waits for sites.json from #410 (the per-pair catch side needs look_words)"
 
 
 def _gating(rows) -> list[dict]:
@@ -99,32 +111,6 @@ def _per_pair(grades, draw) -> dict:
     return {"models": models}
 
 
-def _op_class(row) -> str:
-    causes = row["causes"]
-    if "tashkeel" in causes:
-        return "sub_haraka" if row["swaps"] else "omit_haraka" if row["drops"] else "sukun"
-    return "sub_soft" if "soft_pair" in causes else "other"
-
-
-def _op_classes(grades) -> dict:
-    candidate_base = _ship_rows(grades, "h448", "strict")
-    index = {(row["key"], row["word"]): row for row in candidate_base}
-    candidates = {}
-    for arm in ARMS:
-        removed = dict.fromkeys(OP_CLASSES, 0)
-        added = dict.fromkeys(OP_CLASSES, 0)
-        for cand in _ship_rows(grades, arm, "strict"):
-            base = index[(cand["key"], cand["word"])]
-            if not (cand["graded"] and base["graded"]):
-                continue
-            if base["flagged"] and not cand["flagged"]:
-                removed[_op_class(base)] += 1
-            elif cand["flagged"] and not base["flagged"]:
-                added[_op_class(cand)] += 1
-        candidates[arm] = {"removed": removed, "added": added}
-    return {"candidates": candidates}
-
-
 def _confirm_1_frame(grades) -> dict:
     models = {}
     for model in MODELS:
@@ -141,10 +127,14 @@ def _confirm_1_frame(grades) -> dict:
     return {"models": models}
 
 
-def reported_lines(grades, draw) -> dict:
-    """PER_PAIR, OP_CLASSES and CONFIRM_1_FRAME from the grade rows and one SetDraw."""
+def reported_lines(grades, draw, *, sites_present: bool = False) -> dict:
+    """PER_PAIR and CONFIRM_1_FRAME from the grade rows and one SetDraw."""
+    per_pair = _per_pair(grades, draw)
+    per_pair["catch_label"] = CATCH_LABEL
+    per_pair["unavailable"] = dict(PER_PAIR_UNAVAILABLE)
+    if not sites_present:
+        per_pair["catch"] = CATCH_NEEDS_SITES
     return {
-        "PER_PAIR": _per_pair(grades, draw),
-        "OP_CLASSES": _op_classes(grades),
+        "PER_PAIR": per_pair,
         "CONFIRM_1_FRAME": _confirm_1_frame(grades),
     }

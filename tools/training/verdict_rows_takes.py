@@ -54,7 +54,26 @@ def _registered_sites(record, deliberate, load_input) -> tuple[list[str], list[s
             f"{n_mid_word}"
         )
     final = [row["site_id"] for row in deliberate if row["stratum"] == "final_wasl"]
-    return mid_listed[:n_mid_word], final
+    registered_mid = mid_listed[:n_mid_word]
+    kept = freeze_calc.kept_take_intents(take_log)
+    for site in (*registered_mid, *final):
+        intents = kept.get(site, set())
+        if not {"correct", "drop"} <= intents:
+            missing = ", ".join(sorted({"correct", "drop"} - intents))
+            raise ValueError(
+                f"takes intent: the take log does not keep the {missing} take of site {site!r}"
+            )
+    whole = {
+        site for site, intents in kept.items()
+        if {"correct", "drop"} <= intents
+    }
+    registered = set(registered_mid) | set(final)
+    if whole != registered:
+        raise ValueError(
+            f"takes intent: the take log's whole sites differ from the registered sites: "
+            f"extra={sorted(whole - registered)[:5]} missing={sorted(registered - whole)[:5]}"
+        )
+    return registered_mid, final
 
 
 def values(record, sites: Sites, load_input) -> dict:
@@ -66,15 +85,36 @@ def values(record, sites: Sites, load_input) -> dict:
     }
 
     take_rows = {model: sites.rows(SiteKey("takes", model, "")) for model in MODELS}
-    for model in MODELS:
-        pairs = {(row["site_id"], row["intent"]) for row in take_rows[model]}
+    strata = {row["site_id"]: row["stratum"] for row in deliberate}
+    take_keys = [SiteKey("takes", model, "") for model in MODELS] + [
+        SiteKey("takes", "labels_sukun", f"tau_s={tau}")
+        for tau in record["tau_s"]["reported"]
+    ]
+    for key in take_keys:
+        rows = sites.rows(key)
+        pairs = {(row["site_id"], row["intent"]) for row in rows}
         if pairs != expected_pairs:
             missing = sorted(expected_pairs - pairs)
             extra = sorted(pairs - expected_pairs)
             raise ValueError(
-                f"takes file for {model} does not hold exactly the kept takes of the site "
+                f"takes file {tuple(key)} does not hold exactly the kept takes of the site "
                 f"list: missing={missing[:5]} extra={extra[:5]}"
             )
+        by_site_row = {}
+        for row in rows:
+            expected_stratum = strata.get(row["site_id"])
+            if row["stratum"] != expected_stratum:
+                raise ValueError(
+                    f"takes file {tuple(key)} site {row['site_id']} stratum "
+                    f"{row['stratum']!r} is not the frozen site's {expected_stratum!r}"
+                )
+            by_site_row.setdefault(row["site_id"], {})[row["intent"]] = row
+        for site_id, intents in by_site_row.items():
+            if intents["correct"]["prescribed"] != intents["drop"]["prescribed"]:
+                raise ValueError(
+                    f"takes file {tuple(key)} site {site_id} prescribed mark differs "
+                    f"between its two takes"
+                )
 
     draw = verdict_stats.SetDraw(mid_universe)
     by_site = {model: _by_site(take_rows[model]) for model in MODELS}
@@ -175,7 +215,8 @@ def values(record, sites: Sites, load_input) -> dict:
         }
 
     x1_candidates = {arm: x1_diff(arm) for arm in ARMS}
-    x1_dial = {str(tau): x1_diff("h448") for tau in record["tau"]["values"]}
+    x1_h448 = x1_diff("h448")
+    x1_dial = {str(tau): dict(x1_h448) for tau in record["tau"]["values"]}
     x1_models = {
         model: {
             "followed_text": sum(1 for row in drop_rows[model] if row["followed_text"]),

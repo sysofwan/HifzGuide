@@ -15,6 +15,7 @@ import hashlib
 import json
 import math
 import re
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +69,7 @@ _NOT_YET_AVAILABLE = {
 SITE_ROWS = (
     "G1", "G2", "X1", "X2", "S1", "S2", "S3", "S4", "A8", "FINAL_WASL",
     "NONE_STRATUM", "TASHKEEL_CELL", "PER_MARK", "PLANTS", "TAU_S_REPORTED",
+    "OP_CLASSES",
 )
 _SITE_ROWS_REASON = "waits for sites.json from #410 (the committed site-level grade files)"
 
@@ -451,7 +453,7 @@ def _qdat_universe(grades) -> list[int]:
     return sorted({row["cluster"] for row in rows})
 
 
-def _compute_rows(grades, record: dict, sites=None):
+def _compute_rows(grades, record: dict, sites=None, confirm_1=None):
     draws = {
         CONFIRM_1: verdict_stats.SetDraw(_confirm_universe(grades)),
         QDAT: verdict_stats.SetDraw(_qdat_universe(grades)),
@@ -828,7 +830,8 @@ def _compute_rows(grades, record: dict, sites=None):
             drop_rates[model][scoring] = entry
     values["DROP_RATES"] = drop_rates
 
-    values.update(verdict_lines.reported_lines(grades, draw))
+    values.update(verdict_lines.reported_lines(
+        grades, draw, sites_present=sites is not None))
 
     unavailable = {}
     if sites is not None:
@@ -837,7 +840,12 @@ def _compute_rows(grades, record: dict, sites=None):
             lambda name: _load_frozen_input(record, name),
             x2_comparator=X2_COMPARATOR,
             x2_ceiling_pts=X2_CEILING_PTS,
+            confirm_1=confirm_1,
         )
+        catch = site_values.pop("PER_PAIR_CATCH", None)
+        if catch is not None:
+            for model, entry in values["PER_PAIR"]["models"].items():
+                entry["catch"] = catch[model]
         values.update(site_values)
         unavailable.update(site_unavailable)
     return values, unavailable
@@ -882,6 +890,364 @@ def _verdicts(values: dict[str, dict]) -> dict:
     return verdicts
 
 
+def _maybe_gunzip(payload: bytes) -> bytes:
+    return gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
+
+
+def _open_committed(ref: dict, what: str) -> bytes:
+    path = Path(freeze_guard.REPO_ROOT) / ref["path"]
+    if not path.is_file():
+        raise ValueError(f"{what}: {ref['path']} is missing")
+    payload = path.read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    if digest != ref["sha256"]:
+        raise ValueError(
+            f"{what}: {ref['path']} sha256 {digest} does not match the committed "
+            f"{ref['sha256']}"
+        )
+    return payload
+
+
+def _parse_json(payload: bytes, what: str):
+    try:
+        return json.loads(_maybe_gunzip(payload).decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{what}: cannot parse JSON: {error}") from error
+
+
+def _parse_jsonl(payload: bytes, what: str):
+    try:
+        return [
+            json.loads(line)
+            for line in _maybe_gunzip(payload).decode("utf-8").splitlines()
+            if line.strip()
+        ]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{what}: cannot parse JSONL: {error}") from error
+
+
+def _check_confirm_1_fingerprint(model: str, fingerprint, record: dict) -> None:
+    if not isinstance(fingerprint, dict):
+        raise ValueError(f"confirm_1 manifest fingerprint for {model} is not an object")
+    expected = record["decode"]["fresh_look"]
+    if model == "labels_sukun":
+        tau_s = fingerprint.get("tau_s")
+        reported = fingerprint.get("reported_tau_s")
+        if (tau_s != record["tau_s"]["value"]
+                or reported != list(record["tau_s"]["reported"])):
+            raise ValueError(
+                f"confirm_1 manifest for labels_sukun must carry tau_s "
+                f"{record['tau_s']['value']!r} and reported_tau_s "
+                f"{list(record['tau_s']['reported'])!r}, got {tau_s!r} and {reported!r}"
+            )
+        rest = {
+            name: value for name, value in fingerprint.items()
+            if name not in ("tau_s", "reported_tau_s")
+        }
+        if rest != expected:
+            raise ValueError(
+                f"confirm_1 manifest fingerprint for labels_sukun is not the freeze's "
+                f"fresh_look decode"
+            )
+    else:
+        if "tau_s" in fingerprint or "reported_tau_s" in fingerprint:
+            raise ValueError(
+                f"confirm_1 manifest for {model} carries tau_s but the model has no dial"
+            )
+        if fingerprint != expected:
+            raise ValueError(
+                f"confirm_1 manifest fingerprint for {model} is not the freeze's fresh_look "
+                f"decode"
+            )
+
+
+def _check_ship_a_manifests(sites, identities: dict, cache: dict) -> None:
+    for model in MODELS:
+        key = verdict_sites.SiteKey("ship_a", model, "")
+        ref = sites.decode_manifest(key)
+        payload = cache.get((ref["path"], ref["sha256"]))
+        if payload is None:
+            payload = _open_committed(ref, f"decode_manifest for {tuple(key)}")
+            cache[(ref["path"], ref["sha256"])] = payload
+        manifest = _parse_json(payload, f"decode_manifest for {tuple(key)}")
+        producer = manifest.get("producer") if isinstance(manifest, dict) else None
+        if not isinstance(producer, dict):
+            raise ValueError(f"ship_a manifest for {model} has no producer")
+        if producer.get("identity") != identities[model]:
+            raise ValueError(f"ship_a manifest for {model} identity is not the header's")
+        if producer.get("fingerprint") != verdict_sites.SHIP_A_ENGINE:
+            raise ValueError(
+                f"ship_a manifest for {model} fingerprint is not Ship A's own engine"
+            )
+        margin = producer.get("segment_margin_s")
+        if isinstance(margin, bool) or margin != verdict_sites.SHIP_A_PRODUCER[
+                "segment_margin_s"]:
+            raise ValueError(
+                f"ship_a manifest for {model} segment_margin_s {margin!r} is not "
+                f"{verdict_sites.SHIP_A_PRODUCER['segment_margin_s']}"
+            )
+        block = producer.get("block")
+        if isinstance(block, bool) or block != verdict_sites.SHIP_A_PRODUCER["block"]:
+            raise ValueError(
+                f"ship_a manifest for {model} block {block!r} is not "
+                f"{verdict_sites.SHIP_A_PRODUCER['block']}"
+            )
+        stripped = producer.get("sukun_stripped")
+        if stripped is not (model == "labels_sukun"):
+            raise ValueError(
+                f"ship_a manifest for {model} sukun_stripped is {stripped!r}, not "
+                f"{model == 'labels_sukun'}"
+            )
+        if model == "base":
+            if "checkpoint_sha256" in producer:
+                raise ValueError(
+                    "ship_a manifest for base checkpoint_sha256 must be absent "
+                    "(a hub revision)"
+                )
+        else:
+            expected = identities[model].get("sha256")
+            if expected is None or producer.get("checkpoint_sha256") != expected:
+                raise ValueError(
+                    f"ship_a manifest for {model} checkpoint_sha256 "
+                    f"{producer.get('checkpoint_sha256')!r} is not the model identity's "
+                    f"{expected!r}"
+                )
+
+
+def _check_take_margins(sites, record: dict, cache: dict, payload_for) -> None:
+    keys = [verdict_sites.SiteKey("takes", model, "") for model in MODELS]
+    keys += [
+        verdict_sites.SiteKey("takes", "labels_sukun", f"tau_s={tau}")
+        for tau in record["tau_s"]["reported"]
+    ]
+    for key in keys:
+        artifact = sites.take_margins(key)
+        if not isinstance(artifact, dict):
+            raise ValueError(f"take_margins for {tuple(key)} is missing")
+        if (artifact["path"], artifact["sha256"]) not in cache:
+            cache[(artifact["path"], artifact["sha256"])] = _open_committed(
+                artifact, f"take_margins for {tuple(key)}"
+            )
+        artifact_payload = cache[(artifact["path"], artifact["sha256"])]
+        artifact_json = _parse_json(artifact_payload, f"take_margins for {tuple(key)}")
+        ref = sites.decode_manifest(key)
+        manifest_payload = payload_for(ref, f"decode_manifest for {tuple(key)}")
+        manifest_json = _parse_json(manifest_payload, f"decode_manifest for {tuple(key)}")
+        items = manifest_json.get("items") if isinstance(manifest_json, dict) else None
+        if not isinstance(items, list):
+            raise ValueError(
+                f"take_margins for {tuple(key)}: the take decode manifest holds no items"
+            )
+        wavs = [item.get("wav_sha256") for item in items]
+        if artifact_json.get("wav_sha256") != wavs:
+            raise ValueError(
+                f"take_margins for {tuple(key)} wav_sha256 list does not equal the take "
+                f"decode manifest's items"
+            )
+
+
+def _added_commit(path: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(freeze_guard.REPO_ROOT), "log", "--diff-filter=A",
+         "--format=%H", "--", path],
+        capture_output=True, text=True,
+    )
+    commits = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if result.returncode != 0 or not commits:
+        raise ValueError(
+            f"ancestor: cannot find the commit that added the confirm_1 manifest {path}"
+        )
+    return commits[0]
+
+
+def _proper_ancestor(earlier: str, later: str) -> bool:
+    if earlier == later:
+        return False
+    result = subprocess.run(
+        ["git", "-C", str(freeze_guard.REPO_ROOT), "merge-base", "--is-ancestor",
+         earlier, later],
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
+def _check_order(confirm_refs: dict) -> None:
+    commits = {
+        model: _added_commit(confirm_refs[model]["path"]) for model in MODELS
+    }
+    for baseline in ("base", "h448"):
+        for arm in ARMS:
+            if not _proper_ancestor(commits[baseline], commits[arm]):
+                raise ValueError(
+                    f"ancestor: the {baseline} confirm_1 manifest commit "
+                    f"{commits[baseline][:12]} is not a proper ancestor of {arm}'s "
+                    f"{commits[arm][:12]}"
+                )
+
+
+def _check_site_manifests(sites, record: dict, grades) -> dict:
+    """Open, hash and bind every named decode manifest; return the confirm.1 reads."""
+    identities = sites.identities()
+    if not isinstance(identities, dict):
+        raise ValueError("decode_manifest: the site header's model identities are missing")
+    confirm_refs = sites.confirm_1_manifests()
+    if not isinstance(confirm_refs, dict) or set(confirm_refs) != set(MODELS):
+        raise ValueError(
+            f"confirm_1_manifests must name exactly {MODELS}, got {confirm_refs!r}"
+        )
+    cache: dict = {}
+
+    def payload_for(ref: dict, what: str) -> bytes:
+        ident = (ref["path"], ref["sha256"])
+        if ident not in cache:
+            cache[ident] = _open_committed(ref, what)
+        return cache[ident]
+
+    for key in sites.keys():
+        if (key.kind, key.model) in verdict_sites.MANIFEST_INPUTS:
+            continue  # the format module already bound this file to the frozen input's digest
+        payload_for(sites.decode_manifest(key), f"decode_manifest for {tuple(key)}")
+
+    for model in MODELS:
+        look_ref = sites.decode_manifest(verdict_sites.SiteKey("look_words", model, ""))
+        panels = [sites.decode_manifest(verdict_sites.SiteKey("panel", model, ""))]
+        if model == "labels_sukun":
+            panels += [
+                sites.decode_manifest(
+                    verdict_sites.SiteKey("panel", "labels_sukun", f"tau_s={tau}"))
+                for tau in record["tau_s"]["reported"]
+            ]
+        if any(ref != look_ref for ref in panels):
+            raise ValueError(
+                f"site files look_words and panel for {model} do not name the same manifest"
+            )
+        takes_ref = sites.decode_manifest(verdict_sites.SiteKey("takes", model, ""))
+        if model == "labels_sukun":
+            for tau in record["tau_s"]["reported"]:
+                ref = sites.decode_manifest(
+                    verdict_sites.SiteKey("takes", "labels_sukun", f"tau_s={tau}"))
+                if ref != takes_ref:
+                    raise ValueError(
+                        f"takes files for labels_sukun do not name the same manifest"
+                    )
+
+    confirm_manifests = {}
+    for model in MODELS:
+        ref = confirm_refs[model]
+        payload = payload_for(
+            ref, f"decode_manifest confirm_1_manifests[{model}]")
+        confirm_manifests[model] = _parse_json(
+            payload, f"decode_manifest confirm_1_manifests[{model}]")
+
+    for model in verdict_sites.FLAG_TASHKEEL_MODELS:
+        ref = sites.decode_manifest(verdict_sites.SiteKey("flag_tashkeel", model, ""))
+        if ref != confirm_refs[model]:
+            raise ValueError(
+                f"flag_tashkeel file for {model} does not name the model's confirm_1 manifest"
+            )
+    for tau in record["tau_s"]["reported"]:
+        key = verdict_sites.SiteKey("tau_s_words", "labels_sukun", f"tau_s={tau}")
+        if sites.decode_manifest(key) != confirm_refs["labels_sukun"]:
+            raise ValueError(
+                f"tau_s_words file for {key.variant} does not name labels_sukun's confirm_1 "
+                f"manifest"
+            )
+
+    _check_take_margins(sites, record, cache, payload_for)
+
+    items_by_model = {}
+    for model in MODELS:
+        manifest = confirm_manifests[model]
+        producer = manifest.get("producer") if isinstance(manifest, dict) else None
+        if not isinstance(producer, dict):
+            raise ValueError(f"confirm_1 manifest for {model} has no producer")
+        if producer.get("identity") != identities[model]:
+            raise ValueError(
+                f"confirm_1 manifest for {model} identity is not the header's model identity"
+            )
+        _check_confirm_1_fingerprint(model, producer.get("fingerprint"), record)
+        items = manifest.get("items")
+        if not isinstance(items, list):
+            raise ValueError(f"confirm_1 manifest for {model} has no frame items")
+        mapping = {}
+        for item in items:
+            if not isinstance(item, dict) or "key" not in item:
+                raise ValueError(
+                    f"confirm_1 manifest for {model} frame item is malformed"
+                )
+            if item["key"] in mapping:
+                raise ValueError(
+                    f"confirm_1 manifest for {model} frame has duplicate item {item['key']}"
+                )
+            mapping[item["key"]] = item
+        items_by_model[model] = mapping
+
+    frame_ref = sites.frame_list()
+    if not isinstance(frame_ref, dict):
+        raise ValueError("frame_list is missing from the site header")
+    frame_rows = _parse_jsonl(
+        payload_for(frame_ref, "frame_list"), "frame_list")
+    frame_by_key = {}
+    for row in frame_rows:
+        if not isinstance(row, dict) or not {
+                "key", "surah", "ayah", "start_word", "words", "gating"} <= set(row):
+            raise ValueError("frame_list row is malformed")
+        if row["key"] in frame_by_key:
+            raise ValueError(f"frame_list has duplicate key {row['key']}")
+        frame_by_key[row["key"]] = row
+
+    for model in MODELS:
+        extra = set(items_by_model[model]) - set(frame_by_key)
+        if extra:
+            raise ValueError(
+                f"confirm_1 manifest for {model} frame holds an item the frame list does "
+                f"not: {sorted(extra)[:3]}"
+            )
+    frame = {}
+    for key, frame_row in frame_by_key.items():
+        for model in MODELS:
+            if key not in items_by_model[model]:
+                raise ValueError(
+                    f"confirm_1 manifest for {model} frame is missing item {key}"
+                )
+        base_item = items_by_model["base"][key]
+        margins = base_item.get("margins")
+        if not isinstance(margins, dict):
+            raise ValueError(f"confirm_1 frame item {key} has no margins")
+        for model in MODELS:
+            item = items_by_model[model][key]
+            if (item.get("surah") != frame_row["surah"]
+                    or item.get("ayah") != frame_row["ayah"]
+                    or item.get("start_word") != frame_row["start_word"]
+                    or bool(item.get("gating")) != bool(frame_row["gating"])
+                    or not isinstance(item.get("margins"), dict)
+                    or item["margins"] != margins
+                    or len(item["margins"]) != frame_row["words"]):
+                raise ValueError(
+                    f"confirm_1 manifest for {model} frame item {key} does not match the "
+                    f"frame list or the other models"
+                )
+        frame[key] = {
+            "key": key, "surah": frame_row["surah"], "ayah": frame_row["ayah"],
+            "start_word": frame_row["start_word"], "margins": dict(margins),
+            "gating": frame_row["gating"],
+        }
+
+    grade_rows = grades.rows(GradeKey(CONFIRM_1, "h448", "strict", "off", "checks"))
+    grade_words = {(row["key"], row["word"]) for row in grade_rows}
+    frame_words = {
+        (key, int(word)) for key, item in frame.items() for word in item["margins"]
+    }
+    if grade_words != frame_words:
+        raise ValueError(
+            "the confirm_1 grade universe is not the frame's margins words"
+        )
+
+    _check_ship_a_manifests(sites, identities, cache)
+    _check_order(confirm_refs)
+    return {"manifests": confirm_manifests, "items": items_by_model, "frame": frame}
+
+
 def run(run_dir) -> dict:
     """Run the verdict readout over ``run_dir`` and the committed freeze."""
     record = freeze_guard._validated_freeze()
@@ -893,9 +1259,11 @@ def run(run_dir) -> dict:
     expected = _expected_universe(record)
     _check_universe(grades, expected, record)
     sites = None
+    confirm_1 = None
     if (Path(run_dir) / verdict_sites.SITES_FILE).is_file():
         sites = verdict_sites.read_sites(run_dir, record, record_sha256)
-    values, unavailable = _compute_rows(grades, record, sites)
+        confirm_1 = _check_site_manifests(sites, record, grades)
+    values, unavailable = _compute_rows(grades, record, sites, confirm_1=confirm_1)
     if sites is None:
         unavailable = {
             **{row_id: _SITE_ROWS_REASON for row_id in SITE_ROWS},

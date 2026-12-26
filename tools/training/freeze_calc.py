@@ -1055,7 +1055,8 @@ def _sukun_truth_site(site_id: str, reference: str, index: int):
         prescribed="sukun", heard="sukun", stratum="", stratum_population=1)
 
 
-def s3_slot_records(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None):
+def s3_slot_records(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None,
+                    offsets=None):
     """Like :func:`s3_slots`, keeping each slot's carrier ``ref_index`` in the ayah phonemes.
 
     The readout keys its slots ``(key, ref_index)`` (architect r30 §1). Both functions share
@@ -1066,11 +1067,13 @@ def s3_slot_records(item, decode, phonemes, *, graded_words, waqf_words, marks_f
 
     if not item.get("gating"):
         return []
-    offsets = [0]
-    words = phonemes.split(" ")
-    for word in words[:-1]:
-        offsets.append(offsets[-1] + len(word) + 1)
-    offsets.append(len(phonemes))
+    if offsets is None:
+        offsets = [0]
+        words = phonemes.split(" ")
+        for word in words[:-1]:
+            offsets.append(offsets[-1] + len(word) + 1)
+        offsets.append(len(phonemes))
+    offsets = list(offsets)
     graded = set(graded_words)
     waqf = set(waqf_words)
     candidates = []
@@ -1103,13 +1106,14 @@ def s3_slot_records(item, decode, phonemes, *, graded_words, waqf_words, marks_f
              "prescribed": "sukun", "heard": heard_by_site[site.site_id]} for site in kept]
 
 
-def s3_slots(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None):
+def s3_slots(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None,
+             offsets=None):
     """The mushaf-sukun slots of one fresh.look item, built from base alone (r28 §7, r13 §1)."""
     return [
         {name: value for name, value in record.items() if name != "ref_index"}
         for record in s3_slot_records(
             item, decode, phonemes, graded_words=graded_words, waqf_words=waqf_words,
-            marks_from=marks_from)
+            marks_from=marks_from, offsets=offsets)
     ]
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import math
 from pathlib import Path
@@ -18,12 +19,20 @@ HARAKAS = ("fatha", "damma", "kasra")
 SHIP_FLAG = {"base": "off", "h448": "off", "control": "off", "labels_sukun": "on"}
 
 
+def _maybe_gunzip(payload: bytes) -> bytes:
+    return gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
+
+
 def _jsonl(payload: bytes) -> list[dict]:
-    return [json.loads(line) for line in payload.decode("utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line)
+        for line in _maybe_gunzip(payload).decode("utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def _json(payload: bytes) -> dict:
-    return json.loads(payload.decode("utf-8"))
+    return json.loads(_maybe_gunzip(payload).decode("utf-8"))
 
 
 def _frozen_path(record: dict, name: str) -> Path:

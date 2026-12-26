@@ -1055,6 +1055,15 @@ def _sukun_truth_site(site_id: str, reference: str, index: int):
         prescribed="sukun", heard="sukun", stratum="", stratum_population=1)
 
 
+def word_offsets(phonemes: str) -> list[int]:
+    """The per-word character offsets of a space-bearing phonetizer reference."""
+    offsets = [0]
+    for word in phonemes.split(" ")[:-1]:
+        offsets.append(offsets[-1] + len(word) + 1)
+    offsets.append(len(phonemes))
+    return offsets
+
+
 def s3_slot_records(item, decode, phonemes, *, graded_words, waqf_words, marks_from=None,
                     offsets=None):
     """Like :func:`s3_slots`, keeping each slot's carrier ``ref_index`` in the ayah phonemes.
@@ -1068,11 +1077,7 @@ def s3_slot_records(item, decode, phonemes, *, graded_words, waqf_words, marks_f
     if not item.get("gating"):
         return []
     if offsets is None:
-        offsets = [0]
-        words = phonemes.split(" ")
-        for word in words[:-1]:
-            offsets.append(offsets[-1] + len(word) + 1)
-        offsets.append(len(phonemes))
+        offsets = word_offsets(phonemes)
     offsets = list(offsets)
     graded = set(graded_words)
     waqf = set(waqf_words)

@@ -21,7 +21,6 @@ from training import freeze_calc
 from training import muraja_policy
 from training import site_outcomes
 from training import verdict_stats
-from training import x2_sizing
 from training.verdict_grades import GradeKey
 from training.verdict_rows_common import (
     HARAKAS,
@@ -106,12 +105,16 @@ def _panel_rows(sites: Sites, record: dict, draw: dict) -> dict:
 
 
 def _compute_slots(grades, record: dict, load_input, confirm_1: dict):
-    """The S3/S2 slots and the per-mark sukun cells, from the confirm.1 decode manifests."""
+    """The S3/S2 slots and the per-mark sukun cells, from the confirm.1 decode manifests.
+
+    S3 and the per-mark cells are the freeze's own S3 loop on the WHOLE-AYAH phonemes and
+    global word numbers (architect r30 §1, §3; selfcheck r2 S2.1); the window reference is
+    X2's alone.
+    """
     frame = confirm_1["frame"]
     items = confirm_1["items"]
     keys = sorted(key for key, row in frame.items() if row.get("gating"))
     text = muraja_policy.MurajaText(_frozen_path(record, "quran_db"))
-    window_reference = x2_sizing.quran_window_reference(_frozen_path(record, "quran_db"))
     graded = {}
     for row in grades.rows(GradeKey("fresh_confirm_1", "base", "strict", "off", "checks")):
         if row["gating"] and row["graded"]:
@@ -127,28 +130,19 @@ def _compute_slots(grades, record: dict, load_input, confirm_1: dict):
     for key in keys:
         frame_item = frame[key]
         surah, ayah = int(frame_item["surah"]), int(frame_item["ayah"])
-        reference, offsets = window_reference(frame_item)
-        if len(offsets) - 1 != len(frame_item["margins"]):
-            raise ValueError(
-                f"confirm_1 item {key} window reference has {len(offsets) - 1} words, "
-                f"not the frame's {len(frame_item['margins'])}"
-            )
-        shift = int(frame_item["start_word"]) - 1
+        whole = text.phonemes(surah, ayah)
+        offsets = freeze_calc.word_offsets(whole)
         graded_words = graded.get(key, set())
-        local_graded = {word - shift for word in graded_words}
-        local_waqf = {
-            word - shift
-            for word in clean_tlog_freeze._waqf_words(text, surah, ayah, graded_words)
-        }
+        waqf_words = clean_tlog_freeze._waqf_words(text, surah, ayah, graded_words)
         base_decode = decoding.committed_text(items["base"][key]["checks"])
         base_rows = freeze_calc.s3_slot_records(
-            frame_item, base_decode, reference, offsets=offsets,
-            graded_words=local_graded, waqf_words=local_waqf,
+            frame_item, base_decode, whole, offsets=offsets,
+            graded_words=graded_words, waqf_words=waqf_words,
         )
         if base_rows:
             truth = [
                 freeze_calc._sukun_truth_site(
-                    f"{key}#{row['ref_index']}", reference, row["ref_index"])
+                    f"{key}#{row['ref_index']}", whole, row["ref_index"])
                 for row in base_rows
             ]
 
@@ -184,12 +178,12 @@ def _compute_slots(grades, record: dict, load_input, confirm_1: dict):
 
         placed = {int(word) for word in frame_item["margins"]}
         sites = [
-            site for site in sukun_reference.sukun_sites(reference, offsets)
-            if shift + bisect_right(offsets, site.index) in placed
+            site for site in sukun_reference.sukun_sites(whole, offsets)
+            if bisect_right(offsets, site.index) in placed
         ]
         if not sites:
             continue
-        truth_sites = [_case_truth_site(key, reference, site) for site in sites]
+        truth_sites = [_case_truth_site(key, whole, site) for site in sites]
         for model in MODELS:
             decode = decoding.committed_text(items[model][key]["checks"])
             outcomes = site_outcomes.item_outcomes(truth_sites, decode)

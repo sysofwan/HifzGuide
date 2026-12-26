@@ -32,6 +32,7 @@ import pytest
 
 from tadabur import sukun_reference
 from tadabur.truth_sites import HARAKA_CHARS
+from training import freeze_calc
 from training import verdict_readout_fixtures as fx
 from training import x2_sizing, x2_text_prior
 from training.minimal_pairs import reference_sites
@@ -216,7 +217,8 @@ class World:
         self.words: list[tuple] = []  # the ambiguous (key, word) universe, in order
         self.slots: list[dict] = []
         for item in self.items:
-            reference, offsets = reference_of(item["key"])
+            reference, window_offsets = reference_of(item["key"])
+            offsets = freeze_calc.word_offsets(reference)
             ambiguous = _assignment()[item["key"]]["ambiguous"]
             if item["gating"]:
                 self.words += [(item["key"], w) for w in ambiguous]
@@ -234,7 +236,7 @@ class World:
                     "key": item["key"], "surah": item["cluster"], "ayah": item["ayah"],
                     "index": site.index, "word": word, "case": site.case,
                     "seen": f"{item['cluster']}:{item['ayah']}" in seen,
-                    "in_x2_word": word in ambiguous})
+                    "in_x2_word": bisect_right(window_offsets, site.index) in ambiguous})
         every = self.knobs["haraka_every"]
         for n, slot in enumerate(self.slots):
             slot["n"] = n
@@ -256,7 +258,8 @@ class World:
                 continue
             reference, offsets = reference_of(item["key"])
             ambiguous = _assignment()[item["key"]]["ambiguous"]
-            for site in sukun_reference.sukun_sites(reference, offsets):
+            for site in sukun_reference.sukun_sites(
+                    reference, freeze_calc.word_offsets(reference)):
                 if (item["key"], site.index) in taken \
                         or bisect_right(offsets, site.index) in ambiguous:
                     continue

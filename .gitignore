@@ -304,3 +304,7 @@ tools/tadabur/deliberate_takes/**/*.wav
 # #346 arm timing runs: the committed per-step metrics logs are the readout's source-of-truth
 # (`*.jsonl` is ignored by default); checkpoints and audio stay on the box.
 !tools/training/arm_timing/**/metrics.jsonl
+# #348 clean-tlog arm runs: the committed per-step metrics logs are the signed "still
+# learning" and tlog haraka-agreement lines' source-of-truth (`*.jsonl` is ignored by
+# default); checkpoints and audio stay on the box.
+!tools/training/arm_runs/**/metrics.jsonl

@@ -15,8 +15,6 @@ import gzip
 import json
 from pathlib import Path
 
-from tadabur import plant_v2
-from tadabur import planted_edits_admission as admission
 from tadabur import substitution_sizing
 from training import clean_tlog_freeze
 from training import freeze_a8
@@ -30,10 +28,12 @@ from training.verdict_grades import GradeKey
 
 ROOT = Path(freeze_a8.REPO_ROOT)
 RECORD = json.loads((ROOT / "docs" / "clean-tlog-freeze.json").read_text(encoding="utf-8"))
-PLANT_DIR = ROOT / "tools" / "tadabur" / "plant_v2"
 #: What a reader of the real record may never need: the sealed confirm.1 set and the arms.
 SEALED_PREFIXES = ("arm_", "keeper_")
 SEALED_NAMES = ("fresh_confirm_1_manifest",)
+
+
+ZERO_MANIFEST = {"path": "tools/tadabur/verdict_decodes/none.json", "sha256": "0" * 64}
 
 
 def load_input(name: str) -> bytes:
@@ -120,14 +120,7 @@ def panel_inputs() -> tuple[dict, dict[str, str], dict[str, dict[str, bool]]]:
 
 def admitted_plant_pairs() -> list[str]:
     """The #379 pairs whose plant and decoy the owner admitted (the 7 of the pilot's 20)."""
-    _, judged = admission.read_admission_and_judged(
-        PLANT_DIR / "verdicts.jsonl", PLANT_DIR / "blind_check.jsonl",
-        PLANT_DIR / "plants.jsonl", "train", plant_v2.SALT)
-    pairs: dict[str, list] = {}
-    for item in judged:
-        pairs.setdefault(item.item["pair_id"], []).append(item)
-    return sorted(pair for pair, items in pairs.items()
-                  if all(item.answered and item.rejection() is None for item in items))
+    return sfx.admitted_plant_pairs()
 
 
 # --- site files over those populations --------------------------------------------------------
@@ -155,7 +148,7 @@ def site_files() -> verdict_sites.Sites:
         def put(kind, value, model=model):
             key = verdict_sites.SiteKey(kind, model, "")
             rows[key] = value
-            manifests[key] = "0" * 64
+            manifests[key] = ZERO_MANIFEST
 
         put("look_words", [sfx.look_word_row(model, row, i) for i, row in enumerate(key_rows)])
         put("takes", [sfx.take_row(model, site, intent, i, knobs)
@@ -165,8 +158,8 @@ def site_files() -> verdict_sites.Sites:
             "committed": None, "carrier_aligned": True, "harness_heard_at_site": None,
             "harness_dropped": dropped.get(model, {}).get(item["item_id"], False)}
             for item in draw["items"]])
-        put("sukun_slots", sfx.slot_rows(model, knobs))
-        put("x2", sfx.x2_rows(model, knobs["x2_thresholds"]))
+        if model in sfx.FLAG_TASHKEEL_MODELS:
+            put("flag_tashkeel", [])
         put("ship_a", [{
             "site_id": site, "carrier_aligned": True, "clip_sha256": row["audio_sha256"],
             "committed": (h448_committed.get(site) if model == "h448" else row["prescribed"])}
@@ -176,21 +169,24 @@ def site_files() -> verdict_sites.Sites:
                        for i, pair in enumerate(pairs) for role in ("plant", "decoy")])
     for variant in sfx.VARIANTS:  # labels_sukun's reported tau_s decodes
         base = verdict_sites.SiteKey
-        for kind in ("takes", "panel", "sukun_slots"):
+        for kind in ("takes", "panel"):
             rows[base(kind, "labels_sukun", variant)] = list(
                 rows[base(kind, "labels_sukun", "")])
-            manifests[base(kind, "labels_sukun", variant)] = "0" * 64
+            manifests[base(kind, "labels_sukun", variant)] = ZERO_MANIFEST
         rows[base("tau_s_words", "labels_sukun", variant)] = sfx.tau_s_word_rows(variant)
-        manifests[base("tau_s_words", "labels_sukun", variant)] = "0" * 64
+        manifests[base("tau_s_words", "labels_sukun", variant)] = ZERO_MANIFEST
     return verdict_sites.Sites(rows, manifests)
 
 
-def compute():
-    """``verdict_site_rows.compute`` on the real record and inputs, with the synthetic decodes."""
+def compute(*, sites=None):
+    """``verdict_site_rows.compute`` on the real record and inputs, with the synthetic decodes.
+    No confirm.1 decode manifest exists to open, so ``confirm_1`` is ``None``: the rows that need
+    one (S2, S3, X2, TAU_S_REPORTED) come back unavailable, naming confirm.1."""
     from training import verdict_site_rows
 
     universe = sorted({item["cluster"] for item in sfx.gating_items()})
     return verdict_site_rows.compute(
-        FakeGrades(), RECORD, site_files(), verdict_stats.SetDraw(universe), load_input,
+        FakeGrades(), RECORD, site_files() if sites is None else sites,
+        verdict_stats.SetDraw(universe), load_input,
         x2_comparator=verdict_readout.X2_COMPARATOR,
-        x2_ceiling_pts=verdict_readout.X2_CEILING_PTS)
+        x2_ceiling_pts=verdict_readout.X2_CEILING_PTS, confirm_1=None)

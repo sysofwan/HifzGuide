@@ -31,8 +31,9 @@ Contract this file pins (amendment A8's procedure, ``freeze_a8``; ``freeze_calc.
   ``n_mid_word``.
 * **X2 (S1.5; reported only).** ``models[m]["both_reached"]`` = ``{words, accuracy_pts,
   coverage_pts}`` over the words that model AND the verdict comparator (``X2_COMPARATOR``)
-  reached: ``words`` their number, ``accuracy_pts`` = 100 x correct / words, ``coverage_pts`` =
-  100 x words / every X2 word.
+  reached (a word is unreached when the model's decode holds no vowel span for it): ``words``
+  their number, ``accuracy_pts`` = 100 x correct / words, ``coverage_pts`` = 100 x words / every
+  X2 word of the registered universe.
 * **Strict JSON (S1.6, found while writing these).** Every key in the readout is a string: a panel
   item with no ``prescribed`` mark (the real draw has four ``kind == "word"`` items) must not
   put a ``None`` key in PER_MARK.
@@ -238,24 +239,35 @@ def test_a_site_list_with_fewer_mid_word_sites_than_n_mid_word_is_refused(tmp_pa
 
 # --- S1.5: X2's both-reached accuracy and coverage per model ----------------------------------
 
-DATA = sfx.Data()
-X2 = {m: DATA.rows("x2", m) for m in sfx.MODELS}
+CUT = sfx.Data().world.words[3]
+
+
+@pytest.fixture(scope="module")
+def cut_run(tmp_path_factory):
+    """One ambiguous word no model's decode reaches (verdict_readout_world's ``cut``)."""
+    return Run(tmp_path_factory.mktemp("cut"), knobs={"world": {"cut": CUT}})
+
+
+def reached_rows(model):
+    world = sfx.Data({"world": {"cut": CUT}}).world
+    stream = "checks_sukun_stripped" if model == "labels_sukun" else "checks"
+    right = world.correct_words(model, stream)
+    return [(word in right) for word in world.words if word != CUT], len(world.words)
 
 
 @pytest.mark.parametrize("model", sfx.MODELS)
-def test_x2_reports_both_reached_accuracy_and_coverage_against_the_comparator(tidy, model):
-    comparator = verdict_readout.X2_COMPARATOR
-    both = [c for c, ref in zip(X2[model], X2[comparator]) if c["reached"] and ref["reached"]]
-    got = tidy.row("X2")["value"]["models"][model]["both_reached"]
+def test_x2_reports_both_reached_accuracy_and_coverage_against_the_comparator(cut_run, model):
+    correct, total = reached_rows(model)
+    got = cut_run.row("X2")["value"]["models"][model]["both_reached"]
     assert got == pytest.approx({
-        "words": len(both),
-        "accuracy_pts": 100 * sum(r["correct"] for r in both) / len(both),
-        "coverage_pts": 100 * len(both) / len(X2[model])})
+        "words": len(correct), "accuracy_pts": 100 * sum(correct) / len(correct),
+        "coverage_pts": 100 * len(correct) / total})
+    assert len(correct) == total - 1
 
 
-def test_the_comparators_own_both_reached_line_is_its_own_reached_words(tidy):
+def test_the_comparators_own_both_reached_line_is_its_own_reached_words(cut_run):
     comparator = verdict_readout.X2_COMPARATOR
-    value = tidy.row("X2")["value"]["models"][comparator]
+    value = cut_run.row("X2")["value"]["models"][comparator]
     assert value["both_reached"]["accuracy_pts"] == pytest.approx(value["own_reached_accuracy_pts"])
     assert value["both_reached"]["coverage_pts"] == pytest.approx(value["coverage_pts"])
 

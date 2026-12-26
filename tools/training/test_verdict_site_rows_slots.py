@@ -1,5 +1,5 @@
-"""S1, S2, S3 and TAU_S_REPORTED, read from the ``panel`` and ``sukun_slots`` site files
-(#348, PR 3a), written before the code.
+"""S1, S2, S3 and TAU_S_REPORTED (#348, PR 3a), written before the code. Re-locked 2026-12-26 for
+architect r30 / principal r16 and Sol's findings R1.1, R1.3, R1.4 (r30 §7 items 4, 6 and 7).
 
 Locked: later turns may add tests but never weaken or rewrite these.
 
@@ -7,12 +7,23 @@ Contract this file pins
 -----------------------
 Inputs: the frozen ``truth_panel_draw`` (``items`` with ``item_id`` and ``strata``; ``strata``
 with each stratum's HT ``weight``) and ``truth_panel_verdicts`` (``site_id``, ``heard``), the
-``panel`` files (one row per panel item and model) and the ``sukun_slots`` files (one row per
-mushaf-sukun-bearing slot of confirm.1 gating, identical keys in every model).
+``panel`` files (one row per panel item and model). The sukun slots are NOT a site file any more:
+the readout builds them from each model's committed confirm.1 decode manifest
+(``verdict_readout_world``): slots keyed ``(key, ref_index)``, the freeze's own S3 loop, ``seen``
+from the frozen ``label_set_seen_ayat`` (read with ``freeze_calc.read_seen_ayat`` against the
+label set manifest's digest, ``ValueError`` naming ``seen`` otherwise), the pool from BASE's
+committed confirm.1 ``checks`` (aligned, committed nothing), the arm's own decode only deciding
+whether it committed a sukun. labels_sukun's reported ``tau_s`` decodes are its manifest's
+``checks_reported_tau_s``.
 
 * **S1** (prereg §5.3; harness engine): population = panel items whose owner-heard mark is a
-  haraka (fatha, damma, kasra) and where base's OR h448's ``panel`` row has ``harness_dropped``.
-  It must have ``freeze.s1.population_n`` items (``ValueError`` naming ``s1`` otherwise).
+  haraka (fatha, damma, kasra) and where base's OR h448's strict grade drops the prescribed
+  mark. The readout DERIVES that population from the frozen inputs (the panel draw, worklist and
+  verdicts, base's start words, and the sizing rows: ``clean_tlog_freeze._panel_sites`` and the
+  rule of ``freeze_calc.s1_population``) and refuses (``ValueError`` naming ``harness_dropped``)
+  when base's or h448's ``panel`` files disagree with it on any item; each model's ``panel`` set
+  (main and variants) must be exactly the draw's items (``ValueError`` naming ``panel``). It must
+  have ``freeze.s1.population_n`` items (``ValueError`` naming ``s1`` otherwise).
   ``candidates.labels_sukun`` = ``{count, population_n, ceiling_items, demoted, verdict,
   ht_weighted_rate, wilson}``: ``count`` = population items where labels_sukun's
   ``harness_heard_at_site`` is ``"sukun"``; ``ceiling_items`` and ``demoted`` from the record;
@@ -20,25 +31,27 @@ mushaf-sukun-bearing slot of confirm.1 gating, identical keys in every model).
   ``ht_weighted_rate`` = Σ weight·hit ÷ Σ weight over the population (weight = the item's first
   stratum's draw weight); ``wilson`` = ``counterfactual_eval.wilson_interval(count, population_n)``
   as a list. control and the h448 dial rows are ``{verdict: "not_applicable"}``.
-* **S3** (prereg §5.3; site_outcomes engine): labels_sukun only. Rows with ``s3_slot`` and
-  ``base_heard`` None; ``seen`` vs not; sukun = ``committed == "sukun"``. ``point`` = seen sukun
-  rate − unseen sukun rate in POINTS, with ``lower``/``upper`` on one ``SetDraw`` over the
-  confirm.1 surahs (cluster = ``surah``); ``seen_slots``, ``unseen_slots``, ``seen_rate_pts``,
-  ``unseen_rate_pts``; ``margin_pts`` = 5.0; ``verdict`` = ``pass`` iff the POINT ≤ 5, ``reported``
-  when the record demotes S3. control / h448 dial rows ``not_applicable``. ``sukun_slots`` files of
-  two models that disagree on a slot's ``base_heard`` are a ``ValueError`` naming ``base_heard``.
+* **S3** (prereg §5.3; site_outcomes engine): labels_sukun only. Pool = slots base committed
+  nothing at; ``seen`` vs not; sukun = labels_sukun's ``committed == "sukun"``. ``point`` = seen
+  sukun rate − unseen sukun rate in POINTS, with ``lower``/``upper`` on one ``SetDraw`` over the
+  confirm.1 surahs (cluster = the frame's ``surah``); ``seen_slots``, ``unseen_slots``,
+  ``seen_rate_pts``, ``unseen_rate_pts``; ``margin_pts`` = 5.0; ``verdict`` = ``pass`` iff the
+  POINT ≤ 5 (exactly: ``test_verdict_site_findings.py`` R1.10), ``reported`` when the record
+  demotes S3. control / h448 dial rows ``not_applicable``.
 * **S2** (reported): ``model`` = ``labels_sukun``; ``harness`` = ``{status: "not observable",
-  value: None}`` (a correct sukun gives the harness no error to read); ``decode_level`` =
-  ``{p_sukun_given_base_haraka, p_sukun_given_base_none, ratio}`` over the ``s3_slot`` rows (base
-  heard a haraka vs nothing), ratio = the first over the second.
+  value: None}``; ``decode_level`` = ``{p_sukun_given_base_haraka, p_sukun_given_base_none,
+  ratio}`` over the base-aligned slots (base heard a haraka vs nothing), ratio = the first over
+  the second.
 * **TAU_S_REPORTED**: ``tau_s["0.1"]`` and ``["0.9"]`` = ``{H1: {point, lower, upper}, S1: {count},
   S3: {point}, S4: {count}}`` computed exactly like the registered rows from the variant files
-  (``tau_s_words``, ``panel``, ``sukun_slots``, ``takes`` at ``tau_s=0.1`` / ``tau_s=0.9``).
-  H1 at τ_s is the registered H1's own ratio (strict flags, graded words, per-surah sums on one
-  ``SetDraw`` over the confirm.1 surahs) of labels_sukun's ``tau_s_words`` over h448's ordinary
-  strict grade rows (flag off, ``checks``). The ``tau_s_words`` rows must be exactly labels_sukun's
-  strict flag-on confirm.1 gating grade words (``ValueError`` naming ``tau_s_words`` otherwise).
-  Reported only: no verdict anywhere in the value, and no H1 line under ``not_reported``.
+  (``tau_s_words``, ``panel``, ``takes`` at ``tau_s=0.1`` / ``tau_s=0.9``) and the manifest's
+  ``checks_reported_tau_s``. H1 at τ_s is the registered H1's own ratio (strict flags, graded
+  words, per-surah sums on one ``SetDraw`` over the confirm.1 surahs) of labels_sukun's
+  ``tau_s_words`` over h448's ordinary strict grade rows. The ``tau_s_words`` rows must be exactly
+  labels_sukun's strict flag-on confirm.1 gating (key, word) set (``ValueError`` naming
+  ``tau_s_words`` otherwise); their ``graded`` and ``flagged`` are the variant's own (R1.4: a
+  variant that grades a word the ordinary decode does not is legitimate). Reported only: no
+  verdict anywhere in the value, and no H1 line under ``not_reported``.
 * ``verdicts[arm]`` carries S1 and S3 (``not_applicable`` for control).
 """
 
@@ -134,35 +147,34 @@ def test_s1_s3_and_s4_do_not_apply_to_models_without_a_sukun_class(readout):
             assert value["h448_dial"][str(tau)] == {"verdict": "not_applicable"}
 
 
-def s3_terms(rows):
-    pool = [r for r in rows if r["s3_slot"] and r["base_heard"] is None]
-    seen = [r for r in pool if r["seen"]]
-    unseen = [r for r in pool if not r["seen"]]
-    return seen, unseen
+WORLD = DATA.world
 
 
-def s3_expected(rows):
-    seen, unseen = s3_terms(rows)
+def by_surah(slots, per=lambda slot: 1.0):
+    out: dict = {}
+    for slot in slots:
+        out[slot["surah"]] = out.get(slot["surah"], 0.0) + per(slot)
+    return out
 
-    def count(group, per):
-        out: dict = {}
-        for r in group:
-            out[r["surah"]] = out.get(r["surah"], 0.0) + per(r)
-        return out
 
-    hit = lambda r: float(r["committed"] == "sukun")  # noqa: E731
-    one = lambda r: 1.0  # noqa: E731
-    sn, sd, un, ud = count(seen, hit), count(seen, one), count(unseen, hit), count(unseen, one)
-    seen_rate, unseen_rate = sum(sn.values()) / len(seen), sum(un.values()) / len(unseen)
+def s3_expected(world=WORLD, variant=""):
+    """(point, lower, upper) and the counts of S3 by construction (``World.s3``): the sukun rate
+    of seen pool slots minus the unseen rate, in points, on one draw over the confirm.1 surahs."""
+    s3 = world.s3(variant)
+    seen, unseen = s3["seen"], s3["unseen"]
+    sn, sd = by_surah(seen["hits"]), by_surah(seen["slots"])
+    un, ud = by_surah(unseen["hits"]), by_surah(unseen["slots"])
+    seen_rate = len(seen["hits"]) / len(seen["slots"])
+    unseen_rate = len(unseen["hits"]) / len(unseen["slots"])
     reps = 100 * (o.ratio_replicates(UNIVERSE, sn, sd) - o.ratio_replicates(UNIVERSE, un, ud))
-    return (100 * (seen_rate - unseen_rate), *o.bounds(reps)), (len(seen), len(unseen),
-                                                                100 * seen_rate, 100 * unseen_rate)
+    return (100 * (seen_rate - unseen_rate), *o.bounds(reps)), (
+        len(seen["slots"]), len(unseen["slots"]), 100 * seen_rate, 100 * unseen_rate)
 
 
 def test_s3_is_the_seen_minus_unseen_sukun_rate_where_base_heard_nothing(readout):
+    """The slots come from the confirm.1 decode manifests, not from any site file."""
     got = readout["rows"]["S3"]["value"]["candidates"]["labels_sukun"]
-    (point, lower, upper), (seen, unseen, seen_rate, unseen_rate) = s3_expected(
-        DATA.rows("sukun_slots", "labels_sukun"))
+    (point, lower, upper), (seen, unseen, seen_rate, unseen_rate) = s3_expected()
     assert got["point"] == pytest.approx(point, abs=1e-9)
     assert got["lower"] == pytest.approx(lower, abs=1e-9)
     assert got["upper"] == pytest.approx(upper, abs=1e-9)
@@ -174,9 +186,11 @@ def test_s3_is_the_seen_minus_unseen_sukun_rate_where_base_heard_nothing(readout
 
 
 def test_s3_fails_on_its_point_not_on_its_interval(tmp_path):
-    out = sfx.readout(tmp_path, knobs={"seen_every": 2})
+    knobs = {"world": {"seen_every": 2, "unseen_every": 9}}
+    out = sfx.readout(tmp_path, knobs=knobs)
     got = out["rows"]["S3"]["value"]["candidates"]["labels_sukun"]
     assert got["point"] > 5.0 and got["verdict"] == "fail"
+    assert got["point"] == pytest.approx(s3_expected(sfx.Data(knobs).world)[0][0], abs=1e-9)
     assert out["verdicts"]["labels_sukun"]["S3"] == "fail"
 
 
@@ -184,27 +198,51 @@ def test_a_demoted_s3_is_reported(tmp_path):
     def demote(rec):
         rec["s3"] = {**rec["s3"], "unseen_slots": 51, "look_count": 27, "demoted": True}
 
-    out = sfx.readout(tmp_path, knobs={"seen_every": 2}, rec_edit=demote)
+    out = sfx.readout(tmp_path, knobs={"world": {"seen_every": 2, "unseen_every": 9}},
+                      rec_edit=demote)
     got = out["rows"]["S3"]["value"]["candidates"]["labels_sukun"]
     assert got["point"] > 5.0 and got["demoted"] is True and got["verdict"] == "reported"
 
 
-def test_a_slot_that_base_heard_a_haraka_at_or_outside_s3_never_moves_s3(tmp_path, readout):
-    rows = DATA.rows("sukun_slots", "labels_sukun")
-    target = next(r for r in rows if r["base_heard"] is not None and r["s3_slot"]
-                  and r["committed"] != "sukun")
-    other = next(r for r in rows if not r["s3_slot"] and r["base_heard"] is None)
+def test_two_carriers_of_one_word_in_one_case_are_two_slots_not_a_duplicate(readout):
+    """R1.1: slots are keyed (key, ref_index). A word with two mid-word carriers used to be a
+    duplicate (key, word) row; the readout counts both, as the freeze's own loop does."""
+    twin = {(s["key"], s["word"], s["case"]) for s in WORLD.slots
+            if sum(1 for t in WORLD.slots
+                   if (t["key"], t["word"], t["case"]) == (s["key"], s["word"], s["case"])) > 1}
+    assert twin, "the world must hold a word with two carriers of one case"
+    got = readout["rows"]["S3"]["value"]["candidates"]["labels_sukun"]
+    pool = [s for s in WORLD.slots if s["base_heard"] is None]
+    assert got["seen_slots"] + got["unseen_slots"] == len(pool)
+    assert len({(s["key"], s["index"]) for s in WORLD.slots}) == len(WORLD.slots)
 
-    def flip(files):
-        for row in files[verdict_sites.SiteKey("sukun_slots", "labels_sukun", "")].rows:
-            if (row["key"], row["word"]) in {(target["key"], target["word"]),
-                                              (other["key"], other["word"])}:
-                row["committed"] = "sukun"
 
-    out = sfx.readout(tmp_path, files_edit=flip)
-    assert out["rows"]["S3"]["value"] == readout["rows"]["S3"]["value"]
-    before = readout["rows"]["S2"]["value"]["decode_level"]["p_sukun_given_base_haraka"]
-    assert out["rows"]["S2"]["value"]["decode_level"]["p_sukun_given_base_haraka"] > before
+def test_the_s3_pool_is_the_bases_whatever_the_arm_decoded(tmp_path, readout):
+    """R1.3: base's committed None and alignment decide who is in the pool; the arm's decode only
+    decides whether it committed a sukun there."""
+    other = sfx.readout(tmp_path, knobs={"world": {"seen_every": 3, "unseen_every": 2}})
+    mine = readout["rows"]["S3"]["value"]["candidates"]["labels_sukun"]
+    got = other["rows"]["S3"]["value"]["candidates"]["labels_sukun"]
+    assert (got["seen_slots"], got["unseen_slots"]) == (mine["seen_slots"], mine["unseen_slots"])
+    assert got["seen_rate_pts"] != mine["seen_rate_pts"]
+
+
+def test_seen_comes_from_the_frozen_seen_ayat_list_and_a_foreign_list_is_refused(tmp_path):
+    """R1.3: ``seen`` is the frozen ``label_set_seen_ayat``, never a column of an arm's file."""
+    knobs = {"world": {"seen_positions": (0, 1, 2)}}
+    out = sfx.readout(tmp_path / "a", knobs=knobs)
+    got = out["rows"]["S3"]["value"]["candidates"]["labels_sukun"]
+    (point, _, _), (seen, unseen, _, _) = s3_expected(sfx.Data(knobs).world)
+    assert (got["seen_slots"], got["unseen_slots"]) == (seen, unseen)
+    assert got["point"] == pytest.approx(point, abs=1e-9)
+
+    def foreign(inputs):
+        payload = json.loads(inputs["label_set_seen_ayat"])
+        payload["label_set_manifest_sha256"] = "00" * 32
+        inputs["label_set_seen_ayat"] = json.dumps(payload).encode("utf-8")
+
+    with pytest.raises(ValueError, match="seen"):
+        sfx.readout(tmp_path / "b", input_edit=foreign)
 
 
 def test_s2_reports_the_decode_level_value_and_says_the_harness_cannot_see_it(readout):
@@ -213,24 +251,14 @@ def test_s2_reports_the_decode_level_value_and_says_the_harness_cannot_see_it(re
     value = row["value"]
     assert value["model"] == "labels_sukun"
     assert value["harness"] == {"status": "not observable", "value": None}
-    pool = [r for r in DATA.rows("sukun_slots", "labels_sukun") if r["s3_slot"]]
-    heard = [r for r in pool if r["base_heard"] in sfx.HARAKAS]
-    none = [r for r in pool if r["base_heard"] is None]
-    given_haraka = sum(r["committed"] == "sukun" for r in heard) / len(heard)
-    given_none = sum(r["committed"] == "sukun" for r in none) / len(none)
+    heard = [s for s in WORLD.slots if s["base_heard"] in sfx.HARAKAS]
+    none = [s for s in WORLD.slots if s["base_heard"] is None]
+    given_haraka = sum(WORLD.committed(s, "labels_sukun") == "sukun" for s in heard) / len(heard)
+    given_none = sum(WORLD.committed(s, "labels_sukun") == "sukun" for s in none) / len(none)
     assert value["decode_level"]["p_sukun_given_base_haraka"] == pytest.approx(given_haraka)
     assert value["decode_level"]["p_sukun_given_base_none"] == pytest.approx(given_none)
     assert value["decode_level"]["ratio"] == pytest.approx(given_haraka / given_none)
     assert "S2" not in readout["verdicts"]["control"]
-
-
-def test_slot_files_that_disagree_on_what_base_heard_are_refused(tmp_path):
-    def disagree(files):
-        row = files[verdict_sites.SiteKey("sukun_slots", "control", "")].rows[0]
-        row["base_heard"] = "kasra" if row["base_heard"] != "kasra" else None
-
-    with pytest.raises(ValueError, match="base_heard"):
-        sfx.readout(tmp_path, files_edit=disagree)
 
 
 @pytest.mark.parametrize("variant", sfx.VARIANTS)
@@ -243,7 +271,7 @@ def test_tau_s_rows_repeat_the_sukun_lines_on_the_variant_decodes(readout, varia
     assert got["S4"]["count"] == sum(
         1 for r in takes if r["stratum"] == "mid_word" and r["intent"] == "correct"
         and r["harness_heard_at_site"] == "sukun")
-    (point, _, _), _ = s3_expected(DATA.rows("sukun_slots", "labels_sukun", variant))
+    (point, _, _), _ = s3_expected(variant=variant)
     assert got["S3"]["point"] == pytest.approx(point, abs=1e-9)
     assert "verdict" not in json.dumps(got)
 
@@ -291,3 +319,66 @@ def test_tau_s_rows_differ_from_the_registered_decode_and_name_what_they_skip(re
     assert set(value["tau_s"]) == {"0.1", "0.9"}
     assert value["tau_s"]["0.1"]["S1"] != value["tau_s"]["0.9"]["S1"]
     assert set(value["tau_s"]["0.1"]) == {"H1", "S1", "S3", "S4"}
+
+
+def test_tau_s_h1_uses_the_variants_own_graded_and_flagged_even_when_it_changes_coverage(tmp_path):
+    """R1.4: the word universe is invariant, whether a word is graded or flagged is not. The old
+    path refused a variant that graded a word the ordinary flag-on decode did not."""
+    variant = "tau_s=0.1"
+    key = verdict_sites.SiteKey("tau_s_words", "labels_sukun", variant)
+    ordinary = {(r["key"], r["word"]): r for r in o.gating(
+        fx.make_rows(fx.CONFIRM_1, "labels_sukun", "strict", "on", "checks"))}
+    changed = {}
+
+    def widen(files):
+        for row in files[key].rows:
+            if not row["graded"] and (row["key"], row["word"]) in ordinary:
+                row["graded"], row["flagged"] = True, True
+                changed[(row["key"], row["word"])] = dict(row)
+                return
+
+    out = sfx.readout(tmp_path, files_edit=widen)
+    assert changed, "the fixture must hold an ungraded word to grade"
+    words = [{"cluster": r["surah"], "graded": r["graded"], "flagged": r["flagged"]}
+             for r in DATA.rows("tau_s_words", "labels_sukun", variant)]
+    first = next(w for w, r in zip(words, DATA.rows("tau_s_words", "labels_sukun", variant))
+                 if (r["key"], r["word"]) in changed)
+    first.update(graded=True, flagged=True)
+    point, lower, upper = o.flag_ratio(o.universe_of(H448_STRICT), words, H448_STRICT)
+    got = out["rows"]["TAU_S_REPORTED"]["value"]["tau_s"]["0.1"]["H1"]
+    assert (got["point"], got["lower"], got["upper"]) == pytest.approx(
+        (point, lower, upper), abs=1e-9)
+
+
+@pytest.mark.parametrize("model", ["base", "h448"])
+def test_a_panel_file_that_disagrees_with_the_sizing_rows_on_a_dropped_mark_is_refused(
+        tmp_path, model):
+    """r30 §7 item 4: the S1 population is derived from the frozen inputs, and base's and h448's
+    ``harness_dropped`` must agree with it on every population item."""
+    target = population()[0]
+
+    def flip(files):
+        for row in files[verdict_sites.SiteKey("panel", model, "")].rows:
+            if row["site_id"] == target:
+                row["harness_dropped"] = not row["harness_dropped"]
+
+    with pytest.raises(ValueError, match="harness_dropped"):
+        sfx.readout(tmp_path, files_edit=flip)
+
+
+@pytest.mark.parametrize("variant", ["", "tau_s=0.1"])
+def test_a_panel_file_that_is_not_the_draws_items_is_refused(tmp_path, variant):
+    """r30 §7 item 6: every model's panel set (main and variants) is the frozen draw's items."""
+    key = verdict_sites.SiteKey("panel", "labels_sukun", variant)
+
+    def lost(files):
+        files[key].rows.pop()
+
+    with pytest.raises(ValueError, match="panel"):
+        sfx.readout(tmp_path, files_edit=lost)
+
+    def foreign(files):
+        files[key].rows[0]["site_id"] = "p999"
+
+    with pytest.raises(ValueError, match="panel"):
+        sfx.readout(tmp_path / "b", files_edit=foreign)

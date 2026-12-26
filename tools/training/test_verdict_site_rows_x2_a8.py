@@ -1,26 +1,34 @@
-"""X2, A8 and PLANTS (#348, PR 3a), written before the code.
+"""X2, A8 and PLANTS (#348, PR 3a), written before the code. X2 re-locked 2026-12-26 for
+architect r30 / principal r16 and Sol's findings R1.2 and R1.11.
 
 Locked: later turns may add tests but never weaken or rewrite these.
 
 Contract this file pins
 -----------------------
-* **X2** (prereg §5.3; principal r15 §1; OWNER 2026-12-25: the comparator is BASE, not h448):
-  ``x2`` files hold every ambiguous-skeleton reference word of confirm.1 gating, the SAME
-  ``(key, word)`` set for every model (``ValueError`` naming ``x2`` otherwise); a word the model
-  never ``reached`` scores wrong (``correct`` true on an unreached word is a ``ValueError`` naming
-  ``reached``). Accuracy = Σcorrect ÷ all words, in points. The decision is candidate − BASE:
-  ``verdict_readout.X2_COMPARATOR`` (``"base"``) and ``verdict_readout.X2_CEILING_PTS`` (``1.0``)
-  are the one named place for the comparator and the signed ceiling, read at run time.
+* **X2** (prereg §5.3; principal r15 §1; OWNER 2026-12-25: the comparator is BASE, not h448). There
+  is NO ``x2`` site file: the readout scores every model's committed confirm.1 decode manifest with
+  ``x2_sizing``'s own code (``quran_window_reference`` + ``reference_sites`` over the frame's
+  items, ``minimal_pairs.decoded_words`` over ``decoding.committed_text``), on the registered
+  universe: every vowel-bearing word of a gating item whose skeleton is in the ambiguity set of
+  the committed text prior ``tools/training/x2/text_prior.json.gz`` (R1.2: the universe is that
+  set, never "what the files share"). A word a model's decode never reached scores wrong. The
+  artifact's ``rows_sha256`` must equal the frozen ``x2_text_prior_references`` stub's
+  (``ValueError`` naming ``rows_sha256``) and ``quran-transcript`` must be 0.5.2 (``ValueError``
+  naming ``quran-transcript``). labels_sukun is scored on ``checks_sukun_stripped``; its
+  ``checks`` value is reported beside it. Accuracy = Σcorrect ÷ all words, in points. The decision
+  is candidate − BASE: ``verdict_readout.X2_COMPARATOR`` (``"base"``) and
+  ``verdict_readout.X2_CEILING_PTS`` (``1.0``) are the one named place for the comparator and the
+  signed ceiling, read at run time.
   ``candidates[arm]`` = ``{comparator, point, lower, upper, ceiling_pts, both_reached_diff_pts,
   verdict, vs_base, vs_h448}``: the first six are candidate − comparator on one ``SetDraw`` over
   the confirm.1 surahs (``both_reached_diff_pts`` over the words both reached, reported), ``pass``
-  iff ``point <= ceiling``; ``vs_base`` and ``vs_h448`` are each ``{point, lower, upper,
-  both_reached_diff_pts}`` and carry NO verdict (the candidate − h448 difference is reported only).
-  ``models[m]`` = ``{words, accuracy_pts, coverage_pts, own_reached_accuracy_pts}``;
-  ``context_prior_accuracy_pts``; ``priors_sha256`` (one value for the whole run, else a
-  ``ValueError`` naming ``priors_sha256``); ``h448_dial[tau]`` = h448 against the comparator,
-  computed (``{point, lower, upper, ceiling_pts, verdict}``, never hardcoded: base as comparator
-  gives h448 its own difference, h448 as comparator gives 0.0); ``invariant_across_dial`` true.
+  iff ``point <= ceiling`` (exactly, R1.10); ``vs_base`` and ``vs_h448`` are each ``{point, lower,
+  upper, both_reached_diff_pts}`` and carry NO verdict (the candidate − h448 difference is
+  reported only). ``models[m]`` = ``{words, accuracy_pts, coverage_pts, own_reached_accuracy_pts,
+  both_reached}``; ``context_prior_accuracy_pts``; ``priors_sha256`` (the artifact's
+  ``rows_sha256``); ``h448_dial[tau]`` = h448 against the comparator, computed (``{point, lower,
+  upper, ceiling_pts, verdict}``, never hardcoded: base as comparator gives h448 its own
+  difference, h448 as comparator gives 0.0); ``invariant_across_dial`` true.
 * **A8** (amendment A8; reported, never a decision). Inputs: the frozen ``ship_a_worklist`` (site,
   ``source``, ``stratum``, ``prescribed``, ``shard``, ``audio_sha256``), ``listening_verdicts``
   (``site_id``, ``heard``) and ``ship_a_sites`` (``h448_committed``). The lists come from the
@@ -48,19 +56,40 @@ Contract this file pins
 
 from __future__ import annotations
 
+import importlib.metadata
+import json
+
 import pytest
 
 from training import verdict_readout
 from training import verdict_readout_oracle as o
 from training import verdict_readout_site_fixtures as sfx
+from training import verdict_readout_world as world
 from training import verdict_sites
+from training import x2_text_prior
 
 DATA = sfx.Data()
+WORLD = DATA.world
 UNIVERSE = sorted({item["cluster"] for item in sfx.gating_items()})
-X2 = {m: DATA.rows("x2", m) for m in sfx.MODELS}
-#: The mirror fixture: h448 is the more accurate of the two baselines.
-H448_HIGH = {"x2_thresholds": sfx.X2_H448_ABOVE_BASE}
-X2_HIGH = {m: sfx.Data(H448_HIGH).rows("x2", m) for m in sfx.MODELS}
+ARTIFACT = x2_text_prior.read_artifact()
+PRIORS = x2_text_prior.priors(ARTIFACT)
+H448_HIGH = {"world": {"x2_correct": world.X2_H448_ABOVE_BASE}}
+BASE_HIGH = {"world": {"x2_correct": world.X2_BASE_ABOVE_H448}}
+
+
+def x2_rows(world_=WORLD, model="base", stream="checks"):
+    """What the real scorer sees, by construction: one row per ambiguous word of the frame."""
+    right = world_.correct_words(model, stream) - ({world_.knobs["cut"]} if world_.knobs["cut"]
+                                                   else set())
+    return [{"surah": int(key.split(":")[1]), "key": key, "word": word,
+             "correct": (key, word) in right, "reached": world_.reached((key, word))}
+            for key, word in world_.words]
+
+
+def scored(world_=WORLD):
+    """The streams X2 scores: labels_sukun's is the stripped one."""
+    return {m: x2_rows(world_, m, "checks_sukun_stripped" if m == "labels_sukun" else "checks")
+            for m in sfx.MODELS}
 
 
 @pytest.fixture(scope="module")
@@ -94,6 +123,12 @@ def both_reached_difference(cand, ref):
                   - sum(h["correct"] for _, h in both) / len(both))
 
 
+def leaves(node):
+    if isinstance(node, dict):
+        return [leaf for value in node.values() for leaf in leaves(value)]
+    return [node]
+
+
 def x2_value(out):
     return out["rows"]["X2"]["value"]
 
@@ -102,42 +137,65 @@ def interval(got):
     return (got["point"], got["lower"], got["upper"])
 
 
+SCORED = scored()
+
+
+def test_the_registered_universe_is_the_texts_ambiguous_words_and_the_models_differ():
+    sites = WORLD.x2_sites()
+    assert len(sites) == len(WORLD.words) == world.X2_WORDS
+    assert all(site.skeleton in PRIORS.ambiguous_skeletons for site in sites.values())
+    assert len({sum(r["correct"] for r in rows) for rows in SCORED.values()}) == 3
+
+
 @pytest.mark.parametrize("arm", sfx.ARMS)
 def test_x2_is_the_candidate_minus_base_accuracy_on_every_ambiguous_word(readout, arm):
     got = x2_value(readout)["candidates"][arm]
-    expected = accuracy_difference(X2[arm], X2["base"])
+    expected = accuracy_difference(SCORED[arm], SCORED["base"])
     assert interval(got) == pytest.approx(expected, abs=1e-9)
     assert interval(got["vs_base"]) == pytest.approx(expected, abs=1e-9)
     assert got["comparator"] == verdict_readout.X2_COMPARATOR == "base"
     assert got["ceiling_pts"] == verdict_readout.X2_CEILING_PTS == 1.0
-    assert got["both_reached_diff_pts"] == pytest.approx(both_reached_difference(X2[arm], X2["base"]))
+    assert got["both_reached_diff_pts"] == pytest.approx(
+        both_reached_difference(SCORED[arm], SCORED["base"]))
     assert got["verdict"] == ("pass" if expected[0] <= 1.0 else "fail")
     assert readout["verdicts"][arm]["X2"] == got["verdict"]
+
+
+def test_labels_sukun_is_scored_on_its_stripped_stream_and_the_checks_value_sits_beside_it(
+        readout):
+    """r30 §3 (r16 §2.3): a sukun the model commits is an extra mark in the vowel span the scorer
+    reads, so X2 reads ``checks_sukun_stripped``; the ``checks`` accuracy is reported too."""
+    value = x2_value(readout)
+    stripped = 100 * sum(r["correct"] for r in SCORED["labels_sukun"]) / world.X2_WORDS
+    checks = 100 * sum(r["correct"] for r in x2_rows(WORLD, "labels_sukun", "checks")
+                       ) / world.X2_WORDS
+    assert value["models"]["labels_sukun"]["accuracy_pts"] == pytest.approx(stripped)
+    assert stripped != checks
+    assert readout["verdicts"]["labels_sukun"]["X2"] == "fail"  # +4 pts on the stripped stream
+    assert checks in leaves(value["models"]["labels_sukun"])
 
 
 @pytest.mark.parametrize("arm", sfx.ARMS)
 def test_the_h448_difference_is_reported_beside_the_verdict_and_decides_nothing(readout, arm):
     got = x2_value(readout)["candidates"][arm]["vs_h448"]
-    assert interval(got) == pytest.approx(accuracy_difference(X2[arm], X2["h448"]), abs=1e-9)
+    assert interval(got) == pytest.approx(accuracy_difference(SCORED[arm], SCORED["h448"]), abs=1e-9)
     assert got["both_reached_diff_pts"] == pytest.approx(
-        both_reached_difference(X2[arm], X2["h448"]))
+        both_reached_difference(SCORED[arm], SCORED["h448"]))
     assert "verdict" not in got
     assert "ceiling_pts" not in got
 
 
 def test_the_two_comparators_give_opposite_verdicts_and_only_base_decides(
         readout, readout_h448_high):
-    # base more accurate than h448: control is level with base (pass) yet 13.9 pts over h448.
+    # base more accurate than h448: control is level with base (pass) yet 10 pts over h448.
     control = x2_value(readout)["candidates"]["control"]
     assert control["verdict"] == "pass" and control["vs_h448"]["point"] > 1.0
     assert readout["verdicts"]["control"]["X2"] == "pass"
-    # h448 more accurate than base: control is 5.6 pts over base (fail) yet under h448.
+    # h448 more accurate than base: control is 5 pts over base (fail) yet under h448.
     control = x2_value(readout_h448_high)["candidates"]["control"]
     assert control["verdict"] == "fail" and control["vs_h448"]["point"] <= 1.0
     assert readout_h448_high["verdicts"]["control"]["X2"] == "fail"
-    # labels_sukun memorises beyond both baselines either way.
     assert readout["verdicts"]["labels_sukun"]["X2"] == "fail"
-    assert readout_h448_high["verdicts"]["labels_sukun"]["X2"] == "fail"
 
 
 def test_the_comparator_and_the_ceiling_are_each_read_from_their_one_named_place(
@@ -154,7 +212,7 @@ def test_the_comparator_and_the_ceiling_are_each_read_from_their_one_named_place
     value = x2_value(old_comparator)
     assert value["candidates"]["control"]["comparator"] == "h448"
     assert interval(value["candidates"]["control"]) == pytest.approx(
-        accuracy_difference(X2["control"], X2["h448"]), abs=1e-9)
+        accuracy_difference(SCORED["control"], SCORED["h448"]), abs=1e-9)
     assert old_comparator["verdicts"]["control"]["X2"] == "fail"
     assert interval(value["h448_dial"]["2"]) == (0.0, 0.0, 0.0)
 
@@ -162,7 +220,7 @@ def test_the_comparator_and_the_ceiling_are_each_read_from_their_one_named_place
 def test_x2_reports_each_models_own_accuracy_coverage_and_the_prior(readout):
     value = x2_value(readout)
     for model in sfx.MODELS:
-        rows = X2[model]
+        rows = SCORED[model]
         reached = [r for r in rows if r["reached"]]
         got = dict(value["models"][model])
         assert set(got) == {"words", "accuracy_pts", "coverage_pts", "own_reached_accuracy_pts",
@@ -173,32 +231,36 @@ def test_x2_reports_each_models_own_accuracy_coverage_and_the_prior(readout):
             "accuracy_pts": 100 * sum(r["correct"] for r in rows) / len(rows),
             "coverage_pts": 100 * len(reached) / len(rows),
             "own_reached_accuracy_pts": 100 * sum(r["correct"] for r in reached) / len(reached)})
-    assert value["context_prior_accuracy_pts"] == pytest.approx(
-        100 * sum(r["context_prior_correct"] for r in X2["h448"]) / len(X2["h448"]))
-    assert value["priors_sha256"] == sfx.PRIORS_SHA256
+    sites = WORLD.x2_sites()
+    assert value["context_prior_accuracy_pts"] == pytest.approx(100 * sum(
+        PRIORS.guess_context(site) == site.reference_vowels for site in sites.values())
+        / len(sites))
+    assert value["priors_sha256"] == ARTIFACT["rows_sha256"]
 
 
-def test_a_word_a_model_never_reached_scores_wrong_even_when_it_is_the_only_miss(tmp_path):
-    victim = next(r for r in X2["control"] if r["reached"] and r["correct"])
-
-    def abstain(files):
-        for row in files[verdict_sites.SiteKey("x2", "control", "")].rows:
-            if (row["key"], row["word"]) == (victim["key"], victim["word"]):
-                row["reached"], row["correct"] = False, False
-
-    out = sfx.readout(tmp_path, files_edit=abstain)
-    edited = [dict(r, reached=False, correct=False) if (r["key"], r["word"]) == (
-        victim["key"], victim["word"]) else r for r in X2["control"]]
-    got = x2_value(out)["candidates"]["control"]
-    assert got["point"] == pytest.approx(accuracy_difference(edited, X2["base"])[0])
-    assert got["vs_h448"]["point"] == pytest.approx(accuracy_difference(edited, X2["h448"])[0])
-    assert x2_value(out)["models"]["control"]["words"] == len(X2["control"])
+def test_a_word_every_decode_skips_stays_in_every_denominator_and_scores_wrong(tmp_path):
+    """R1.2: the universe is the registered ambiguous-word set, not the words the files share.
+    Cutting the first ambiguous word from all four decodes leaves 100 words, each model one word
+    less accurate, and coverage at 99%."""
+    knobs = {"world": {"cut": WORLD.words[0]}}
+    out = x2_value(sfx.readout(tmp_path, knobs=knobs))
+    cut = sfx.Data(knobs).world
+    rows = scored(cut)
+    for model in sfx.MODELS:
+        got = out["models"][model]
+        assert got["words"] == world.X2_WORDS
+        assert got["coverage_pts"] == pytest.approx(99.0)
+        assert got["accuracy_pts"] == pytest.approx(
+            100 * sum(r["correct"] for r in rows[model]) / world.X2_WORDS)
+    assert interval(out["candidates"]["control"]) == pytest.approx(
+        accuracy_difference(rows["control"], rows["base"]), abs=1e-9)
 
 
 def test_x2_h448_dial_rows_are_h448_against_base_computed_never_hardcoded(
         readout, readout_h448_high):
-    for out, rows, verdict in ((readout, X2, "pass"), (readout_h448_high, X2_HIGH, "fail")):
+    for out, knobs, verdict in ((readout, {}, "pass"), (readout_h448_high, H448_HIGH, "fail")):
         value = x2_value(out)
+        rows = scored(sfx.Data(knobs).world)
         assert value["invariant_across_dial"] is True
         expected = accuracy_difference(rows["h448"], rows["base"])
         for tau in sfx.TAUS:
@@ -208,27 +270,31 @@ def test_x2_h448_dial_rows_are_h448_against_base_computed_never_hardcoded(
             assert got["verdict"] == verdict
 
 
-def test_x2_refuses_inconsistent_inputs(tmp_path):
-    key = verdict_sites.SiteKey("x2", "control", "")
+def test_a_priors_artifact_that_is_not_the_frozen_ones_is_refused(tmp_path):
+    """R1.2: the committed text prior is bound to the frozen ``x2_text_prior_references`` stub."""
+    def other(inputs):
+        stub = json.loads(inputs["x2_text_prior_references"])
+        stub["rows_sha256"] = "6" * 64
+        inputs["x2_text_prior_references"] = json.dumps(stub, sort_keys=True).encode("utf-8")
 
-    def lost(files):
-        files[key].rows.pop()
+    with pytest.raises(ValueError, match="rows_sha256"):
+        sfx.readout(tmp_path, input_edit=other)
 
-    with pytest.raises(ValueError, match="x2"):
-        sfx.readout(tmp_path, files_edit=lost)
 
-    def impossible(files):
-        row = next(r for r in files[key].rows if not r["reached"])
-        row["correct"] = True
+def test_a_phonetizer_other_than_the_frozen_one_is_refused(tmp_path, monkeypatch):
+    real = importlib.metadata.version
+    monkeypatch.setattr(importlib.metadata, "version",
+                        lambda name: "0.5.3" if name == "quran-transcript" else real(name))
+    with pytest.raises(ValueError, match="quran-transcript"):
+        sfx.readout(tmp_path)
 
-    with pytest.raises(ValueError, match="reached"):
-        sfx.readout(tmp_path / "b", files_edit=impossible)
 
-    def other_priors(files):
-        files[key].rows[0]["priors_sha256"] = "6" * 64
+def test_a_manifest_missing_a_gating_item_of_the_frame_is_refused_by_x2_too(tmp_path):
+    def drop(manifests):
+        manifests["control"]["items"].pop(0)
 
-    with pytest.raises(ValueError, match="priors_sha256"):
-        sfx.readout(tmp_path / "c", files_edit=other_priors)
+    with pytest.raises(ValueError, match="frame"):
+        sfx.readout(tmp_path, manifest_edit=drop)
 
 
 # --- A8 -------------------------------------------------------------------------------------

@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -27,17 +28,20 @@ from training import freeze_fixtures as ff
 from training import freeze_record
 from training import verdict_readout_fixtures as fx
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 MODELS = fx.MODELS
 ARMS = fx.ARMS
 DIAL_MODELS = ("h448", "control", "labels_sukun")
 TAUS = fx.TAUS
 INDEX = {model: i for i, model in enumerate(MODELS)}
-KINDS = ("look_words", "takes", "panel", "sukun_slots", "x2", "ship_a", "plants")
+KINDS = ("look_words", "takes", "panel", "ship_a", "plants")
+#: ``flag_tashkeel`` exists for the three models whose confirm.1 grades carry the cause (r30 §6).
+FLAG_TASHKEEL_MODELS = ("h448", "control", "labels_sukun")
 #: Kinds that also exist as labels_sukun's reported tau_s variant files.
-VARIANT_KINDS = ("takes", "panel", "sukun_slots", "tau_s_words")
+VARIANT_KINDS = ("takes", "panel", "tau_s_words")
 #: ``tau_s_words`` exists only as labels_sukun's reported-tau_s variant files.
 VARIANT_ONLY_KINDS = ("tau_s_words",)
-ALL_KINDS = KINDS + VARIANT_ONLY_KINDS
+ALL_KINDS = KINDS + ("flag_tashkeel",) + VARIANT_ONLY_KINDS
 VARIANTS = ("tau_s=0.1", "tau_s=0.9")
 HARAKAS = ("fatha", "damma", "kasra")
 
@@ -49,25 +53,32 @@ FIELDS = {
               "harness_blind", "committed", "carrier_aligned", "followed_text"),
     "panel": ("site_id", "prescribed", "committed", "carrier_aligned", "harness_heard_at_site",
               "harness_dropped"),
-    "sukun_slots": ("key", "surah", "ayah", "word", "case", "base_graded", "base_aligned",
-                    "base_heard", "committed", "carrier_aligned", "seen", "s3_slot"),
-    "x2": ("key", "word", "surah", "skeleton", "reached", "correct", "context_prior_correct",
-           "priors_sha256"),
     "ship_a": ("site_id", "committed", "carrier_aligned", "clip_sha256"),
     "plants": ("pair_id", "role", "graded", "flagged", "margin"),
+    "flag_tashkeel": ("key", "word", "tashkeel_errors"),
     "tau_s_words": ("key", "word", "surah", "graded", "flagged"),
 }
-#: The record's decode fingerprint each kind is bound to; ``ship_a`` and ``plants`` use their own.
-DECODE_OF = {"look_words": "fresh_look", "panel": "fresh_look", "sukun_slots": "fresh_look",
-             "x2": "fresh_look", "takes": "deliberate_takes",
+#: The record's decode fingerprint each kind is bound to; ``ship_a`` has its own engine.
+DECODE_OF = {"look_words": "fresh_look", "panel": "fresh_look", "takes": "deliberate_takes",
+             "plants": "deliberate_takes", "flag_tashkeel": "fresh_look",
              "tau_s_words": "fresh_look"}
+#: Ship A's own decode engine, apart from the model (architect r30 §4).
+SHIP_A_ENGINE = {"mode": "confirmed-stream-v2-flush", "weights_dtype": "fp32",
+                 "policy": "fp32-features-v1", "autocast": True, "device_type": "cuda",
+                 "batch_size": 16}
 #: Frozen inputs whose SHA-256 base and h448 site files must name as their decode manifest.
 MANIFEST_INPUTS = {
     ("takes", "base"): "deliberate_decodes_base", ("takes", "h448"): "deliberate_decodes_h448",
     ("look_words", "base"): "dial_manifest_base_look",
     ("look_words", "h448"): "dial_manifest_h448_look",
+    ("panel", "base"): "dial_manifest_base_look", ("panel", "h448"): "dial_manifest_h448_look",
 }
-PRIORS_SHA256 = "5" * 64
+#: The decode set a kind's manifest belongs to (one manifest per model and decode set).
+MANIFEST_SET = {"look_words": "fresh_look", "panel": "fresh_look", "takes": "deliberate_takes",
+                "tau_s_words": "confirm_1", "flag_tashkeel": "confirm_1", "ship_a": "ship_a",
+                "plants": "plants"}
+MANIFEST_DIR = "tools/tadabur/verdict_decodes"
+FRAME_LIST = "tools/tadabur/verdict_decodes/confirm_1_frame.jsonl"
 #: Where the real freeze record keeps the inputs the A8 and #341 populations are derived from;
 #: the synthetic checkout uses the same layout, so a reader may go by record name or by path.
 REAL_PATHS = {
@@ -80,28 +91,25 @@ REAL_PATHS = {
     "listening_verdicts": "tools/tadabur/listening_session/verdicts.jsonl",
     "exclusion_verdicts": "tools/tadabur/listening_session/verdicts.jsonl",
     "staged_audio_clips": "tools/tadabur/staged_audio/clips.jsonl",
+    "plant_pairs": "tools/tadabur/plant_v2/plants.jsonl",
+    "x2_text_prior_references": "tools/tadabur/exposure/tlog.training.v2.rows.json",
+    "label_set_seen_ayat": "tools/training/label_run/2026-12-07-full-r2/seen_ayat.json",
+    "quran_db": "data/quran.db",
 }
 #: The one exposure-registry file the synthetic registry holds: a barred use (unseen violations).
 REGISTRY_FILE = "tools/tadabur/exposure/decode_evalset.dev.jsonl"
-S3_CASES = ("mid_word", "wasl_final", "sakt")
 CASES = ("mid_word", "wasl_final", "sakt", "waqf_final", "geminate")
-
-#: A word is right when ``(i * 5 + word) % 7`` exceeds the model's threshold: a lower threshold is
-#: a more accurate model. Here base is more accurate than h448, so control (as accurate as base)
-#: passes against base and would fail against h448; labels_sukun fails against both.
-X2_THRESHOLD = {"base": 1, "h448": 2, "control": 1, "labels_sukun": 0}
-#: The mirror: h448 is more accurate than base, so control passes against h448 and fails against
-#: base, and h448 itself is over the +1.0 ceiling against base.
-X2_H448_ABOVE_BASE = {"base": 3, "h448": 1, "control": 2, "labels_sukun": 0}
+#: The committed #379 files the plant admission is derived from (copied into the checkout).
+PLANT_FILES = ("verdicts.jsonl", "blind_check.jsonl", "readout.json", "SHA256SUMS")
+PLANT_DIR = "tools/tadabur/plant_v2"
 
 
 KNOBS = {
     "s4_hits": 5,           # correct takes where labels_sukun's harness heard a sukun (<= 9)
     "s1_extra_hits": 0,     # S1 hits above the ceiling (0 = exactly at the ceiling)
     "panel_dense": True,    # enough dropped panel slots for a population of 20 or more
-    "seen_every": 10,       # labels_sukun commits sukun on seen slots when n % seen_every == 0
     "unaligned_every": 17,  # drop takes whose carrier is unaligned
-    "x2_thresholds": X2_THRESHOLD,  # per-model X2 accuracy; see X2_THRESHOLD
+    "world": {},            # knobs of verdict_readout_world.World (x2_correct, seen_every, cut)
     "untidy": (),           # which parts of the committed inputs' mess to add: see UNTIDY
     "panel_word_items": 0,  # set by ``untidy``: panel items with no prescribed mark
 }
@@ -264,7 +272,8 @@ def panel_items(word_items: int = 0) -> list[dict]:
     ``prescribed`` mark (the last ``word_items`` here) and some whose prescribed mark is a sukun."""
     names = ("random", "teacher_flagged", "teacher_passed")
     items = [{"item_id": f"p{i:03d}", "prescribed": HARAKAS[i % 3], "strata": [names[i % 3]],
-              "question": "tashkeel", "kind": "site"} for i in range(N_PANEL)]
+              "question": "tashkeel", "kind": "site", "split": "train", "shard_file": f"s{i:03d}",
+              "row": i} for i in range(N_PANEL)]
     for item in items[N_PANEL - word_items:]:
         item.update(kind="word", question="word")
         del item["prescribed"]
@@ -296,6 +305,48 @@ def panel_verdicts(word_items: int = 0) -> list[dict]:
     return rows
 
 
+def panel_key(i: int) -> str:
+    return f"train:s{i:03d}:{i}"
+
+
+def panel_worklist(word_items: int = 0) -> list[dict]:
+    """The panel worklist: one word of five phonemes per item, the site on it."""
+    return [{"id": item["item_id"], "word_offsets": [0, 5, 10], "reference_index": 1,
+             "word_index": 0} for item in panel_items(word_items)]
+
+
+def _gz(payload: bytes) -> bytes:
+    import gzip
+    import io
+
+    buffer = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0) as out:
+        out.write(payload)
+    return buffer.getvalue()
+
+
+def dial_base_manifest(word_items: int = 0) -> bytes:
+    """The base look dial manifest, as far as the S1 derivation reads it: key and start word."""
+    items = [{"key": panel_key(i), "start_word": 1} for i, _ in enumerate(panel_items(word_items))]
+    return _gz(json.dumps({"items": items}, sort_keys=True).encode("utf-8"))
+
+
+def sizing_words(knobs: dict) -> bytes:
+    """Base's and h448's strict sizing rows: the prescribed mark dropped where the model drops it
+    (``panel_dropped``), and a lenient row that must not count."""
+    words = knobs["panel_word_items"]
+    rows = []
+    for i, item in enumerate(panel_items(words)):
+        for model in ("base", "h448"):
+            if item.get("prescribed") and panel_dropped(model, i, knobs):
+                rows.append({"model": model, "scoring": "strict", "key": panel_key(i), "word": 1,
+                             "slot_outcomes": [{"outcome": "dropped",
+                                                "mark": item["prescribed"]}]})
+            rows.append({"model": model, "scoring": "lenient", "key": panel_key(i), "word": 1,
+                         "slot_outcomes": [{"outcome": "dropped", "mark": item.get("prescribed")}]})
+    return _gz(_jsonl(rows))
+
+
 def panel_dropped(model: str, i: int, knobs: dict) -> bool:
     if model == "base":
         return i % 4 == 0 if knobs["panel_dense"] else i % 40 == 0
@@ -323,57 +374,11 @@ def panel_row(model: str, i: int, item: dict, knobs: dict, hits: set) -> dict:
             "harness_dropped": panel_dropped(model, i, knobs)}
 
 
-# --- confirm.1 slots and X2 ------------------------------------------------------------------
+# --- confirm.1 words -------------------------------------------------------------------------
 
 
 def gating_items() -> list[dict]:
     return [item for item in fx.items(fx.CONFIRM_1) if item["gating"]]
-
-
-def slot_rows(model: str, knobs: dict, *, seen_every=None, unseen_every=4) -> list[dict]:
-    seen_every = knobs["seen_every"] if seen_every is None else seen_every
-    rows, n = [], 0
-    for item in gating_items():
-        for j in range(4):
-            case = CASES[n % 5]
-            base_aligned = n % 10 != 9
-            base_graded = n % 17 != 0
-            seen = item["ayah"] % 2 == 1
-            base_heard = "fatha" if n % 3 == 0 and case != "geminate" else None
-            aligned = n % 8 != 7
-            if case == "geminate":
-                committed = ("held" if n % 2 else "not_held") if model == "labels_sukun" else (
-                    "held" if n % 3 else None)
-            elif model == "labels_sukun":
-                rule = (n % seen_every == 0) if seen else (n % unseen_every == 0)
-                committed = "sukun" if aligned and rule else (None if n % 5 else "fatha")
-            else:
-                committed = "fatha" if n % 6 == 0 else None
-            rows.append({
-                "key": item["key"], "surah": item["cluster"], "ayah": item["ayah"],
-                "word": j + 1, "case": case, "base_graded": base_graded,
-                "base_aligned": base_aligned, "base_heard": base_heard,
-                "committed": committed, "carrier_aligned": aligned, "seen": seen,
-                "s3_slot": case in S3_CASES and base_graded and base_aligned})
-            n += 1
-    return rows
-
-
-def x2_rows(model: str, thresholds: dict) -> list[dict]:
-    m = INDEX[model]
-    rows = []
-    for i, item in enumerate(gating_items()):
-        for word in (1, 2, 3):
-            if (i + word) % 2:
-                continue
-            reached = (i * 3 + word + m) % 11 != 0
-            good = (i * 5 + word) % 7 > thresholds[model]
-            rows.append({"key": item["key"], "word": word, "surah": item["cluster"],
-                         "skeleton": f"sk{(i + word) % 7}", "reached": reached,
-                         "correct": bool(reached and good),
-                         "context_prior_correct": (i + 2 * word) % 3 != 0,
-                         "priors_sha256": PRIORS_SHA256})
-    return rows
 
 
 def tau_s_word_rows(variant: str) -> list[dict]:
@@ -544,13 +549,30 @@ def a8_signed() -> dict:
 # --- plants ----------------------------------------------------------------------------------
 
 
+def admitted_plant_pairs() -> list[str]:
+    """The #379 pairs whose plant and decoy the owner admitted, derived from the committed files
+    the way ``plant_v2.readout`` does (the 7 of the pilot's 20)."""
+    from tadabur import plant_v2
+    from tadabur import planted_edits_admission as admission
+
+    directory = REPO_ROOT / PLANT_DIR
+    _, judged = admission.read_admission_and_judged(
+        directory / "verdicts.jsonl", directory / "blind_check.jsonl",
+        directory / "plants.jsonl", "train", plant_v2.SALT)
+    pairs: dict[str, list] = {}
+    for item in judged:
+        pairs.setdefault(item.item["pair_id"], []).append(item)
+    return sorted(pair for pair, items in pairs.items()
+                  if all(item.answered and item.rejection() is None for item in items))
+
+
 def plant_rows(model: str) -> list[dict]:
     m = INDEX[model]
     rows = []
-    for p in range(7):
+    for p, pair in enumerate(admitted_plant_pairs()):
         for role in ("plant", "decoy"):
             flagged = (p + m) % 3 != 0 if role == "plant" else (p + 2 * m) % 4 == 0
-            rows.append({"pair_id": f"plant{p}", "role": role, "graded": p != 6 or m != 3,
+            rows.append({"pair_id": pair, "role": role, "graded": p != 6 or m != 3,
                          "flagged": flagged, "margin": float((p * 3 + m * 2 + (role == "plant")) % 9)})
     return rows
 
@@ -562,12 +584,16 @@ class Data:
     """The site files, the frozen-input bytes and the signed-constant overrides of one run."""
 
     def __init__(self, knobs: dict | None = None):
+        from training import verdict_readout_world as world
+
         self.knobs = {**KNOBS, **(knobs or {})}
         if self.knobs["untidy"] is True:
             self.knobs["untidy"] = ALL_UNTIDY
         if "word_items" in self.knobs["untidy"] and not (knobs or {}).get("panel_word_items"):
             self.knobs["panel_word_items"] = UNTIDY["panel_word_items"]
-        self.extra_files: dict[str, bytes] = {}
+        self.world = world.World(self.knobs["world"])
+        self.extra_files: dict[str, bytes] = {}  # the exposure registry (digested by the record)
+        self.checkout_files: dict[str, bytes] = {}  # other committed files, before the freeze
         self.files: dict[tuple, dict] = {}
         self.inputs: dict[str, bytes] = {}
         self.signed: dict = {}
@@ -578,8 +604,7 @@ class Data:
         return self.files[(kind, model, variant)]["rows"]
 
     def _file(self, kind, model, variant, rows):
-        manifest = _sha(f"manifest:{kind}:{model}:{variant}")
-        self.files[(kind, model, variant)] = {"rows": rows, "decode_manifest_sha256": manifest}
+        self.files[(kind, model, variant)] = {"rows": rows}
 
     def _build(self) -> None:
         knobs = self.knobs
@@ -613,15 +638,14 @@ class Data:
             self._file("panel", model, "",
                        [panel_row(model, i, item, knobs, s1_hits)
                         for i, item in enumerate(panel_items(words))])
-            self._file("sukun_slots", model, "", slot_rows(model, knobs))
-            self._file("x2", model, "", x2_rows(model, knobs["x2_thresholds"]))
             self._file("ship_a", model, "", [
                 {"site_id": a8_site_id(i), "committed": a8_committed(model, i),
                  "carrier_aligned": True, "clip_sha256": _sha(f"clip{i // 2}.wav")}
                 for i in range(20)])
             self._file("plants", model, "", plant_rows(model))
+            if model in FLAG_TASHKEEL_MODELS:
+                self._file("flag_tashkeel", model, "", [])
         for variant, extra in zip(VARIANTS, (2, 4)):
-            v_knobs = {**knobs, "seen_every": 2 if extra == 2 else 8}
             takes = [dict(row) for row in self.rows("takes", "labels_sukun")]
             for row in takes:
                 if row["intent"] == "correct" and row["stratum"] == "mid_word":
@@ -632,12 +656,11 @@ class Data:
             self._file("panel", "labels_sukun", variant,
                        [panel_row("labels_sukun", i, item, knobs, panel_hits)
                         for i, item in enumerate(panel_items(words))])
-            self._file("sukun_slots", "labels_sukun", variant,
-                       slot_rows("labels_sukun", v_knobs))
             self._file("tau_s_words", "labels_sukun", variant, tau_s_word_rows(variant))
 
         worklist = a8_worklist(untidy)
         verdicts = _jsonl(a8_verdicts(untidy))
+        directory = REPO_ROOT / PLANT_DIR
         self.inputs = {
             "look_mistake_key": _jsonl(key_rows),
             "look_mistake_verdicts": _jsonl(look_verdicts()),
@@ -652,13 +675,31 @@ class Data:
             "ship_a_waqf_guard": b"",
             "ship_a_onset_guard": b"",
             "staged_audio_clips": _jsonl(staged_clips(worklist)),
+            # R1.2/R1.11: the real committed stub and #379 files, so the real binding checks hold.
+            "truth_panel_worklist": _jsonl(panel_worklist(words)),
+            "dial_manifest_base_look": dial_base_manifest(words),
+            "substitution_sizing_words": sizing_words(knobs),
+            "plant_pairs": (directory / "plants.jsonl").read_bytes(),
+            "x2_text_prior_references": (
+                REPO_ROOT / REAL_PATHS["x2_text_prior_references"]).read_bytes(),
+            "label_set_seen_ayat": json.dumps({
+                "label_set_manifest_sha256": fx.record()["inputs"]["label_set_manifest"]["sha256"],
+                "ayat": self.world_seen()}, sort_keys=True).encode("utf-8"),
+            "quran_db": b"synthetic quran.db: the readout's providers are patched\n",
         }
+        self.checkout_files = {f"{PLANT_DIR}/{name}": (directory / name).read_bytes()
+                               for name in PLANT_FILES}
         self.extra_files = {REGISTRY_FILE: _jsonl(exposure_registry_rows(untidy))}
         signed_inputs = ("look_mistake_key", "truth_panel_verdicts", "deliberate_sites",
                          "ship_a_worklist", "listening_verdicts")
         self.signed = {f"inputs.{name}.sha256": _sha(self.inputs[name]) for name in signed_inputs}
         self.signed.update(a8_signed())
         self.s1_population = len(s1_pop)
+
+    def world_seen(self) -> list[str]:
+        from training import verdict_readout_world as world
+
+        return world.seen_ayat(self.knobs["world"].get("seen_positions", world.SEEN_POSITIONS))
 
 
 @contextlib.contextmanager
@@ -704,6 +745,8 @@ def header(rec: dict, record_sha256: str) -> dict:
 
 
 def fingerprint(rec: dict, kind: str, model: str, variant: str) -> dict:
+    if kind == "ship_a":
+        return dict(SHIP_A_ENGINE)
     if kind in DECODE_OF:
         base = dict(rec["decode"][DECODE_OF[kind]])
     else:
@@ -714,27 +757,113 @@ def fingerprint(rec: dict, kind: str, model: str, variant: str) -> dict:
     return base
 
 
-def site_files(data: Data, rec: dict) -> dict:
+# --- the decode manifests every site file names ------------------------------------------------
+
+
+def manifest_path(rec: dict, kind: str, model: str) -> str:
+    """Where the one decode manifest of (kind's decode set, model) is committed."""
+    frozen = MANIFEST_INPUTS.get((kind, model))
+    if frozen is not None:
+        return rec["inputs"][frozen]["path"]
+    return f"{MANIFEST_DIR}/{model}.{MANIFEST_SET[kind]}.json"
+
+
+class Manifests:
+    """Every generated decode manifest of a run: bytes by repo-relative path, the confirm.1 ones
+    as dicts too (``confirm_1[model]``), the frame list and which commit each sits in."""
+
+    def __init__(self, data: Data, rec: dict, head: dict, *, manifest_edit=None, frame_edit=None):
+        from training import verdict_readout_world as world
+
+        self.confirm_1: dict[str, dict] = {}
+        self.bytes: dict[str, bytes] = {}
+        for model in MODELS:
+            identity = head["models"][model]["identity"]
+            self.confirm_1[model] = data.world.manifest(
+                model, identity, fingerprint(rec, "flag_tashkeel", model, ""))
+        self.frame = world.frame_list()
+        if manifest_edit is not None:
+            manifest_edit(self.confirm_1)
+        if frame_edit is not None:
+            frame_edit(self.frame)
+        for model in MODELS:
+            self.bytes[confirm_1_path(model)] = world.manifest_bytes(self.confirm_1[model])
+        self.bytes[FRAME_LIST] = _jsonl(self.frame)
+        for kind, model, variant in data.files:
+            if variant:
+                continue
+            path = manifest_path(rec, kind, model)
+            if kind in ("tau_s_words", "flag_tashkeel"):
+                continue
+            if (kind, model) in MANIFEST_INPUTS or path in self.bytes:
+                continue
+            producer = {"identity": head["models"][model]["identity"],
+                        "fingerprint": fingerprint(rec, kind, model, "")}
+            self.bytes[path] = world.manifest_bytes({"producer": producer})
+
+    def sha(self, path: str) -> str:
+        return _sha(self.bytes[path])
+
+    def reference(self, rec: dict, kind: str, model: str) -> dict:
+        if kind in ("tau_s_words", "flag_tashkeel"):
+            path = confirm_1_path(model)
+        else:
+            path = manifest_path(rec, kind, model)
+        frozen = MANIFEST_INPUTS.get((kind, model))
+        sha = rec["inputs"][frozen]["sha256"] if frozen else self.sha(path)
+        return {"path": path, "sha256": sha}
+
+
+def confirm_1_path(model: str) -> str:
+    return f"{MANIFEST_DIR}/{model}.confirm_1.json"
+
+
+def site_files(data: Data, rec: dict, manifests: "Manifests") -> dict:
     from training import verdict_sites
 
     files = {}
     for (kind, model, variant), entry in data.files.items():
-        manifest = entry["decode_manifest_sha256"]
-        name = MANIFEST_INPUTS.get((kind, model))
-        if name is not None:
-            manifest = rec["inputs"][name]["sha256"]
         files[verdict_sites.SiteKey(kind, model, variant)] = verdict_sites.SiteFile(
-            [dict(row) for row in entry["rows"]], manifest,
+            [dict(row) for row in entry["rows"]], manifests.reference(rec, kind, model),
             fingerprint(rec, kind, model, variant))
     return files
 
 
+def full_header(rec: dict, sha: str, manifests: "Manifests") -> dict:
+    """The site header: identities, the four confirm.1 manifests and the committed frame list."""
+    head = header(rec, sha)
+    head["confirm_1_manifests"] = {
+        model: {"path": confirm_1_path(model), "sha256": manifests.sha(confirm_1_path(model))}
+        for model in MODELS}
+    head["frame_list"] = {"path": FRAME_LIST, "sha256": manifests.sha(FRAME_LIST)}
+    return head
+
+
+def _commit(root: Path, files: dict[str, bytes], message: str) -> None:
+    for path, payload in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+    fx._git(root, "add", "-A")
+    fx._git(root, "commit", "-qm", message)
+
+
 def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=None,
-            header_edit=None, input_edit=None, signed_edit=None, sites: bool = True):
+            header_edit=None, input_edit=None, signed_edit=None, sites: bool = True,
+            manifest_edit=None, frame_edit=None, order: str = "base_first", tamper=(),
+            remove=(), keep_installed: bool = False):
     """Commit a freeze whose inputs are the synthetic ones, write the PR 2 grade run and the
     site files beside it, and read it out. ``files_edit(files)``, ``header_edit(header)``,
-    ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written."""
+    ``input_edit(inputs)`` and ``signed_edit(signed)`` mutate the data before it is written;
+    ``manifest_edit(confirm_1_manifests)`` and ``frame_edit(frame_list)`` change the confirm.1
+    decode manifests and the committed frame list before they are hashed and committed.
+
+    ``order`` is where the confirm.1 manifests sit in the history: ``base_first`` (base's and
+    h448's in the first commit, the arms' after the freeze), ``arms_first`` (the baselines' after
+    the arms'), ``same_commit`` or ``h448_late`` (h448's committed with the arms').
+    ``tamper`` / ``remove`` append a byte to / delete the named committed files afterwards."""
     from training import verdict_readout, verdict_sites
+    from training import verdict_readout_world as world
 
     data = Data(knobs)
     if input_edit is not None:
@@ -746,16 +875,35 @@ def readout(tmp_path, *, knobs=None, rec_edit=None, grade_edit=None, files_edit=
     if signed_edit is not None:
         signed_edit(data.signed)
     rec = record(data, rec_edit=rec_edit)
+    sha = hashlib.sha256(fx.record_text(rec).encode("utf-8")).hexdigest()
+    head = header(rec, sha)
+    manifests = Manifests(data, rec, head, manifest_edit=manifest_edit, frame_edit=frame_edit)
+    arms = {confirm_1_path(arm) for arm in ARMS}
+    baselines = {confirm_1_path("base"), confirm_1_path("h448")}
+    late_paths = {"base_first": arms, "arms_first": baselines, "same_commit": set(),
+                  "h448_late": arms | {confirm_1_path("h448")}}[order]
+    early = {**data.checkout_files, **{p: b for p, b in manifests.bytes.items()
+                                       if p not in late_paths}}
+    late = {p: b for p, b in manifests.bytes.items() if p in late_paths}
     inputs = {**fx.default_inputs(), **data.inputs}
-    for path, payload in data.extra_files.items():  # the exposure registry, before the commit
+    for path, payload in {**data.extra_files, **early}.items():  # before the first commit
         target = tmp_path / "checkout" / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(payload)
-    with signed(data.signed), fx.checkout(tmp_path, rec=rec, inputs=inputs) as (root, sha):
+    with signed(data.signed), fx.checkout(tmp_path, rec=rec, inputs=inputs) as (root, sha), \
+            pytest.MonkeyPatch.context() as patch:
+        world.install(patch)
+        if late:
+            _commit(root, late, "confirm.1 decodes")
+        for path in tamper:
+            with (root / path).open("ab") as handle:
+                handle.write(b"\n")
+        for path in remove:
+            (root / path).unlink()
         run_dir = fx.write(tmp_path / "run", rec, sha, edit=grade_edit)
         if sites:
-            files = site_files(data, rec)
-            head = header(rec, sha)
+            files = site_files(data, rec, manifests)
+            head = full_header(rec, sha, manifests)
             if files_edit is not None:
                 files_edit(files)
             if header_edit is not None:
@@ -772,8 +920,9 @@ def written(tmp_path, *, knobs=None, files_edit=None, header_edit=None):
     data = Data(knobs)
     rec = record(data)
     sha = hashlib.sha256(fx.record_text(rec).encode("utf-8")).hexdigest()
-    files = site_files(data, rec)
-    head = header(rec, sha)
+    manifests = Manifests(data, rec, header(rec, sha))
+    files = site_files(data, rec, manifests)
+    head = full_header(rec, sha, manifests)
     if files_edit is not None:
         files_edit(files)
     if header_edit is not None:

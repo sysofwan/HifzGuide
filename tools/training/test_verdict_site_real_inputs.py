@@ -155,11 +155,37 @@ def read(computed):
     return computed
 
 
-def test_the_readout_computes_every_site_row_on_the_committed_inputs(computed):
+NEEDS_CONFIRM_1 = ("S2", "S3", "X2", "TAU_S_REPORTED")
+
+
+def test_the_readout_computes_every_site_row_it_can_on_the_committed_inputs(computed):
+    """The confirm.1 decode manifests do not exist yet (nobody opens them): the four rows built
+    from them are named unavailable with the reason; everything else is computed."""
     values, unavailable = read(computed)
-    assert unavailable == {}
-    assert {"G1", "G2", "X1", "X2", "S1", "S2", "S3", "S4", "A8", "FINAL_WASL", "NONE_STRATUM",
+    assert set(unavailable) == set(NEEDS_CONFIRM_1)
+    assert all("confirm.1" in reason for reason in unavailable.values())
+    assert {"G1", "G2", "X1", "S1", "S4", "A8", "FINAL_WASL", "NONE_STRATUM",
             "TASHKEEL_CELL", "PLANTS", "PER_MARK"} <= set(values)
+    assert not set(NEEDS_CONFIRM_1) & set(values)
+
+
+def test_base_and_h448_must_agree_with_the_sizing_rows_on_the_real_s1_population(computed):
+    """r30 §7 item 4, on the committed panel: flipping ``harness_dropped`` of a population item in
+    base's panel file is refused, naming it."""
+    read(computed)
+    draw, heard, dropped = real.panel_inputs()
+    population = sorted(i for i, flag in dropped["base"].items()
+                        if flag and heard.get(i) in ("fatha", "damma", "kasra"))
+    assert population
+    sites = real.site_files()
+    key = real.verdict_sites.SiteKey("panel", "base", "")
+    rows = [dict(row, harness_dropped=(not row["harness_dropped"])
+                 if row["site_id"] == population[0] else row["harness_dropped"])
+            for row in sites.rows(key)]
+    forged = real.verdict_sites.Sites(
+        {**sites._rows, key: tuple(rows)}, sites._manifests)
+    with pytest.raises(ValueError, match="harness_dropped"):
+        real.compute(sites=forged)
 
 
 def test_a8_on_the_committed_inputs_has_the_records_lists_and_check_sites(computed, a8):

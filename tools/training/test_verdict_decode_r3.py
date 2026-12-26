@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -72,24 +71,20 @@ def test_r3_1_a_swap_after_the_comparison_read_cannot_authorize_another_tree(tmp
     assert swapped
 
 
-def test_r3_2_a_completed_pair_appearing_during_scoring_is_preserved(tmp_path, monkeypatch):
+def test_r3_2_a_late_sidecar_is_preserved_and_this_runs_artifact_is_rolled_back(
+        tmp_path, monkeypatch):
     frozen = Frozen(tmp_path, monkeypatch, "h448")
-    aliased = tmp_path / "scratch" / "c95.manifest.json.gz"
-    aliased.parent.mkdir(parents=True)
-    shutil.copyfile(frozen.world.manifest, aliased)
-    other_artifact = b'{"wav_sha256": ["other"], "margins": [1.0]}\n'
     other_provenance = b'{"kind": "eval", "source": "other"}\n'
 
     class HookList(list):
         def append(self, value):
-            if not frozen.out.exists():
-                frozen.out.parent.mkdir(parents=True, exist_ok=True)
-                frozen.out.write_bytes(other_artifact)
+            if not frozen.provenance.exists():
+                frozen.provenance.parent.mkdir(parents=True, exist_ok=True)
                 frozen.provenance.write_bytes(other_provenance)
             super().append(value)
 
     frozen.scored = HookList()
-    with pytest.raises((SystemExit, ValueError)):
-        frozen.main(manifest=aliased)
-    assert frozen.out.read_bytes() == other_artifact
+    with pytest.raises(FileExistsError):
+        frozen.main()
     assert frozen.provenance.read_bytes() == other_provenance
+    assert not frozen.out.exists()

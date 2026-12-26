@@ -12,10 +12,11 @@ real git repository, ``verdict_readout_site_fixtures.readout``)
   or whose bytes are not the digest, is a ``ValueError`` naming ``decode_manifest``. Files of one
   model and decode set (``look_words`` and ``panel``; ``flag_tashkeel`` and ``tau_s_words`` with the
   model's confirm.1 manifest) name the same manifest, else a ``ValueError`` naming ``manifest``.
-* **A confirm.1 manifest is** ``{"producer": {"identity", "fingerprint"}, "items": [...]}``; its
-  ``identity`` must be the header's model identity (``ValueError`` naming ``identity``) and its
-  ``fingerprint`` the freeze's ``decode.fresh_look`` (``ValueError`` naming ``fingerprint``),
-  both compared whole: labels_sukun's fingerprint must carry ``tau_s`` (the record's 0.5) and
+* **A confirm.1 manifest is** ``{"producer": {"model", "model_ref", "identity", "fingerprints":
+  {"checks", "posteriors"}}, "items": [...]}`` (R2.11, ``test_verdict_site_sol_r2_producer.py``);
+  its ``identity``'s revision or digest must be the header's model identity (``ValueError`` naming
+  ``identity``) and ``fingerprints.checks``, with ``model`` and ``policy`` set aside, the freeze's
+  ``decode.fresh_look`` (``ValueError`` naming ``fingerprint``): labels_sukun's must carry ``tau_s`` (the record's 0.5) and
   ``reported_tau_s`` (the record's list) and base, h448 and control neither, else a ``ValueError``
   naming ``tau_s`` (stripped only to match the rest of the fingerprint, and to compare a
   ``tau_s_words`` variant file with its manifest). The header's

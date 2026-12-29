@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+# Generated files, published as release assets.
+quran.db
+data/ayah_phonemes.json
+models.zip
+coreml_models*/
+compiled_models/

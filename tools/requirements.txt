@@ -1,0 +1,10 @@
+# macOS: CoreML conversion (convert_to_coreml.py, palettize_chunks.py, verify_coreml.py).
+torch>=2.0.0
+coremltools>=7.0
+# transformers 5.14 removed a constant that the Muaalem modeling code imports.
+transformers>=4.40.0,<5.14
+scikit-learn>=1.0
+huggingface_hub>=0.20.0
+numpy>=1.24.0
+soundfile>=0.12.0
+librosa>=0.10.0

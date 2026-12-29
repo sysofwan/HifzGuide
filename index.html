@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HifzGuide — Your Quran Memorization Companion</title>
+  <meta name="description" content="HifzGuide is an AI-powered iOS app that listens as you recite the Quran and provides real-time, word-level feedback to help you perfect your memorization.">
+  <link rel="canonical" href="https://hifzguide.sspods.com/">
+  <meta name="theme-color" content="#011434">
+  <meta property="og:title" content="HifzGuide — Your Quran Memorization Companion">
+  <meta property="og:description" content="AI-powered real-time Quran recitation checker for iOS. Practice your hifz with instant word-level feedback.">
+  <meta property="og:image" content="https://hifzguide.sspods.com/images/logo.png">
+  <meta property="og:image:alt" content="HifzGuide app icon">
+  <meta property="og:url" content="https://hifzguide.sspods.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="HifzGuide">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="HifzGuide — Your Quran Memorization Companion">
+  <meta name="twitter:description" content="AI-powered real-time Quran recitation checker for iOS. Practice your hifz with instant word-level feedback.">
+  <meta name="twitter:image" content="https://hifzguide.sspods.com/images/logo.png">
+  <link rel="apple-touch-icon" href="images/logo.png">
+  <link rel="icon" type="image/png" href="images/logo.png">
+  <link rel="stylesheet" href="styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "HifzGuide",
+    "description": "AI-powered iOS app that listens as you recite the Quran and provides real-time, word-level feedback to help you perfect your memorization.",
+    "applicationCategory": "EducationalApplication",
+    "operatingSystem": "iOS",
+    "softwareRequirements": "iPhone 12 or newer",
+    "url": "https://hifzguide.sspods.com/",
+    "image": "https://hifzguide.sspods.com/images/logo.png"
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is HifzGuide?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "HifzGuide is an AI-powered iOS app designed to help you memorize and review the Quran. It listens as you recite, tracks your position word by word, and gives you real-time feedback on your accuracy — helping you identify weak spots and perfect your hifz."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does HifzGuide check my recitation?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "HifzGuide uses advanced speech recognition running on the Apple Neural Engine built into your iPhone. As you recite, it follows along word by word and detects mistakes including wrong words, skipped words, and tashkeel (diacritical) errors."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do I need an internet connection?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. All speech recognition and Quran processing runs entirely on your device. You can practice your hifz anywhere — at the masjid, while traveling, or at home — without needing Wi-Fi or mobile data."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is my recitation data private?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Absolutely. Since all AI processing happens on-device, your audio never leaves your iPhone. No recordings are stored, uploaded, or shared — your recitation stays completely private."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What devices are supported?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "HifzGuide requires an iPhone 12 or newer running iOS. The app relies on the Apple Neural Engine for on-device speech recognition, which is available on A14 Bionic chips and later."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is HifzGuide free?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "HifzGuide is currently in beta and available for free through Apple TestFlight. Sign up using the form on this page to get early access and help shape the app before its official release."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Why is HifzGuide still in beta?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "We're fine-tuning the AI to make sure it works accurately for a wide range of users — different recitation styles, speeds, and accents. The beta period lets us gather real-world feedback and improve the experience before the official launch."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I search for a specific verse?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes! HifzGuide supports both text and voice search. Type Arabic text to find a verse, or simply recite a passage aloud and the app will locate it for you instantly."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does the progress tracking work?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "HifzGuide rates your recitation quality for every surah and page — Perfect, Good, or Needs Improvement. It uses smart scheduling to recommend which pages to revisit and when, so your review stays efficient and nothing falls through the cracks."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+
+  <!-- Hero Section -->
+  <section class="hero" id="home">
+    <div class="hero-bg-glow"></div>
+    <div class="container hero-content">
+      <div class="hero-logo">
+        <img src="images/logo.png" alt="HifzGuide app icon" width="140" height="140">
+      </div>
+      <h1 class="hero-title">HifzGuide</h1>
+      <p class="hero-tagline">Your Quran Memorization Companion</p>
+      <p class="hero-description">
+        Guard your hifz, perfect your tilawah. A Quran companion that listens, scores, and helps you grow — one page at a time.
+      </p>
+      <a href="#testflight" class="cta-button">Join the Beta</a>
+    </div>
+    <div class="hero-divider">
+      <svg viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0,120 L0,60 Q360,0 720,60 Q1080,120 1440,60 L1440,120 Z" fill="#011434"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- Features Carousel -->
+  <section class="features" id="features">
+    <div class="container">
+      <h2 class="section-title">Powerful Features</h2>
+      <p class="section-subtitle">Everything you need to perfect your Quran memorization</p>
+    </div>
+
+    <div class="carousel">
+      <button class="carousel-arrow carousel-prev" aria-label="Previous feature">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+
+      <div class="carousel-viewport">
+        <div class="carousel-track">
+
+          <div class="carousel-slide" data-index="0">
+            <div class="slide-phone">
+              <div class="phone-frame">
+                <img src="images/screenshot-home.png" alt="Home screen with hifz progress">
+              </div>
+            </div>
+            <div class="slide-text">
+              <span class="slide-badge">🏠 Your Dashboard</span>
+              <p>Everything at a glance — hifz progress, streaks, review recommendations, and quick access to continue where you left off.</p>
+            </div>
+          </div>
+
+          <div class="carousel-slide" data-index="1">
+            <div class="slide-phone">
+              <div class="phone-frame">
+                <img src="images/screenshot-follow-along-2.png" alt="Full page Quran view for hifz practice">
+              </div>
+            </div>
+            <div class="slide-text">
+              <span class="slide-badge">📖 Practice Your Memorization</span>
+              <p>Pick any page and start reciting from memory. HifzGuide listens, tracks your position, and tells you how well you did — page by page, word by word.</p>
+            </div>
+          </div>
+
+          <div class="carousel-slide" data-index="2">
+            <div class="slide-phone">
+              <div class="phone-frame">
+                <img src="images/screenshot-follow-along.png" alt="Follow-along reading with real-time word tracking">
+              </div>
+            </div>
+            <div class="slide-text">
+              <span class="slide-badge">🎙️ Improve Your Recitation</span>
+              <p>HifzGuide follows your recitation word by word and catches pronunciation mistakes, tashkeel errors, and wrong words — so you can identify weak spots and perfect your tilawah.</p>
+            </div>
+          </div>
+
+          <div class="carousel-slide" data-index="3">
+            <div class="slide-phone">
+              <div class="phone-frame">
+                <img src="images/screenshot-mistakes-detail.png" alt="Detailed mistakes view showing wrong words and tashkeel errors">
+              </div>
+            </div>
+            <div class="slide-text">
+              <span class="slide-badge">✅ Word-Level Feedback</span>
+              <p>Get instant feedback on every word. Wrong words and tashkeel errors are detected and highlighted so you know exactly what to fix.</p>
+            </div>
+          </div>
+
+          <div class="carousel-slide" data-index="4">
+            <div class="slide-phone">
+              <div class="phone-frame">
+                <img src="images/screenshot-hifz-details.png" alt="Hifz details by surah">
+              </div>
+            </div>
+            <div class="slide-text">
+              <span class="slide-badge">📊 Track Your Progress</span>
+              <p>See quality ratings for every surah and page — Perfect, Good, or Needs Improvement. Smart scheduling tells you what to revisit and when.</p>
+            </div>
+          </div>
+
+          <div class="carousel-slide" data-index="5">
+            <div class="slide-phone">
+              <div class="phone-frame">
+                <img src="images/screenshot-voice-search.png" alt="Voice search results">
+              </div>
+            </div>
+            <div class="slide-text">
+              <span class="slide-badge">🔍 Voice &amp; Text Search</span>
+              <p>Search the Quran by typing Arabic text — or by reciting a verse aloud. Find any passage instantly.</p>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <button class="carousel-arrow carousel-next" aria-label="Next feature">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+    </div>
+
+    <div class="carousel-dots"></div>
+
+    <!-- Highlight card -->
+    <div class="container highlights">
+      <div class="highlight-card fade-in">
+        <span class="highlight-icon">🔒</span>
+        <div>
+          <h3>Fully On-Device AI</h3>
+          <p>All speech recognition runs locally on your iPhone using the Apple Neural Engine. No internet needed — practice your hifz anywhere, anytime, even offline.</p>
+        </div>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- FAQ Section -->
+  <section class="faq-section" id="faq">
+    <div class="container">
+      <div class="faq-card">
+        <h2 class="section-title">Frequently Asked Questions</h2>
+        <p class="section-subtitle">Everything you need to know about HifzGuide</p>
+
+        <div class="faq-list">
+        <details class="faq-item">
+          <summary>What is HifzGuide?</summary>
+          <div class="faq-answer">
+            <p>HifzGuide is an AI-powered iOS app designed to help you memorize and review the Quran. It listens as you recite, tracks your position word by word, and gives you real-time feedback on your accuracy — helping you identify weak spots and perfect your hifz.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>How does HifzGuide check my recitation?</summary>
+          <div class="faq-answer">
+            <p>HifzGuide uses advanced speech recognition running on the Apple Neural Engine built into your iPhone. As you recite, it follows along word by word and detects mistakes including wrong words, skipped words, and tashkeel (diacritical) errors.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>Do I need an internet connection?</summary>
+          <div class="faq-answer">
+            <p>No. All speech recognition and Quran processing runs entirely on your device. You can practice your hifz anywhere — at the masjid, while traveling, or at home — without needing Wi-Fi or mobile data.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>Is my recitation data private?</summary>
+          <div class="faq-answer">
+            <p>Absolutely. Since all AI processing happens on-device, your audio never leaves your iPhone. No recordings are stored, uploaded, or shared — your recitation stays completely private.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>What devices are supported?</summary>
+          <div class="faq-answer">
+            <p>HifzGuide requires an iPhone 12 or newer running iOS. The app relies on the Apple Neural Engine for on-device speech recognition, which is available on A14 Bionic chips and later.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>Is HifzGuide free?</summary>
+          <div class="faq-answer">
+            <p>HifzGuide is currently in beta and available for free through Apple TestFlight. Sign up using the form on this page to get early access and help shape the app before its official release.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>Why is HifzGuide still in beta?</summary>
+          <div class="faq-answer">
+            <p>We're fine-tuning the AI to make sure it works accurately for a wide range of users — different recitation styles, speeds, and accents. The beta period lets us gather real-world feedback and improve the experience before the official launch.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>Can I search for a specific verse?</summary>
+          <div class="faq-answer">
+            <p>Yes! HifzGuide supports both text and voice search. Type Arabic text to find a verse, or simply recite a passage aloud and the app will locate it for you instantly.</p>
+          </div>
+        </details>
+
+        <details class="faq-item">
+          <summary>How does the progress tracking work?</summary>
+          <div class="faq-answer">
+            <p>HifzGuide rates your recitation quality for every surah and page — Perfect, Good, or Needs Improvement. It uses smart scheduling to recommend which pages to revisit and when, so your review stays efficient and nothing falls through the cracks.</p>
+          </div>
+        </details>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TestFlight CTA Section -->
+  <section class="cta-section" id="testflight">
+    <div class="container">
+      <div class="cta-card">
+        <h2>Join the Beta</h2>
+        <p>HifzGuide is currently in beta testing. Sign up to get early access via TestFlight and help shape the future of Quran memorization.</p>
+        <a href="https://forms.gle/vzMDr5FxwM69z2iF7" target="_blank" rel="noopener noreferrer" class="cta-button cta-button-large">Sign Up for TestFlight</a>
+        <p class="cta-requirements"> Available on iOS · Requires iPhone 12 or newer</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container footer-content">
+      <div class="footer-logo">
+        <img src="images/logo.png" alt="HifzGuide" width="40" height="40">
+        <span>HifzGuide</span>
+      </div>
+      <p class="footer-copy">&copy; 2026 HifzGuide. All rights reserved.</p>
+    </div>
+  </footer>
+
+  <script>
+    // Smooth scroll for anchor links
+    document.querySelectorAll('a[href^="#"]').forEach(a => {
+      a.addEventListener('click', e => {
+        const target = document.querySelector(a.getAttribute('href'));
+        if (target) {
+          e.preventDefault();
+          target.scrollIntoView({ behavior: 'smooth' });
+        }
+      });
+    });
+
+    // FAQ accordion animation
+    document.querySelectorAll('.faq-item').forEach(details => {
+      const summary = details.querySelector('summary');
+      const answer = details.querySelector('.faq-answer');
+      let animation = null;
+
+      summary.addEventListener('click', e => {
+        e.preventDefault();
+        if (animation) animation.finish();
+
+        if (details.open) {
+          // Closing
+          const startHeight = answer.scrollHeight;
+          answer.style.height = startHeight + 'px';
+          answer.style.opacity = '1';
+          requestAnimationFrame(() => {
+            animation = answer.animate(
+              [
+                { height: startHeight + 'px', opacity: 1 },
+                { height: '0px', opacity: 0 }
+              ],
+              { duration: 250, easing: 'ease' }
+            );
+            animation.onfinish = () => {
+              details.open = false;
+              answer.style.height = '';
+              answer.style.opacity = '';
+              animation = null;
+            };
+          });
+        } else {
+          // Opening
+          details.open = true;
+          const endHeight = answer.scrollHeight;
+          animation = answer.animate(
+            [
+              { height: '0px', opacity: 0 },
+              { height: endHeight + 'px', opacity: 1 }
+            ],
+            { duration: 250, easing: 'ease' }
+          );
+          animation.onfinish = () => {
+            answer.style.height = '';
+            answer.style.opacity = '';
+            animation = null;
+          };
+        }
+      });
+    });
+
+    // Carousel
+    (() => {
+      const track = document.querySelector('.carousel-track');
+      const slides = Array.from(track.children);
+      const dotsContainer = document.querySelector('.carousel-dots');
+      const prevBtn = document.querySelector('.carousel-prev');
+      const nextBtn = document.querySelector('.carousel-next');
+      let current = 0;
+
+      // Build dots
+      slides.forEach((_, i) => {
+        const dot = document.createElement('button');
+        dot.className = 'carousel-dot' + (i === 0 ? ' active' : '');
+        dot.setAttribute('aria-label', `Go to slide ${i + 1}`);
+        dot.addEventListener('click', () => goTo(i));
+        dotsContainer.appendChild(dot);
+      });
+      const dots = Array.from(dotsContainer.children);
+
+      function goTo(index) {
+        current = index;
+        track.style.transform = `translateX(-${current * 100}%)`;
+        dots.forEach((d, i) => d.classList.toggle('active', i === current));
+      }
+
+      prevBtn.addEventListener('click', () => goTo((current - 1 + slides.length) % slides.length));
+      nextBtn.addEventListener('click', () => goTo((current + 1) % slides.length));
+
+      // Swipe & drag support
+      const viewport = document.querySelector('.carousel-viewport');
+      let startX = 0;
+      let isDragging = false;
+
+      // Touch swipe
+      viewport.addEventListener('touchstart', e => { startX = e.touches[0].clientX; isDragging = true; }, { passive: true });
+      viewport.addEventListener('touchmove', e => { /* allow default scroll */ }, { passive: true });
+      viewport.addEventListener('touchend', e => {
+        if (!isDragging) return;
+        isDragging = false;
+        const diff = startX - e.changedTouches[0].clientX;
+        if (Math.abs(diff) > 40) {
+          diff > 0 ? nextBtn.click() : prevBtn.click();
+        }
+      }, { passive: true });
+
+      // Mouse drag
+      viewport.addEventListener('mousedown', e => { startX = e.clientX; isDragging = true; e.preventDefault(); });
+      document.addEventListener('mousemove', e => { if (isDragging) e.preventDefault(); });
+      document.addEventListener('mouseup', e => {
+        if (!isDragging) return;
+        isDragging = false;
+        const diff = startX - e.clientX;
+        if (Math.abs(diff) > 40) {
+          diff > 0 ? nextBtn.click() : prevBtn.click();
+        }
+      });
+
+      // Keyboard
+      document.addEventListener('keydown', e => {
+        if (e.key === 'ArrowLeft') prevBtn.click();
+        if (e.key === 'ArrowRight') nextBtn.click();
+      });
+    })();
+
+    // Fade-in on scroll
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) entry.target.classList.add('visible');
+      });
+    }, { threshold: 0.1 });
+
+    document.querySelectorAll('.fade-in, .cta-card, .faq-card').forEach(el => observer.observe(el));
+  </script>
+
+</body>
+</html>
